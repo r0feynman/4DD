@@ -34,6 +34,8 @@
 
 ### 조각 3 ([명세](../docs/harness-slice3.md))
 
+끝 (2026-11-30, PR #8로 머지).
+
 | 단계 | 내용 | 상태 |
 |---|---|---|
 | 1 | 시험 프로젝트 `login-app`(서버 + Expo 앱 뼈대), 로컬 빌드, `4dd device`, Maestro·Playwright 연기 시험 | 끝 (기기 30초, Android 빌드 3분 20초, Maestro 7초, 웹 1.2초) |
