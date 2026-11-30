@@ -6,6 +6,7 @@
 # 나머지(N12~N14)는 스프린트의 기능마다 차례로 돈다.
 # 조각 4: N00(제품 목표와 완성 조건)은 기능이 아니라 프로젝트를 일감으로 돈다. PO가 4dd product로 말하면 스토리의 Stage 0보다 먼저 돌고,
 # PO가 승인하면 패킷 product를 남긴다. 그 뒤 N02는 요구사항마다 완성 조건 ID를 단다.
+# 조각 4: N2D(진행 요약)는 반복 노드(repeat)라 노드 순서로 가지 않는다.
 # 노드 순서는 이 파일에 적힌 순서이고, next로 바꿀 수 있다.
 #
 # actor:    harness(지휘 프로그램이 직접) | worker(작업 세션) | reviewer(별도 리뷰 세션) | human(사람, PO 창구가 옮김)
@@ -375,3 +376,11 @@ N29:
   actor: harness
   writes: ["specs/*/tasks.md"]
   next: N21
+
+N2D:
+  name: 진행 요약
+  stage: 2
+  method: scrum
+  kind: work
+  actor: harness                  # 원장으로 .4dd/progress.md를 씀 (토큰을 쓰지 않음, 조각 4). 창구가 PO에게 두세 줄로 전함
+  repeat: {on: [run_end, daily]}  # 순서와 상관없이: 실행이 멈출 때마다, 실행이 이어지면 그날 처음 끝난 작업 뒤에 한 번

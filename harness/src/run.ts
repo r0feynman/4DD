@@ -19,6 +19,7 @@ import { featureOfTask, featurePath, featureWorkType, openQuestions, readSprint,
 import { DeviceError, deviceDown, deviceSettings, deviceUp } from "./device.ts";
 import { decideNext, productTurn, sprintPlanning, sprintTag } from "./route.ts";
 import { loadState, type State } from "./state.ts";
+import { localDay, progressDay, writeProgress, PROGRESS_FILE } from "./progress.ts";
 import { checkProject, type FeatureTrace, type Task } from "./trace.ts";
 import { perTurnCost, runReviewNode, runSessionNode } from "./turn.ts";
 
@@ -219,6 +220,17 @@ export function runLoop(opts: RunOptions): RunOutcome {
   const startStage = state.node && nodes.nodes[state.node] ? nodes.nodes[state.node].stage : state.planning ? 0 : 2;
   appendEvent(root, H, { type: "run_start", run, agent, feature: startFeature, stage: startStage });
   let tasksDone = 0;
+  // 반복 노드 (조각 4: N2D 진행 요약). 실행이 멈출 때마다, 실행이 이어지면 그날 처음 끝난 작업 뒤에 한 번
+  const repeatNode = (on: "run_end" | "daily") => nodes.order.find((id) => nodes.nodes[id].repeat?.on.includes(on)) ?? null;
+  const summarize = (reason: RunOutcome["reason"] | null): string | null => {
+    try {
+      writeProgress(root, nodes, { run, reason });
+      return PROGRESS_FILE;
+    } catch {
+      // 진행 요약을 못 써도 실행 결과는 그대로 돌려준다
+      return null;
+    }
+  };
   // 가상 기기 (조각 3): Android에서 인수 테스트를 돌리는 화면 작업이 처음 나올 때 한 번 띄우고, 이 실행이 띄운 것이면 끝날 때 끈다
   let deviceStarted = false;
   const finish = (reason: RunOutcome["reason"], message: string): RunOutcome => {
@@ -232,7 +244,8 @@ export function runLoop(opts: RunOptions): RunOutcome {
     }
     appendEvent(root, H, { type: "run_end", run, reason });
     loadState(root);
-    return { reason, message, run };
+    const progress = repeatNode("run_end") ? summarize(reason) : null;
+    return { reason, message: progress ? `${message}\n진행 요약: ${progress} (PO에게 전할 말이 맨 위에 있습니다)` : message, run };
   };
   /** 사람 대기를 원장에 남기고 끝낸다 (기다리며 돌지 않음) */
   const awaitHuman = (node: string, reason: "review" | "story" | "not_ready", task: string | null, feature: string | null): RunOutcome => {
@@ -339,6 +352,8 @@ export function runLoop(opts: RunOptions): RunOutcome {
       if (done instanceof Error) return finish("stopped", `작업 완료 체크에서 멈췄습니다: ${done.message}`);
       tasksDone++;
       log(`N29 ${task} 완료`);
+      const daily = repeatNode("daily");
+      if (daily && progressDay(root) !== localDay(new Date()) && summarize(null)) log(`${daily} 진행 요약을 썼습니다 (오늘 처음 끝난 작업 뒤): ${PROGRESS_FILE}`);
       continue;
     }
 

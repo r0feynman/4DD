@@ -163,8 +163,20 @@ describe("스토리 둘을 한 스프린트로 (조각 4 1단계)", () => {
     expect(loadState(root).state).toMatchObject({ sprint: "SP1", sprint_planned: true });
     const pk = readEvents(root).events.filter((e) => e.type === "packet" && e.boundary === "1-2");
     expect(pk.map((e) => (e.type === "packet" ? `${e.feature}:${e.refs.filter((x) => x.startsWith("T")).join(",")}` : ""))).toEqual([`${A}:T4,T5`, `${B}:T6`]);
-    const r = runLoop({ root, adapter: agent });
+    // 진행 요약 (N2D, 3단계): 어제 만든 요약이 있으면 오늘 처음 끝난 작업 뒤에 한 번 다시 쓰고, 실행이 멈출 때 또 쓴다
+    put(".4dd/progress.md", "# 진행 요약\n\n> 만든 날: 2000-01-01 09:00 · RUN1 사람을 기다려 멈춤\n");
+    const lines: string[] = [];
+    const r = runLoop({ root, adapter: agent, log: (l) => lines.push(l) });
     expect(r.reason, r.message).toBe("done");
+    expect(lines.filter((l) => l.startsWith("N2D 진행 요약을 썼습니다 (오늘 처음 끝난 작업 뒤)"))).toHaveLength(1);
+    expect(lines.findIndex((l) => l.startsWith("N2D"))).toBe(lines.findIndex((l) => l === "N29 T4 완료") + 1);
+    expect(r.message).toContain("진행 요약: .4dd/progress.md");
+    const progress = readFileSync(join(root, ".4dd/progress.md"), "utf8");
+    expect(progress).toMatch(/> 만든 날: \d{4}-\d{2}-\d{2} \d{2}:\d{2} · RUN\d+ 남은 일이 없어 끝남/);
+    expect(progress).toContain("- 오늘 작업 3개를 끝냈습니다: 「재설정 링크 API」, 「로그아웃 API」, 「링크로 비밀번호 바꾸기」. SP1 스프린트 작업 3개 가운데 3개가 끝났습니다.");
+    expect(progress).toContain("- 막힌 곳은 없습니다.");
+    expect(progress).toContain("- 다음: 남은 작업이 없습니다. 새 스토리를 기다립니다.");
+    expect(progress).toMatch(/\| 통과한 시나리오 \| \d+개 \(S\d+/);
     expect(loadState(root).state).toMatchObject({ done_tasks: ["T4", "T6", "T5"], sprint: null });
     expect(readEvents(root).events.filter((e) => e.type === "sprint").map((e) => (e.type === "sprint" ? e.action : ""))).toEqual(["start", "end"]);
     expect(git(root, ["status", "--porcelain"]).split("\n").filter((l) => l.trim() && !l.endsWith("events.jsonl"))).toEqual([]);

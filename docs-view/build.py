@@ -1592,7 +1592,16 @@ def page_slice4(ctx):
     button_cards = bullet_cards(ctx, bsec, "버튼과 댓글")
     retro = bullet_cards(ctx, section(sd, "## 회고와 개선 후보"), "회고")
     replay = bullet_cards(ctx, section(sd, "## 시험 세트"), "시험 세트")
-    progress = bullet_cards(ctx, section(sd, "## 진행 요약 (N2D)"), "진행 요약")
+    # 진행 요약: 무엇·언제·어디는 카드, 「PO에게 전할 말 (예)」의 세 줄은 창구가 전하는 말풍선으로
+    psec = section(sd, "## 진행 요약 (N2D)")
+    pex = re.search(r"^- \*\*PO에게 전할 말 \(예\):\*\*\s*(.*)\n((?:  - .+\n?)+)", psec, re.M)
+    progress = bullet_cards(ctx, psec[: pex.start()] + psec[pex.end():] if pex else psec, "진행 요약")
+    progress_example = (
+        f'<div class="story-quote"><span class="k">창구가 PO에게 전하는 말 (예)</span>'
+        + "".join(f"<span>{chipify(ctx, l.strip()[2:])}</span>" for l in pex.group(2).strip().splitlines())
+        + f'</div><p class="muted">{chipify(ctx, pex.group(1))}</p>'
+        if pex else ""
+    )
     fx_sec = section(sd, "## 시험 프로젝트")
     fixture = bullet_cards(ctx, fx_sec, "시험 프로젝트")
     tree = re.search(r"```\n(.*?)```", fx_sec, flags=re.S)
@@ -1676,6 +1685,7 @@ def page_slice4(ctx):
 </section>
 <section>
   <h2>진행 요약 (N2D)</h2>
+  {progress_example}
   <div class="cards onto-cards">{progress}</div>
 </section>
 <section>

@@ -149,6 +149,11 @@ describe("각본 PO로 제품 목표부터 (조각 4 2단계)", () => {
     const { state } = loadState(root);
     expect(state.waiting).toMatchObject({ node: "N00", reason: "review" });
     expect(r.message).toContain("제품 목표의 N00에서 review");
+    // 진행 요약 (3단계): 멈출 때마다 쓰고, 기다리는 검토를 평범한 말로
+    const progress = readFileSync(join(root, ".4dd/progress.md"), "utf8");
+    expect(progress).toContain("- 제품 목표와 완성 조건 검토 페이지에서 PO의 승인을 기다립니다.");
+    expect(progress).toContain("- 다음: PO가 검토 페이지에 답하면 이어 갑니다.");
+    expect(progress).toContain("| 제품 목표 | PO의 말을 받음, 승인 전 · 사용자가 회원 가입하고 로그인해서 비밀번호를 바꿀 수 있다.");
   });
 
   it("검토 페이지는 목표, 완성 조건 카드, 이미 있는 기능의 잇기를 보여 주고, 물을 것이 남으면 승인하지 않는다", () => {

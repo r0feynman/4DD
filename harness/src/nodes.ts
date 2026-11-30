@@ -123,6 +123,11 @@ const NodeSchema = z.strictObject({
   once: z.enum(["project"]).optional(),
   /** sprint: 스프린트에 한 번 도는 노드 (조각 4: N11, N15). 없으면 Stage 1의 노드는 스프린트의 기능마다 돈다 */
   unit: z.enum(["sprint"]).optional(),
+  /**
+   * 반복 노드 (조각 4: N2D 진행 요약). 노드 순서와 상관없이 돈다. run_end: 실행이 멈출 때마다 · daily: 실행이 이어지면 그날 처음 끝난 작업 뒤에 한 번.
+   * 다음 노드를 정할 때는 건너뛴다
+   */
+  repeat: z.strictObject({ on: z.array(z.enum(["run_end", "daily"])).min(1) }).optional(),
   instruction: z.string().min(1).optional(),
   reads: z.array(z.enum(CONTEXT_ITEMS)).default([]),
   writes: z.array(z.string().min(1)).default([]),
@@ -230,6 +235,7 @@ export function parseNodes(text: string, dir: string): NodeSet {
     if (n.actor === "worker" && !n.gate) problems.push(`${id}: 작업 세션 노드에는 끝났는지 볼 관문(gate)이 있어야 합니다`);
     if (n.actor === "human" && n.gate) problems.push(`${id}: 사람이 하는 노드에는 관문을 두지 않습니다 (판정은 사람이 함)`);
     if (n.session && n.actor !== "worker") problems.push(`${id}: session은 작업 세션 노드에만 씁니다`);
+    if (n.repeat && (n.actor !== "harness" || n.kind !== "work")) problems.push(`${id}: 반복 노드(repeat)는 하네스가 하는 작업 노드여야 합니다`);
     if (n.kind === "decision") {
       if (!n.gate && n.actor !== "reviewer" && n.actor !== "human") problems.push(`${id}: 판단 노드에는 관문(gate), 리뷰 세션, 사람 가운데 하나가 있어야 합니다`);
       if (n.on_fail.length === 0 && !n.otherwise) problems.push(`${id}: 판단 노드에는 실패했을 때 갈 곳(on_fail이나 otherwise)이 있어야 합니다`);
@@ -296,6 +302,8 @@ export function nextNode(set: NodeSet, id: string, workType: WorkType, skip?: (n
   if (n.next) return n.next;
   const i = set.order.indexOf(id);
   for (const candidate of set.order.slice(i + 1)) {
+    // 반복 노드(N2D)는 순서로 가지 않는다
+    if (set.nodes[candidate].repeat) continue;
     if (set.nodes[candidate].applies_to.includes(workType) && !skip?.(candidate)) return candidate;
   }
   return null;

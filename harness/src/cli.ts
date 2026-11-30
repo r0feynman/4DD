@@ -22,6 +22,7 @@ import { loadState, type State } from "./state.ts";
 import { checkProject, formatIssues, nextIds } from "./trace.ts";
 import { approveReview, buildReview, recordPublished, rejectReview, tellProduct, tellStory, type Speaker } from "./po.ts";
 import { checkProductLinks, readProduct } from "./product.ts";
+import { writeProgress } from "./progress.ts";
 import { featureOfTask, STORY_TYPES, type StoryType } from "./plan.ts";
 import { bootedSerial, DeviceError, deviceDown, deviceSettings, deviceUp } from "./device.ts";
 import { figmaAccess, figmaCheck, figmaSetupHint } from "./figma.ts";
@@ -36,6 +37,7 @@ const USAGE = `사용법: 4dd <명령>
   human approve --review <RV…> --quote "<PO의 말>"   검토 해시를 확인하고 승인, 스테이지 패킷을 남긴다 (PO 창구)
   human reject --review <RV…> (--cause <원인> | --to <노드> [--feature <기능>]) --quote "<PO의 말>"   되돌린다. PO의 말은 다음 차례의 힌트와 학습 후보가 된다 (PO 창구). 스프린트의 N15를 N13·N14로 되돌릴 때 기능이 여럿이면 --feature
   report [--root 폴더]                         원장만으로 개선 지표와 반복 실수·비효율 질의 결과 (.4dd/report.md)
+  progress [--root 폴더]                       N2D: 원장만으로 진행 요약을 만듦 (.4dd/progress.md). 4dd run도 멈출 때마다 만든다. 맨 위 두세 줄을 창구가 PO에게 전함 (조각 4)
   init <폴더> [--from <원본>] [--no-install]   시험 프로젝트를 새 git 저장소로 만들고 훅과 기준 해시를 건다
   setup codex [--codex-home 폴더]               Codex 사용자 설정(~/.codex/hooks.json)에 4DD 훅을 한 번 넣는다
   status [폴더] [--root 폴더]                  지금 작업과 노드, 스프린트와 줄에 선 스토리, 기다리는 이유
@@ -297,6 +299,16 @@ function main(argv: string[]): number {
       const fine = r.reason === "done" || r.reason === "paused";
       (fine ? out : err)(r.message);
       return fine ? 0 : r.reason === "error" ? 1 : 3;
+    }
+    if (cmd === "progress") {
+      const { pos, opt } = parseArgs(rest);
+      const root = resolve(str(opt.root) ?? pos[0] ?? ".");
+      if (!existsSync(join(root, DIR))) {
+        out(`아직 시작하지 않았습니다 (${DIR} 폴더 없음)`);
+        return 0;
+      }
+      out(writeProgress(root, loadNodes()).text);
+      return 0;
     }
     if (cmd === "product") {
       const { pos, opt } = parseArgs(rest);
