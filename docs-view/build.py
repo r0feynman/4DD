@@ -1616,7 +1616,7 @@ def page_slice4(ctx):
 </header>
 <section>
   <h2>정한 것</h2>
-  <p>{"노랑은 오너가 정한 것, 점선은 이 명세의 제안(승인 전)입니다." if n_prop else "모두 오너가 정했습니다."}</p>
+  <p>{"노랑은 오너가 정한 것, 점선은 이 명세의 제안(승인 전)입니다." if n_prop else "모두 오너가 정했습니다. 위쪽 열 장은 명세가 제안하고 오너가 그대로 승인한 것입니다."}</p>
   <div class="cards onto-cards">{decided}</div>
 </section>
 <section>
@@ -1963,7 +1963,7 @@ def page_index(ctx):
       <a class="card top c-tdd" href="slice1.html"><span class="k">첫 구현 조각</span><span class="t">구현 {wf["slice_steps"]}단계 · 완료 기준 {wf["slice_done"]}개</span><span class="d">백엔드 기능 하나가 Stage 2를 사람 손 없이 도는 것부터</span></a>
       <a class="card top c-human" href="slice2.html"><span class="k">조각 2 · 끝</span><span class="t">구현 {wf["slice2_steps"]}단계 · 사람이 하는 노드 {wf["slice2_human"]}개</span><span class="d">PO가 채팅으로 스토리를 적고 검토 페이지에서 승인하면 Stage 0부터 끝까지</span></a>
       <a class="card top c-fig" href="slice3.html"><span class="k">조각 3 · 끝</span><span class="t">구현 {wf["slice3_steps"]}단계 · Figma 노드 4개</span><span class="d">Figma 디자인부터 앱 구현과 화면 비교까지, Android와 웹에서</span></a>
-      <a class="card top c-scrum" href="slice4.html"><span class="k">조각 4 · 명세</span><span class="t">구현 {wf["slice4_steps"]}단계 · 완료 기준 {wf["slice4_done"]}개</span><span class="d">스프린트 한 바퀴를 Stage 0부터 4까지 돌고, 완성 조건을 모두 채우면 멈춤</span></a>
+      <a class="card top c-scrum" href="slice4.html"><span class="k">조각 4 · 구현</span><span class="t">구현 {wf["slice4_steps"]}단계 · 완료 기준 {wf["slice4_done"]}개</span><span class="d">스프린트 한 바퀴를 Stage 0부터 4까지 돌고, 완성 조건을 모두 채우면 멈춤</span></a>
       <a class="card top c-scrum" href="glossary.html"><span class="k">용어집</span><span class="t">용어 {wf["terms"]}개</span><span class="d">노드 ID 읽는 법, 스테이지, 용어</span></a>
       <a class="card top c-fig" href="changes.html"><span class="k">변경 기록</span><span class="t">{wf["changes"]}건 · 최근 {esc(wf["latest"])}</span><span class="d">언제 무엇이 바뀌었나</span></a>
     </div>
