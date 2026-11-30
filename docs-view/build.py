@@ -975,10 +975,21 @@ def slice_human(sd):
     )
 
 
-def slice_steps(ctx, sd):
+def steps_done(sd):
+    """조각 명세의 「구현 순서」 표에서 상태가 「끝」인 단계 번호 (상태 칸이 있는 조각만, 조각 4부터)."""
+    return {r["단계"].strip() for r in first_table(sd, "## 구현 순서") if r.get("상태", "").startswith("끝")}
+
+
+def slice_steps(ctx, sd, done=frozenset()):
+    """구현 순서. done이 있으면 끝낸 단계에 「끝」, 그다음 단계에 「다음」 칩을 단다."""
     steps = first_table(sd, "## 구현 순서")
+    nxt = next((r["단계"] for r in steps if r["단계"] not in done), None) if done else None
+    def tag(n):
+        if n in done:
+            return '<span class="st st-done">끝</span>'
+        return '<span class="st st-spec">다음</span>' if n == nxt else ""
     html_ = "".join(
-        f'<div class="lstep c-plain"><span class="n">{esc(r["단계"])}</span><b>{inline(r["만드는 것"])}</b><span class="when">확인 · {chipify(ctx, r["확인"])}</span></div>'
+        f'<div class="lstep c-plain"><span class="n">{esc(r["단계"])}</span>{tag(r["단계"])}<b>{inline(r["만드는 것"])}</b><span class="when">확인 · {chipify(ctx, r["확인"])}</span></div>'
         for r in steps
     )
     note = next((p.strip() for p in section(sd, "## 구현 순서").split("\n\n") if p.strip() and not p.lstrip().startswith("|")), "")
@@ -1593,7 +1604,8 @@ def page_slice4(ctx):
         for r in first_table(sd, "## 보고서에 더하는 것")
     )
     human = slice_human(sd)
-    n_steps, steps_html, order_note = slice_steps(ctx, sd)
+    done_steps = steps_done(sd)
+    n_steps, steps_html, order_note = slice_steps(ctx, sd, done_steps)
     n_done, done_html = slice_done(ctx, sd)
     nexts = slice_nexts(ctx, 4)
     verify = "".join(verify_card(ctx, k, v, subs) for k, v, subs in bold_bullets_nested(section(sd, "## 구현하며 확인할 것")))
@@ -1610,7 +1622,7 @@ def page_slice4(ctx):
     <div class="stat"><b>{len(nrows)}</b><span>노드 줄</span></div>
     <div class="stat"><b>{n_new}</b><span>처음 도는 노드</span></div>
     <div class="stat"><b>{n_owner}</b><span>정한 것{f" (+ 제안 {n_prop})" if n_prop else ""}</span></div>
-    <div class="stat"><b>{n_steps}</b><span>구현 단계</span></div>
+    <div class="stat"><b>{len(done_steps)}/{n_steps}</b><span>구현 단계 끝</span></div>
     <div class="stat"><b>{n_done}</b><span>완료 기준</span></div>
   </div>
 </header>
@@ -1963,7 +1975,7 @@ def page_index(ctx):
       <a class="card top c-tdd" href="slice1.html"><span class="k">첫 구현 조각</span><span class="t">구현 {wf["slice_steps"]}단계 · 완료 기준 {wf["slice_done"]}개</span><span class="d">백엔드 기능 하나가 Stage 2를 사람 손 없이 도는 것부터</span></a>
       <a class="card top c-human" href="slice2.html"><span class="k">조각 2 · 끝</span><span class="t">구현 {wf["slice2_steps"]}단계 · 사람이 하는 노드 {wf["slice2_human"]}개</span><span class="d">PO가 채팅으로 스토리를 적고 검토 페이지에서 승인하면 Stage 0부터 끝까지</span></a>
       <a class="card top c-fig" href="slice3.html"><span class="k">조각 3 · 끝</span><span class="t">구현 {wf["slice3_steps"]}단계 · Figma 노드 4개</span><span class="d">Figma 디자인부터 앱 구현과 화면 비교까지, Android와 웹에서</span></a>
-      <a class="card top c-scrum" href="slice4.html"><span class="k">조각 4 · 구현</span><span class="t">구현 {wf["slice4_steps"]}단계 · 완료 기준 {wf["slice4_done"]}개</span><span class="d">스프린트 한 바퀴를 Stage 0부터 4까지 돌고, 완성 조건을 모두 채우면 멈춤</span></a>
+      <a class="card top c-scrum" href="slice4.html"><span class="k">조각 4 · 구현</span><span class="t">구현 {wf["slice4_steps_done"]}/{wf["slice4_steps"]}단계 끝 · 완료 기준 {wf["slice4_done"]}개</span><span class="d">스프린트 한 바퀴를 Stage 0부터 4까지 돌고, 완성 조건을 모두 채우면 멈춤</span></a>
       <a class="card top c-scrum" href="glossary.html"><span class="k">용어집</span><span class="t">용어 {wf["terms"]}개</span><span class="d">노드 ID 읽는 법, 스테이지, 용어</span></a>
       <a class="card top c-fig" href="changes.html"><span class="k">변경 기록</span><span class="t">{wf["changes"]}건 · 최근 {esc(wf["latest"])}</span><span class="d">언제 무엇이 바뀌었나</span></a>
     </div>
@@ -2016,6 +2028,7 @@ def make_context():
         "slice2_steps": len(first_table(read("docs/harness-slice2.md"), "## 구현 순서")),
         "slice3_steps": len(first_table(read("docs/harness-slice3.md"), "## 구현 순서")),
         "slice4_steps": len(first_table(read("docs/harness-slice4.md"), "## 구현 순서")),
+        "slice4_steps_done": len(steps_done(read("docs/harness-slice4.md"))),
         "slice4_done": sum(1 for l in section(read("docs/harness-slice4.md"), "## 완료 기준").splitlines() if l.startswith(("- [ ] ", "- [x] "))),
         "slices": len(load_slices()["rows"]),
         "slices_done": sum(1 for r in load_slices()["rows"] if r["status"] == "끝"),

@@ -17,7 +17,7 @@ import { budgetFor, getNode, loadNodes, resolveWrites, type Cause, type NodeSet 
 import { matchesAny } from "./glob.ts";
 import { featureOfTask, featurePath, featureWorkType, openQuestions, readSprint, readText } from "./plan.ts";
 import { DeviceError, deviceDown, deviceSettings, deviceUp } from "./device.ts";
-import { decideNext, sprintPlanning, sprintTag } from "./route.ts";
+import { decideNext, productTurn, sprintPlanning, sprintTag } from "./route.ts";
 import { loadState, type State } from "./state.ts";
 import { checkProject, type FeatureTrace, type Task } from "./trace.ts";
 import { perTurnCost, runReviewNode, runSessionNode } from "./turn.ts";
@@ -43,7 +43,7 @@ export interface RunOutcome {
 
 export function waitingMessage(s: State): string {
   const w = s.waiting;
-  const unit = w?.task ?? s.task ?? s.planning ?? s.sprint ?? "-";
+  const unit = w?.task ?? s.task ?? (productTurn(s) ? "제품 목표" : null) ?? s.planning ?? s.sprint ?? "-";
   const where = w ? `${unit}의 ${w.node}에서 ${w.reason}` : `${unit}의 ${s.node ?? "-"}`;
   if (w?.reason === "review") {
     return [
@@ -246,12 +246,14 @@ export function runLoop(opts: RunOptions): RunOutcome {
     const { events } = readEvents(root);
     // 일감(Stage 0·1의 기능, Stage 2의 작업)이 속한 기능의 작업 유형으로 노드를 거른다 (조각 3: 기능마다 작업 유형)
     // 스펙에 물을 것이 남았으면 디자인 노드(Stage 0의 Figma 노드)를 건너뛰고 N04에서 먼저 묻는다 (조각 3)
-    const unitF = unitFeature(root, state);
+    // 제품 목표(N00, 조각 4)는 기능이 없다. 줄에 선 스토리의 기능을 붙이지 않는다
+    const product = productTurn(state);
+    const unitF = product ? null : unitFeature(root, state);
     const asking = !!unitF && !state.task && openQuestions(readText(root, featurePath(unitF, "spec.md")) ?? "").length > 0;
     const hold = (n: string) => asking && nodes.nodes[n]?.stage === 0 && nodes.nodes[n]?.method === "figma";
     const step = decideNext(events, nodes, featureWorkType(root, unitF, config.work_type), state, hold);
     const task = state.task;
-    const feature = unitFeature(root, state);
+    const feature = unitF;
 
     if (step.kind === "human") {
       if (state.status !== "waiting_human") {
@@ -303,7 +305,7 @@ export function runLoop(opts: RunOptions): RunOutcome {
     const node = getNode(nodes, nodeId);
     // 스프린트의 Stage 1에서 기능마다 도는 노드는 그 기능으로 (조각 4). N11·N15는 기능 없이 스프린트로
     const nodeFeature = step.feature ?? feature;
-    const unit = task ?? nodeFeature ?? (sprintPlanning(state) ? state.sprint : null);
+    const unit = task ?? nodeFeature ?? (sprintPlanning(state) ? state.sprint : null) ?? (product ? "제품 목표" : null);
     if (!unit) return finish("error", `작업이나 기능 없이 ${nodeId}에 왔습니다`);
 
     // 화면 작업이 Android에서 플로우를 돌리기 전에 가상 기기를 띄운다 (이미 떠 있으면 그대로)

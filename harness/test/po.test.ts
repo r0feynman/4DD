@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import { git } from "../src/git.ts";
 import { fixtureDir, initProject } from "../src/init.ts";
+import { seedProduct } from "./product-seed.ts";
 import { appendEvent, nextId, readEvents } from "../src/ledger.ts";
 import { bashViolation } from "../src/lock.ts";
 import { loadNodes } from "../src/nodes.ts";
@@ -47,8 +48,8 @@ const SPEC = (questions: string) => `# 요구사항 스펙: 비밀번호 재설�
 비밀번호를 잊은 사용자가 재설정 링크로 새 비밀번호를 정한다.
 
 ## 요구사항
-- R4 재설정을 요청하면 30분 동안 쓸 수 있는 링크를 만든다.
-- R5 링크로 새 비밀번호를 정하면 잠긴 계정도 풀린다.
+- R4 재설정을 요청하면 30분 동안 쓸 수 있는 링크를 만든다. (P2)
+- R5 링크로 새 비밀번호를 정하면 잠긴 계정도 풀린다. (P2)
 
 ## 범위 밖
 - 메일 발송 서버
@@ -79,6 +80,7 @@ const FEATURE = `# language: ko
 beforeAll(() => {
   root = join(mkdtempSync(join(tmpdir(), "4dd-po-")), "proj");
   initProject(root, { from: fixtureDir("login-reset"), install: false });
+  seedProduct(root);
 });
 
 it("4dd init이 PO 창구 스킬을 프로젝트에 넣는다 (명령 경로를 채워서)", () => {

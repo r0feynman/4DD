@@ -34,6 +34,12 @@ export interface SessionNodeOptions {
 export function pickSession(events: LedgerEvent[], nodes: NodeSet, node: NodeDef, task: string | null, feature: string | null, state: State, sprint?: string): string | null {
   const scope = sessionScope(node);
   if (scope === "task") return task && state.task === task ? state.session : null;
+  // 제품 목표(N00, 조각 4): 마지막으로 받은 PO의 말 뒤의 N00 세션만 이어 쓴다 (예전에 제품 목표를 쓴 세션은 쓰지 않음)
+  if (node.approve?.packet === "product") {
+    const since = events.findLastIndex((e) => e.type === "human" && e.kind === "product");
+    const hit = events.slice(since + 1).filter((e): e is Extract<LedgerEvent, { type: "node_end" }> => e.type === "node_end" && e.node === node.id && !!e.session).at(-1);
+    return hit?.session ?? null;
+  }
   // stage: 같은 스테이지의 작업 세션 노드끼리 · design: 디자인 노드(N00F·N03W·N03F)끼리 (조각 3: 스테이지 세션과 따로)
   const hit = events
     .filter((e): e is Extract<LedgerEvent, { type: "node_end" }> => e.type === "node_end" && !!e.session)

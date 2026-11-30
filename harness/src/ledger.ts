@@ -123,7 +123,8 @@ export const EventSchema = z.discriminatedUnion("type", [
     id: Id("HU"),
     node: Node,
     task: Task.nullable(),
-    kind: z.enum(["approve", "edit", "hint", "reject", "reclassify", "hold", "story"]),
+    /** product: PO가 만들 서비스를 말함 (조각 4, 4dd product). 그 말이 N00의 입력이다 */
+    kind: z.enum(["approve", "edit", "hint", "reject", "reclassify", "hold", "story", "product"]),
     reason: Cause.optional(),
     /** reclassify일 때 바로잡은 원인, reject(N04)일 때 고칠 곳의 원인 */
     cause: Cause.optional(),
@@ -152,7 +153,8 @@ export const EventSchema = z.discriminatedUnion("type", [
     action: z.enum(["built", "published"]),
     node: Node,
     task: Task.nullable(),
-    feature: Feature,
+    /** 제품 목표의 검토(N00)에는 기능이 없다 (조각 4) */
+    feature: Feature.optional(),
     /** 스프린트의 검토 페이지(N15)면 스프린트와 그 기능 모두 (feature는 첫 기능) (조각 4) */
     sprint: Sprint.optional(),
     features: z.array(Feature).min(1).optional(),
@@ -166,7 +168,8 @@ export const EventSchema = z.discriminatedUnion("type", [
     ...Common,
     id: Id("PK"),
     boundary: z.enum(PACKETS),
-    feature: Feature,
+    /** 제품 목표의 패킷(product)에는 기능이 없다 (조각 4) */
+    feature: Feature.optional(),
     /** 스프린트의 패킷 1 → 2는 스프린트의 기능 모두를 고정한다 (feature는 첫 기능) (조각 4) */
     sprint: Sprint.optional(),
     features: z.array(Feature).min(1).optional(),

@@ -20,7 +20,8 @@ import { bashViolation, canSessionWrite } from "./lock.ts";
 import { CAUSES, getNode, loadNodes, type Cause } from "./nodes.ts";
 import { loadState, type State } from "./state.ts";
 import { checkProject, formatIssues, nextIds } from "./trace.ts";
-import { approveReview, buildReview, recordPublished, rejectReview, tellStory, type Speaker } from "./po.ts";
+import { approveReview, buildReview, recordPublished, rejectReview, tellProduct, tellStory, type Speaker } from "./po.ts";
+import { checkProductLinks, readProduct } from "./product.ts";
 import { featureOfTask, STORY_TYPES, type StoryType } from "./plan.ts";
 import { bootedSerial, DeviceError, deviceDown, deviceSettings, deviceUp } from "./device.ts";
 import { figmaAccess, figmaCheck, figmaSetupHint } from "./figma.ts";
@@ -29,8 +30,9 @@ const USAGE = `사용법: 4dd <명령>
 
   run [--agent claude|codex] [--max-tasks N] [--root 폴더]   지휘 루프. 끝나거나 사람이 필요할 때까지 돈다 (0 끝 · 3 사람 대기 · 1 오류)
   human <approve|hint|reclassify|hold> [글|원인] [--minutes N] [--by po|dev] [--to <노드>] [--root 폴더]   사람 개입을 남기고 다시 시작할 수 있게 한다. approve --to는 같은 노드를 다시 하지 않고 그 노드부터 이어 감
+  product "<PO의 말>" [--by po|dev|script] [--channel chat|terminal]   N00: PO가 말한 만들 서비스를 받는다. 스토리보다 먼저 제품 목표와 완성 조건을 쓰고 PO 승인을 받는다. 완성 조건을 바꿀 때도 같은 명령 (PO 창구, 조각 4)
   story --feature <이름> [--type mobile|web|backend] "<PO의 말>" [--by po|dev|script] [--channel chat|terminal]   N01: 스토리를 받아 줄에 세운다. 차례가 오면 그 기능의 Stage 0을 돌고, N04 승인을 받은 기능은 한 스프린트로 묶인다 (PO 창구). --type은 「기능 단위」 프로젝트에서 기능의 작업 유형
-  review [--url <주소> [--id RV…]] [--root 폴더]   기다리는 승인(N04, N15)의 검토 페이지를 만든다. --url은 게시한 주소를 남긴다 (PO 창구)
+  review [--url <주소> [--id RV…]] [--root 폴더]   기다리는 승인(N00, N04, N15)의 검토 페이지를 만든다. --url은 게시한 주소를 남긴다 (PO 창구)
   human approve --review <RV…> --quote "<PO의 말>"   검토 해시를 확인하고 승인, 스테이지 패킷을 남긴다 (PO 창구)
   human reject --review <RV…> (--cause <원인> | --to <노드> [--feature <기능>]) --quote "<PO의 말>"   되돌린다. PO의 말은 다음 차례의 힌트와 학습 후보가 된다 (PO 창구). 스프린트의 N15를 N13·N14로 되돌릴 때 기능이 여럿이면 --feature
   report [--root 폴더]                         원장만으로 개선 지표와 반복 실수·비효율 질의 결과 (.4dd/report.md)
@@ -106,11 +108,13 @@ function checkTrace(dir: string | undefined, stage0 = false): number {
   const report = formatIssues(traces);
   const errors = traces.reduce((n, t) => n + t.issues.filter((i) => i.level === "error").length, 0);
   const summary = traces.map((t) => `${t.dir}: 요구사항 ${t.requirements.length} · 시나리오 ${t.scenarios.length} · 작업 ${t.tasks.length}`).join("\n");
-  if (errors > 0) {
-    err(`${report}\n추적 검사 실패: 오류 ${errors}개`);
+  // 조각 4: 제품 목표가 있으면 요구사항이 완성 조건에 이어져 있는지도 본다
+  const links = readProduct(root) ? checkProductLinks(root) : null;
+  if (errors > 0 || (links && !links.ok)) {
+    err(`${report}${links && !links.ok ? `\n${links.detail}` : ""}\n추적 검사 실패: 오류 ${errors + (links && !links.ok ? 1 : 0)}개`);
     return 2;
   }
-  out(`${summary}\n${report ? report + "\n" : ""}추적 검사 통과`);
+  out(`${summary}${links ? `\n${links.detail}` : ""}\n${report ? report + "\n" : ""}추적 검사 통과`);
   return 0;
 }
 
@@ -128,7 +132,10 @@ function status(dir: string | undefined): number {
     `되돌림: 작업 전체 ${s.task_backtracks}번${Object.entries(s.fails).filter(([, n]) => n > 0).map(([k, n]) => ` · ${k} 연속 ${n}번`).join("")}`,
     `끝낸 작업: ${s.done_tasks.join(", ") || "-"}${s.held_tasks.length ? ` · 보류: ${s.held_tasks.join(", ")}` : ""}`,
   ];
-  // 조각 4: 스프린트와 줄에 선 스토리
+  // 조각 4: 제품 목표, 스프린트, 줄에 선 스토리
+  const product = readProduct(root);
+  const PRODUCT_WORD = { none: "아직 없음 (4dd product로 받음)", asked: "PO의 말을 받음, N00 승인 전", approved: "승인됨" } as const;
+  lines.push(`제품 목표: ${PRODUCT_WORD[s.product]}${product ? ` · ${product.goal} · 완성 조건 ${product.conditions.map((c) => c.id).join(", ") || "-"}` : ""}`);
   if (s.sprint) lines.push(`스프린트: ${s.sprint} (${s.sprint_planned ? "Stage 2 개발" : "Stage 1 플래닝"}) · 기능: ${s.sprint_features.join(", ") || "-"}`);
   if (s.stories.length || s.approved.length) lines.push(`스토리 줄: ${s.stories.join(", ") || "-"}${s.approved.length ? ` · 첫 승인을 받고 스프린트를 기다림: ${s.approved.join(", ")}` : ""}`);
   if (s.waiting) lines.push(`기다리는 이유: ${s.waiting.node}에서 ${s.waiting.reason}`);
@@ -290,6 +297,15 @@ function main(argv: string[]): number {
       const fine = r.reason === "done" || r.reason === "paused";
       (fine ? out : err)(r.message);
       return fine ? 0 : r.reason === "error" ? 1 : 3;
+    }
+    if (cmd === "product") {
+      const { pos, opt } = parseArgs(rest);
+      if (!pos.length) {
+        err('사용법: 4dd product "<PO의 말>" [--by po|dev|script] [--channel chat|terminal]');
+        return 1;
+      }
+      out(tellProduct(resolve(str(opt.root) ?? "."), pos.join(" "), speaker(opt)));
+      return 0;
     }
     if (cmd === "story") {
       const { pos, opt } = parseArgs(rest);

@@ -9,6 +9,7 @@ import { loadConfig } from "../src/config.ts";
 import { buildContext } from "../src/context.ts";
 import { platformScenarios, runGate, taskPlatforms } from "../src/gate.ts";
 import { fixtureDir, initProject } from "../src/init.ts";
+import { seedProduct } from "./product-seed.ts";
 import { readEvents } from "../src/ledger.ts";
 import { failRoute, loadNodes, nextNode } from "../src/nodes.ts";
 import { PNG } from "pngjs";
@@ -51,11 +52,12 @@ const gate = (nodeId: string) => runGate({ root, config: loadConfig(root), nodes
 beforeAll(() => {
   root = join(mkdtempSync(join(tmpdir(), "4dd-platform-")), "proj");
   initProject(root, { from: fixtureDir("login-app"), install: false });
+  seedProduct(root);
   put("4dd.config.yaml", config());
   put("specs/login-screen/story.md", "# 스토리: login-screen (HU1)\n\n작업 유형: mobile\n\n로그인 화면이 있으면 좋겠어요.\n");
   put(
     "specs/login-screen/spec.md",
-    "# 요구사항 스펙: 로그인 화면 (N02)\n\n## 목적\n로그인 화면.\n\n## 요구사항\n- R10 아이디와 비밀번호로 로그인하면 환영 화면이 나온다.\n\n## 범위 밖\n- 없음\n\n## 제약\n- 없음\n\n## 물을 것\n- 없음\n",
+    "# 요구사항 스펙: 로그인 화면 (N02)\n\n## 목적\n로그인 화면.\n\n## 요구사항\n- R10 아이디와 비밀번호로 로그인하면 환영 화면이 나온다. (P1)\n\n## 범위 밖\n- 없음\n\n## 제약\n- 없음\n\n## 물을 것\n- 없음\n",
   );
   put("specs/login-screen/login-screen.feature", "# language: ko\n기능: 로그인 화면\n\n  @S15 @R10\n  시나리오: 맞는 비밀번호로 로그인\n    만일 아이디 \"kim01\"로 로그인하면\n    그러면 환영 화면이 보인다\n");
   put("specs/login-screen/tasks.md", "# 작업 목록: 로그인 화면 (N14)\n\n- [ ] T9 로그인 화면 (R10)\n");
@@ -80,12 +82,14 @@ describe("기능마다 작업 유형 (조각 3)", () => {
     const ENV = {} as NodeJS.ProcessEnv;
     const fresh = join(mkdtempSync(join(tmpdir(), "4dd-story-")), "proj");
     initProject(fresh, { from: fixtureDir("login-app"), install: false });
+    seedProduct(fresh);
     tellStory(fresh, "signup-screen", "회원 가입 화면이 있으면 좋겠어요", { by: "script", type: "mobile" }, ENV);
     expect(readFileSync(join(fresh, "specs/signup-screen/story.md"), "utf8")).toContain("작업 유형: mobile");
     expect(featureWorkType(fresh, "signup-screen", "feature")).toBe("mobile");
     // 기능 단위가 아닌 프로젝트(login-reset은 backend)에서는 다른 유형을 받지 않는다
     const backend = join(mkdtempSync(join(tmpdir(), "4dd-story-")), "proj");
     initProject(backend, { from: fixtureDir("login-reset"), install: false });
+    seedProduct(backend);
     expect(() => tellStory(backend, "screen", "화면", { by: "script", type: "mobile" }, ENV)).toThrow(PoError);
   });
 

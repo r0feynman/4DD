@@ -36,6 +36,8 @@ export const CONTEXT_ITEMS = [
   "states", "design_system",
   // 조각 3 (Stage 2의 화면 작업: 기준 화면, 플로우 파일, 화면 상태, 디자인 시스템 부품)
   "screens",
+  // 조각 4: 제품 목표와 완성 조건 (N00은 PO의 말과 지금 파일, N02는 완성 조건 목록)
+  "product",
 ] as const;
 export const GATE_CHECKS = [
   "scenario_files_exist", "new_tests", "test_count_kept", "tdd_order", "no_new_skips", "locked_unchanged",
@@ -43,10 +45,13 @@ export const GATE_CHECKS = [
   "spec_sections", "trace_scenarios", "trace_full", "design_sections", "sprint_goal", "backlog_ids", "packet_unchanged", "requirements_kept",
   // 조각 3 (화면 기능)
   "tokens_match", "code_connect_complete", "states_complete", "frames_complete", "visual_match", "app_builds",
+  // 조각 4 (제품 목표: N00은 칸과 이미 있는 요구사항 잇기, N02는 요구사항마다 완성 조건 ID)
+  "product_sections", "product_links",
 ] as const;
 /** 검토 페이지에 넣을 수 있는 것 (조각 2) */
-export const REVIEW_ITEMS = ["story", "spec", "scenarios", "sprint", "design", "tasks", "review_results", "states", "frames", "design_system"] as const;
-export const PACKETS = ["0-1", "1-2"] as const;
+export const REVIEW_ITEMS = ["story", "spec", "scenarios", "sprint", "design", "tasks", "review_results", "states", "frames", "design_system", "product"] as const;
+/** 스테이지 패킷의 경계. product: 제품 목표와 완성 조건 (N00, 조각 4) */
+export const PACKETS = ["0-1", "1-2", "product"] as const;
 export type Packet = (typeof PACKETS)[number];
 
 const NodeId = z.string().regex(NODE_ID, "노드 ID 꼴(N21, N26F …)이 아닙니다");
@@ -114,7 +119,7 @@ const NodeSchema = z.strictObject({
   session: z.enum(["task", "stage", "design"]).optional(),
   /** 노드가 쓸 수 있는 Figma 도구 (조각 3): write는 그리기까지, read는 읽기만. 없으면 Figma를 열지 않음 */
   figma: z.enum(["write", "read"]).optional(),
-  /** project: 프로젝트에 한 번만 도는 노드 (N00F). 이미 통과했으면 건너뜀 */
+  /** project: 프로젝트에 한 번만 도는 노드 (N00F, N00). N00F는 이미 통과했으면 건너뛰고, N00은 PO가 제품 목표를 바꾸면(4dd product) 다시 돈다 */
   once: z.enum(["project"]).optional(),
   /** sprint: 스프린트에 한 번 도는 노드 (조각 4: N11, N15). 없으면 Stage 1의 노드는 스프린트의 기능마다 돈다 */
   unit: z.enum(["sprint"]).optional(),
@@ -351,6 +356,9 @@ export function sessionScope(n: NodeDef): "task" | "stage" | "design" {
 export function approvalNode(set: NodeSet, packet: Packet): string | null {
   return set.order.find((id) => set.nodes[id].approve?.packet === packet) ?? null;
 }
+
+/** 제품 목표 노드(N00)인가: 기능이나 스프린트가 아니라 프로젝트를 일감으로 돈다 (조각 4) */
+export const isProductNode = (set: NodeSet, id: string): boolean => set.nodes[id]?.approve?.packet === "product";
 
 /** 노드의 writes에서 {feature}를 지금 기능 폴더 이름으로 바꾼다 */
 export function resolveWrites(n: NodeDef, feature: string | null): string[] {

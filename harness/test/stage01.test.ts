@@ -6,6 +6,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import type { Adapter, TurnRequest, TurnResult } from "../src/adapters.ts";
 import { git } from "../src/git.ts";
 import { fixtureDir, initProject } from "../src/init.ts";
+import { seedProduct } from "./product-seed.ts";
 import { appendEvent, nextId, readEvents } from "../src/ledger.ts";
 import { loadNodes } from "../src/nodes.ts";
 import { approveReview, buildReview, rejectReview, tellStory } from "../src/po.ts";
@@ -25,7 +26,7 @@ const put = (rel: string, text: string) => {
 };
 
 const SPEC = (questions: string) =>
-  `# 요구사항 스펙: 비밀번호 재설정 (N02)\n\n## 목적\n비밀번호를 잊은 사용자가 링크로 새 비밀번호를 정한다.\n\n## 요구사항\n- R4 재설정을 요청하면 30분 동안 쓸 수 있는 링크를 만든다.\n- R5 링크로 새 비밀번호를 정하면 잠긴 계정도 풀린다.\n\n## 범위 밖\n- 메일 발송 서버\n\n## 제약\n- 링크는 한 번만 쓴다.\n\n## 물을 것\n${questions}\n`;
+  `# 요구사항 스펙: 비밀번호 재설정 (N02)\n\n## 목적\n비밀번호를 잊은 사용자가 링크로 새 비밀번호를 정한다.\n\n## 요구사항\n- R4 재설정을 요청하면 30분 동안 쓸 수 있는 링크를 만든다. (P2)\n- R5 링크로 새 비밀번호를 정하면 잠긴 계정도 풀린다. (P2)\n\n## 범위 밖\n- 메일 발송 서버\n\n## 제약\n- 링크는 한 번만 쓴다.\n\n## 물을 것\n${questions}\n`;
 const FEATURE = `# language: ko\n기능: 비밀번호 재설정\n\n  @S4 @R4\n  시나리오: 링크 만들기\n    만일 재설정을 요청하면\n    그러면 응답 상태는 202이다\n\n  @S5 @R5\n  시나리오: 링크로 바꾸기\n    만일 링크로 새 비밀번호를 정하면\n    그러면 응답 상태는 200이다\n`;
 const DESIGN = `# 설계: 비밀번호 재설정\n\n## 구조\nsrc/t4.ts (R4), src/t5.ts (R5)\n\n## API\nPOST /password-reset (S4), POST /password-reset/confirm (S5)\n\n## 데이터 모델\n토큰\n\n## 규칙\n30분\n\n## 기존 기능에 주는 영향\n없음\n`;
 const TASKS = "# 작업 목록: 비밀번호 재설정 (N14)\n\n- [ ] T4 재설정 링크 API (R4)\n- [ ] T5 링크로 비밀번호 바꾸기 (R5)\n";
@@ -82,6 +83,7 @@ describe("각본 PO로 스토리부터 Stage 2 끝까지 (로그인에 두 번�
     // 로그인 코드가 fastify를 쓰므로, 하네스의 node_modules를 빌리지 않고 시험 프로젝트의 의존 패키지를 설치한다
     root = join(mkdtempSync(join(tmpdir(), "4dd-stage01-")), "proj");
     initProject(root, { from: fixtureDir("login-reset") });
+    seedProduct(root);
   }, 180_000);
 
   it("스토리를 받으면 N02, N03을 돌고 N04에서 검토 승인을 기다리며 끝난다", () => {
@@ -131,7 +133,7 @@ describe("각본 PO로 스토리부터 Stage 2 끝까지 (로그인에 두 번�
     expect(loadState(root).state.done_tasks).toEqual(["T4", "T5"]);
     expect(readFileSync(join(root, `specs/${F}/tasks.md`), "utf8")).toMatch(/- \[x\] T4[\s\S]*- \[x\] T5/);
     const packets = readEvents(root).events.filter((e) => e.type === "packet").map((e) => (e.type === "packet" ? e.boundary : ""));
-    expect(packets).toEqual(["0-1", "1-2"]);
+    expect(packets).toEqual(["product", "0-1", "1-2"]); // product: 시험 도우미가 넣은 제품 목표
     // 각본 PO의 개입은 사람 개입 수에 넣지 않도록 by: script로 남는다
     const humans = readEvents(root).events.filter((e) => e.type === "human" && e.feature === F);
     expect(humans.every((e) => e.type === "human" && e.by === "script")).toBe(true);

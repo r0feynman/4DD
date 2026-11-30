@@ -6,6 +6,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import type { Adapter, TurnRequest, TurnResult } from "../src/adapters.ts";
 import { git } from "../src/git.ts";
 import { fixtureDir, initProject } from "../src/init.ts";
+import { seedProduct } from "./product-seed.ts";
 import { appendEvent, nextId, readEvents } from "../src/ledger.ts";
 import { loadNodes } from "../src/nodes.ts";
 import { approveReview, buildReview, rejectReview, tellStory } from "../src/po.ts";
@@ -28,13 +29,13 @@ const put = (rel: string, text: string) => {
 /** 기능마다 쓸 문서 (프로젝트 전체 ID: A는 R4·R5·S4·S5·T4·T5, B는 R6·S6·T6) */
 const DOCS: Record<string, { spec: string; feature: string; design: string; tasks: string }> = {
   [A]: {
-    spec: "# 요구사항 스펙: 비밀번호 재설정 (N02)\n\n## 목적\n링크로 새 비밀번호를 정한다.\n\n## 요구사항\n- R4 재설정 링크를 만든다.\n- R5 링크로 새 비밀번호를 정한다.\n\n## 범위 밖\n- 메일\n\n## 제약\n- 한 번만 쓴다.\n\n## 물을 것\n- 없음\n",
+    spec: "# 요구사항 스펙: 비밀번호 재설정 (N02)\n\n## 목적\n링크로 새 비밀번호를 정한다.\n\n## 요구사항\n- R4 재설정 링크를 만든다. (P2)\n- R5 링크로 새 비밀번호를 정한다. (P2)\n\n## 범위 밖\n- 메일\n\n## 제약\n- 한 번만 쓴다.\n\n## 물을 것\n- 없음\n",
     feature: "# language: ko\n기능: 비밀번호 재설정\n\n  @S4 @R4\n  시나리오: 링크 만들기\n    만일 재설정을 요청하면\n    그러면 응답 상태는 202이다\n\n  @S5 @R5\n  시나리오: 링크로 바꾸기\n    만일 링크로 새 비밀번호를 정하면\n    그러면 응답 상태는 200이다\n",
     design: "# 설계: 비밀번호 재설정\n\n## 구조\nsrc/t4.ts (R4), src/t5.ts (R5)\n\n## API\nPOST /password-reset (S4), POST /password-reset/confirm (S5)\n\n## 데이터 모델\n토큰\n\n## 규칙\n30분\n\n## 기존 기능에 주는 영향\n없음\n",
     tasks: "# 작업 목록: 비밀번호 재설정 (N14)\n\n- [ ] T4 재설정 링크 API (R4)\n- [ ] T5 링크로 비밀번호 바꾸기 (R5)\n",
   },
   [B]: {
-    spec: "# 요구사항 스펙: 로그아웃 (N02)\n\n## 목적\n로그인한 사용자가 로그아웃한다.\n\n## 요구사항\n- R6 로그아웃하면 세션을 지운다.\n\n## 범위 밖\n- 모든 기기에서 로그아웃\n\n## 제약\n- 없음\n\n## 물을 것\n- 없음\n",
+    spec: "# 요구사항 스펙: 로그아웃 (N02)\n\n## 목적\n로그인한 사용자가 로그아웃한다.\n\n## 요구사항\n- R6 로그아웃하면 세션을 지운다. (P1)\n\n## 범위 밖\n- 모든 기기에서 로그아웃\n\n## 제약\n- 없음\n\n## 물을 것\n- 없음\n",
     feature: "# language: ko\n기능: 로그아웃\n\n  @S6 @R6\n  시나리오: 로그아웃\n    만일 로그아웃하면\n    그러면 응답 상태는 204이다\n",
     design: "# 설계: 로그아웃\n\n## 구조\nsrc/t6.ts (R6)\n\n## API\nPOST /logout (S6)\n\n## 데이터 모델\n세션\n\n## 규칙\n없음\n\n## 기존 기능에 주는 영향\n없음\n",
     tasks: "# 작업 목록: 로그아웃 (N14)\n\n- [ ] T6 로그아웃 API (R6)\n",
@@ -94,6 +95,7 @@ describe("스토리 둘을 한 스프린트로 (조각 4 1단계)", () => {
   beforeAll(() => {
     root = join(mkdtempSync(join(tmpdir(), "4dd-sprint-")), "proj");
     initProject(root, { from: fixtureDir("login-reset") });
+    seedProduct(root);
   }, 180_000);
 
   it("두 번째 스토리는 첫 기능이 N04를 기다리는 동안 줄에 서고, 첫 기능의 승인 뒤 Stage 0을 돈다", () => {

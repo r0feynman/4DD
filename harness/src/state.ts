@@ -8,8 +8,8 @@ import { join } from "node:path";
 import { DIR, readEvents, type LedgerEvent } from "./ledger.ts";
 
 export const STATE_FILE = "state.json";
-/** 접는 규칙이 바뀌면 올린다. 그러면 저장된 state.json을 버리고 원장에서 다시 만든다 (3: 리뷰 세션을 작업 세션으로 쓰지 않음, 4: 스프린트) */
-export const STATE_SCHEMA_VERSION = 4;
+/** 접는 규칙이 바뀌면 올린다. 그러면 저장된 state.json을 버리고 원장에서 다시 만든다 (3: 리뷰 세션을 작업 세션으로 쓰지 않음, 4: 스프린트, 5: 제품 목표) */
+export const STATE_SCHEMA_VERSION = 5;
 export const statePath = (root: string) => join(root, DIR, STATE_FILE);
 
 export type Status = "idle" | "running" | "waiting_human" | "done" | "stopped";
@@ -44,6 +44,11 @@ export interface State {
   sprint_features: string[];
   /** 스프린트의 Stage 1이 끝났나 (N15 승인, 패킷 1 → 2) */
   sprint_planned: boolean;
+  /**
+   * 제품 목표 (조각 4). none: 받은 적 없음 · asked: PO가 4dd product로 말했고 N00 승인을 아직 받지 않음
+   * (스토리의 Stage 0보다 먼저 N00을 돈다) · approved: N00 승인(패킷 product)을 받음
+   */
+  product: "none" | "asked" | "approved";
   /** 지금 작업에서 노드별 연속 실패 수. 통과하면 0 */
   fails: Record<string, number>;
   /** 지금 작업의 되돌림 총합 */
@@ -77,6 +82,7 @@ export function initialState(): State {
     sprint: null,
     sprint_features: [],
     sprint_planned: false,
+    product: "none",
     fails: {},
     task_backtracks: 0,
     waiting: null,
@@ -190,7 +196,13 @@ export function reduce(prev: State, e: LedgerEvent): State {
       s.waiting = { node: e.node, task: e.task, reason: e.reason };
       break;
     case "packet":
-      if (e.boundary === "0-1" && !s.task) {
+      if (e.boundary === "product") {
+        // N00 승인: 제품 목표와 완성 조건이 정해짐. 줄에 선 스토리가 있으면 그 Stage 0으로 이어 간다
+        s.product = "approved";
+        if (!s.task) resetUnit(s);
+      } else if (!e.feature) {
+        break;
+      } else if (e.boundary === "0-1" && !s.task) {
         // N04 승인: 스토리 줄에서 빼고 스프린트를 기다리는 기능에 넣는다 (Stage 2에서 돌아온 작업의 재승인은 빼고)
         s.stories = without(s.stories, e.feature);
         if (!s.approved.includes(e.feature) && !s.sprint_features.includes(e.feature)) s.approved.push(e.feature);
@@ -230,6 +242,16 @@ export function reduce(prev: State, e: LedgerEvent): State {
     case "review":
       break;
     case "human":
+      if (e.kind === "product") {
+        // 제품 목표를 받음 (조각 4): 지금 하던 작업·스프린트가 끝나면 스토리의 Stage 0보다 먼저 N00을 돈다.
+        // N00이 검토를 기다리던 중에 새로 말하면 그 대기를 풀고 새 말로 다시 쓴다
+        s.product = "asked";
+        if (s.waiting?.node === e.node) {
+          s.waiting = null;
+          s.status = "idle";
+        }
+        break;
+      }
       if (e.kind === "story") {
         // 스토리: 스토리 줄 끝에 넣는다 (조각 4). 다시 받은 스토리(N01·N12가 기다림)는 그 기능의 대기를 푼다
         const f = e.feature;

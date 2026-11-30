@@ -4,6 +4,8 @@
 # Figma 노드(N00F, N03W, N03F, N26F)는 조각 3에서, N00은 조각 4에서 더한다.
 # 조각 4: 스토리 여러 개를 Stage 0에서 각각 승인받은 뒤 한 스프린트로 묶는다. Stage 1의 unit: sprint 노드(N11, N15)는 스프린트에 한 번,
 # 나머지(N12~N14)는 스프린트의 기능마다 차례로 돈다.
+# 조각 4: N00(제품 목표와 완성 조건)은 기능이 아니라 프로젝트를 일감으로 돈다. PO가 4dd product로 말하면 스토리의 Stage 0보다 먼저 돌고,
+# PO가 승인하면 패킷 product를 남긴다. 그 뒤 N02는 요구사항마다 완성 조건 ID를 단다.
 # 노드 순서는 이 파일에 적힌 순서이고, next로 바꿀 수 있다.
 #
 # actor:    harness(지휘 프로그램이 직접) | worker(작업 세션) | reviewer(별도 리뷰 세션) | human(사람, PO 창구가 옮김)
@@ -26,6 +28,22 @@ defaults:
 
 # ---------------------------------------------------------------- Stage 0 백로그 정리
 
+N00:
+  name: 제품 목표와 완성 조건 (프로젝트에 한 번)
+  stage: 0
+  method: scrum
+  kind: work
+  actor: worker                   # 작업 세션이 PO의 말로 초안을 쓰고, PO가 검토 페이지에서 승인
+  once: project                   # PO가 4dd product로 제품 목표를 바꾸면 다시 돎
+  instruction: instructions/N00.md
+  reads: [product, other_specs, last_gate, hint]
+  writes: ["specs/product.md"]
+  gate:
+    checks: [product_sections, product_links]   # 칸과 줄 형식, 이미 있는 요구사항이 모두 완성 조건에 이어짐
+  review: [product]
+  approve: {packet: product, requires: [no_open_questions]}
+  on_reject: [N00]                # PO의 말을 붙여 같은 노드 다시
+
 N01:
   name: 사용자 스토리 작성
   stage: 0
@@ -41,10 +59,10 @@ N02:
   kind: work
   actor: worker
   instruction: instructions/N02.md
-  reads: [story, spec, other_specs, ids, last_gate, hint]
+  reads: [story, spec, product, other_specs, ids, last_gate, hint]
   writes: ["specs/{feature}/spec.md"]
   gate:
-    checks: [spec_sections, requirements_kept]   # requirements_kept: Stage 2에서 돌아왔을 때 요구사항을 더하거나 빼지 않음
+    checks: [spec_sections, requirements_kept, product_links]   # requirements_kept: Stage 2에서 돌아왔을 때 요구사항을 더하거나 빼지 않음 · product_links: 요구사항마다 완성 조건 ID (조각 4)
 
 N03:
   name: 시나리오 작성

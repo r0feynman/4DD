@@ -17,6 +17,7 @@ import { DESIGN_SECTIONS, E2E_DIR, E2E_EXT, e2eFile, featureIds, featureOfTask, 
 import { countAtRef, countSource, countWorktree } from "./testscan.ts";
 import { checkProject, parseSpec, scenariosForTask, type TraceMode } from "./trace.ts";
 import { loadState } from "./state.ts";
+import { checkProductLinks, checkProductSections } from "./product.ts";
 
 export const GATE_DIR = `${DIR}/gates`;
 /** 통과한 리뷰 세션이 남긴 참고 지적의 머리말 (검토 페이지가 찾음) */
@@ -366,6 +367,9 @@ function sprintCheck(name: "sprint_goal" | "backlog_ids", ctx: GateContext): Gat
 function planCheck(name: GateCheck, ctx: GateContext, events: LedgerEvent[]): GateCheckResult {
   const { root } = ctx;
   if (name === "sprint_goal" || name === "backlog_ids") return sprintCheck(name, ctx);
+  // 조각 4: 제품 목표. N00은 기능 없이 product.md를, N02는 그 기능의 요구사항 줄 끝 완성 조건 ID를 본다
+  if (name === "product_sections") return { name, ...checkProductSections(root) };
+  if (name === "product_links") return { name, ...checkProductLinks(root, ctx.feature) };
   const f = ctx.feature;
   if (!f) return { name, ok: false, detail: `${name}: 어느 기능인지 모릅니다 (하네스 오류)` };
   const traceErrors = (mode: TraceMode) =>

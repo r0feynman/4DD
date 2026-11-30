@@ -8,15 +8,17 @@ import { join } from "node:path";
 import { marked } from "marked";
 import { FRAMES_DIR, parseStates } from "./design.ts";
 import { GATE_DIR, SPEC_CONFLICT } from "./gate.ts";
-import type { LedgerEvent } from "./ledger.ts";
+import { DIR, type LedgerEvent } from "./ledger.ts";
 import type { NodeDef } from "./nodes.ts";
 import { DESIGN_SECTIONS, featureFiles, featurePath, listItems, openQuestions, readSprint, readText, sections, type FileHash } from "./plan.ts";
 import { checkFeatureDir, parseSpec, parseTasks, scenariosForTask } from "./trace.ts";
+import { allRequirements, conditionLinks, hasProduct, NO_CONDITION, readProduct, requirementTags, stripTags } from "./product.ts";
 
 export interface ReviewPageInput {
   root: string;
   node: NodeDef;
-  feature: string;
+  /** 제품 목표의 검토(N00)면 null (조각 4) */
+  feature: string | null;
   /** 스프린트의 검토(N15)면 스프린트와 그 기능 모두 (조각 4) */
   sprint?: string;
   features?: string[];
@@ -28,9 +30,9 @@ export interface ReviewPageInput {
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const md = (s: string) => marked.parse(s, { async: false }) as string;
-/** 문장 안의 R4, S5, T6을 칩으로 */
-const chips = (s: string) => esc(s).replace(/\b([RST])(\d+)\b/g, '<span class="id id-$1">$1$2</span>');
-const idChip = (id: string) => `<span class="id id-${id[0]}">${esc(id)}</span>`;
+/** 문장 안의 R4, S5, T6, P1을 칩으로 */
+const chips = (s: string) => esc(s).replace(/\b([RSTP])(\d+)\b/g, '<span class="id id-$1">$1$2</span>');
+const idChip = (id: string) => (id === NO_CONDITION ? '<span class="id id-none" title="어느 완성 조건에도 들지 않음">P-</span>' : `<span class="id id-${id[0]}">${esc(id)}</span>`);
 
 /** 기능의 이름: 스펙 제목(「# 요구사항 스펙: 비밀번호 재설정 (N02)」)에서, 없으면 폴더 이름 */
 export function featureTitle(root: string, feature: string): string {
@@ -163,17 +165,26 @@ function n04Body(root: string, feature: string, events: LedgerEvent[] = []): str
   const scen = featureFiles(root, feature).map((f) => readScenarios(readText(root, f) ?? ""));
   const all = scen.flatMap((x) => x.scenarios);
   const background = scen.flatMap((x) => x.background);
+  // 조각 4: 요구사항마다 채우는 완성 조건 칩. 어느 조건에도 들지 않는 요구사항(P-)은 아래 칸에 따로 모은다
+  const product = hasProduct(root);
+  const tagsOf = (r: { text: string }) => requirementTags(r.text) ?? [];
+  const unlinked = product ? reqs.filter((r) => tagsOf(r).includes(NO_CONDITION) || tagsOf(r).length === 0) : [];
   const reqCards = reqs
     .map((r) => {
       const ss = all.filter((s) => s.reqs.includes(r.id));
-      return `<article class="card req"><header>${idChip(r.id)}</header><p>${chips(r.text)}</p><footer>${ss.length ? `시나리오 ${ss.map((s) => idChip(s.id)).join("")}` : '<span class="warn">이 요구사항을 확인하는 시나리오가 없습니다</span>'}</footer></article>`;
+      const ps = tagsOf(r).filter((t) => t !== NO_CONDITION);
+      return `<article class="card req${unlinked.includes(r) ? " loose" : ""}"><header>${idChip(r.id)}${ps.map(idChip).join("")}${product && !ps.length ? idChip(NO_CONDITION) : ""}</header><p>${chips(stripTags(r.text))}</p><footer>${ss.length ? `시나리오 ${ss.map((s) => idChip(s.id)).join("")}` : '<span class="warn">이 요구사항을 확인하는 시나리오가 없습니다</span>'}</footer></article>`;
     })
     .join("");
+  const looseBlock = unlinked.length
+    ? `<section class="loose-box"><h2>어느 완성 조건에도 들지 않는 요구사항 ${unlinked.length}개</h2><p>제품 목표의 완성 조건과 이어지지 않습니다. 꼭 필요한지 봐 주세요. 필요 없으면 「빼 주세요」라고 적어 주세요.</p><ul>${unlinked.map((r) => `<li>${idChip(r.id)} ${chips(stripTags(r.text))}</li>`).join("")}</ul></section>`
+    : "";
   return `
 <section class="story"><span class="k">PO의 스토리</span><p>${esc(story)}</p></section>
 ${questions.length ? `<section class="ask"><h2>답이 필요한 것 ${questions.length}개</h2><p>이 질문에 답해 주셔야 승인할 수 있습니다. 답을 받으면 스펙을 고쳐 다시 보여 드립니다.</p><ol>${questions.map((q) => `<li>${chips(q)}</li>`).join("")}</ol></section>` : ""}
 <section><h2>목적</h2><p class="lead">${esc(sec.get("목적") ?? "")}</p></section>
-<section><h2>요구사항 ${reqs.length}개</h2><div class="grid">${reqCards}</div></section>
+<section><h2>요구사항 ${reqs.length}개</h2>${product ? '<p class="muted">요구사항 옆의 보라색 칩은 이 요구사항이 채우는 제품의 완성 조건입니다.</p>' : ""}<div class="grid">${reqCards}</div></section>
+${looseBlock}
 <section><h2>시나리오 ${all.length}개</h2>
 ${background.length ? `<div class="bg"><span class="k">모든 시나리오의 시작</span><ol class="steps">${background.map((x) => `<li><b class="kw ${KW_CLASS[x.kw] ?? "and"}">${esc(x.kw)}</b> ${esc(x.text)}</li>`).join("")}</ol></div>` : ""}
 <div class="grid">${all.map((s) => scenarioCard(s, screens(s.id))).join("")}</div></section>
@@ -181,6 +192,47 @@ ${firstDesign ? designSystemBlock(root) : ""}
 <section class="two"><div><h2>하지 않는 것</h2><ul>${listItems(sec.get("범위 밖")).map((x) => `<li>${chips(x)}</li>`).join("") || "<li>없음</li>"}</ul></div>
 <div><h2>지켜야 할 것</h2><ul>${listItems(sec.get("제약")).map((x) => `<li>${chips(x)}</li>`).join("") || "<li>없음</li>"}</ul></div></section>
 <section class="how"><h2>답하는 법</h2><p>채팅에 <b>「승인」</b>이라고 적어 주세요. 고칠 점이나 물을 것의 답이 있으면 그대로 적어 주세요. 에이전트가 스펙과 시나리오를 고쳐 새 검토 페이지를 보여 드립니다.</p></section>`;
+}
+
+/** 제품 목표의 검토 페이지 (N00, 조각 4): 목표, 완성 조건 카드, 이미 있는 기능의 요구사항이 어느 조건에 이어졌는지 */
+function productBody(root: string, events: LedgerEvent[]): string {
+  const p = readProduct(root) ?? { goal: "", conditions: [], links: [], outOfScope: [], questions: [], problems: [] };
+  const asked = events.filter((e): e is Extract<LedgerEvent, { type: "human" }> => e.type === "human" && e.kind === "product").at(-1);
+  const words = asked ? readText(root, `${DIR}/human/${asked.id}.md`) : null;
+  const links = conditionLinks(root, p);
+  const all = allRequirements(root);
+  const linkedTo = (pid: string) => all.filter((x) => (links.get(x.req.id) ?? []).includes(pid));
+  const byReq = p.conditions.filter((c) => c.method === "요구사항").length;
+  const condCards = p.conditions
+    .map((c) => {
+      const rs = linkedTo(c.id);
+      const foot = c.method === "PO" ? "PO가 스프린트 리뷰에서 써 보고 「채움」을 정합니다" : rs.length ? `이미 있는 요구사항 ${rs.map((x) => idChip(x.req.id)).join("")}` : "앞으로 받을 스토리가 채울 조건입니다";
+      return `<article class="card cond ${c.method === "PO" ? "by-po" : "by-req"}"><header>${idChip(c.id)}<span class="method">${c.method === "PO" ? "PO가 확인" : "요구사항으로 확인"}</span></header><p>${esc(c.text)}</p><footer>${foot}</footer></article>`;
+    })
+    .join("");
+  const features = [...new Set(all.map((x) => x.feature))];
+  const existing = features
+    .map((f) => {
+      const rows = all
+        .filter((x) => x.feature === f)
+        .map((x) => {
+          const ps = links.get(x.req.id) ?? [];
+          return `<li>${idChip(x.req.id)} ${chips(stripTags(x.req.text))} ${ps.length ? ps.map(idChip).join("") : '<span class="warn">이어지지 않음</span>'}</li>`;
+        })
+        .join("");
+      return `<article class="card"><header><span class="feat">${esc(f)}</span><b>${esc(featureTitle(root, f))}</b></header><ul class="reqs">${rows}</ul></article>`;
+    })
+    .join("");
+  const linkedCount = all.filter((x) => (links.get(x.req.id) ?? []).some((t) => t !== NO_CONDITION)).length;
+  return `
+${words ? `<section class="story"><span class="k">PO가 말한 만들 서비스</span><p>${esc(words.trim())}</p></section>` : ""}
+${p.questions.length ? `<section class="ask"><h2>답이 필요한 것 ${p.questions.length}개</h2><p>이 질문에 답해 주셔야 승인할 수 있습니다. 답을 받으면 제품 목표를 고쳐 다시 보여 드립니다.</p><ol>${p.questions.map((q) => `<li>${chips(q)}</li>`).join("")}</ol></section>` : ""}
+<section class="goal"><span class="k">제품 목표</span><p>${esc(p.goal)}</p></section>
+<section class="stats"><div><b>${p.conditions.length}</b><span>완성 조건</span></div><div><b>${byReq}</b><span>요구사항으로 확인</span></div><div><b>${p.conditions.length - byReq}</b><span>PO가 확인</span></div><div><b>${linkedCount}</b><span>이미 채울 요구사항</span></div></section>
+<section><h2>완성 조건 ${p.conditions.length}개</h2><p class="muted">이 조건을 모두 채우면 하네스가 개발을 멈추고 서비스 완성 승인을 받습니다. 「요구사항으로 확인」은 이어진 요구사항이 모두 검증되면 채운 것이고, 「PO가 확인」은 스프린트 리뷰에서 직접 정합니다.</p><div class="grid">${condCards}</div></section>
+${features.length ? `<section><h2>이미 있는 기능</h2><p class="muted">이미 만든 기능의 요구사항이 어느 완성 조건을 채우는지입니다. ${idChip(NO_CONDITION)}는 어느 조건에도 들지 않는 요구사항입니다.</p><div class="grid">${existing}</div></section>` : ""}
+<section class="two"><div><h2>하지 않는 것</h2><ul>${p.outOfScope.map((x) => `<li>${chips(x)}</li>`).join("") || "<li>없음</li>"}</ul></div></section>
+<section class="how"><h2>답하는 법</h2><p>채팅에 <b>「승인」</b>이라고 적어 주세요. 조건을 더하거나 빼거나 고칠 점이 있으면 그대로 적어 주세요. 에이전트가 제품 목표를 고쳐 새 검토 페이지를 보여 드립니다. 승인하면 이 조건이 개발을 멈추는 기준이 됩니다.</p></section>`;
 }
 
 /**
@@ -247,9 +299,9 @@ function n15Body(root: string, features: string[], events: LedgerEvent[]): strin
 }
 
 const CSS = `
-:root { --bg:#f6f7f9; --surface:#fff; --fg:#17202b; --muted:#5b6675; --line:#dde2e8; --accent:#2f5fb3; --human:#9a5b00; --human-bg:#fbefdc; --ok:#1f7a4d; --warn:#b3261e; --R:#2f5fb3; --S:#1f7a4d; --T:#b35c00; color-scheme: light dark; }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --bg:#11161d; --surface:#19212b; --fg:#e7edf4; --muted:#9aa7b6; --line:#2c3846; --accent:#7ea6f0; --human:#f2b55c; --human-bg:#3a2a12; --ok:#5fc795; --warn:#ff8a80; --R:#7ea6f0; --S:#5fc795; --T:#f0a35c; } }
-:root[data-theme="dark"] { --bg:#11161d; --surface:#19212b; --fg:#e7edf4; --muted:#9aa7b6; --line:#2c3846; --accent:#7ea6f0; --human:#f2b55c; --human-bg:#3a2a12; --ok:#5fc795; --warn:#ff8a80; --R:#7ea6f0; --S:#5fc795; --T:#f0a35c; }
+:root { --bg:#f6f7f9; --surface:#fff; --fg:#17202b; --muted:#5b6675; --line:#dde2e8; --accent:#2f5fb3; --human:#9a5b00; --human-bg:#fbefdc; --ok:#1f7a4d; --warn:#b3261e; --R:#2f5fb3; --S:#1f7a4d; --T:#b35c00; --P:#6b47b8; color-scheme: light dark; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --bg:#11161d; --surface:#19212b; --fg:#e7edf4; --muted:#9aa7b6; --line:#2c3846; --accent:#7ea6f0; --human:#f2b55c; --human-bg:#3a2a12; --ok:#5fc795; --warn:#ff8a80; --R:#7ea6f0; --S:#5fc795; --T:#f0a35c; --P:#b79cf2; } }
+:root[data-theme="dark"] { --bg:#11161d; --surface:#19212b; --fg:#e7edf4; --muted:#9aa7b6; --line:#2c3846; --accent:#7ea6f0; --human:#f2b55c; --human-bg:#3a2a12; --ok:#5fc795; --warn:#ff8a80; --R:#7ea6f0; --S:#5fc795; --T:#f0a35c; --P:#b79cf2; }
 * { box-sizing: border-box; }
 body { margin:0; background:var(--bg); color:var(--fg); font: 15px/1.6 system-ui, -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif; word-break: keep-all; overflow-wrap: anywhere; }
 .wrap { max-width: 980px; margin: 0 auto; padding: 20px 16px 48px; }
@@ -266,7 +318,11 @@ h1 { font-size: 24px; margin: 6px 0 4px; } h2 { font-size: 18px; margin: 28px 0 
 .card { background:var(--surface); border:1px solid var(--line); border-radius:10px; padding:12px 14px; min-width:0; display:flex; flex-direction:column; gap:6px; }
 .card header { display:flex; flex-wrap:wrap; gap:6px; align-items:center; } .card p { margin:0; } .card footer { font-size:13px; color:var(--muted); display:flex; flex-wrap:wrap; gap:4px; align-items:center; }
 .id { font: 700 12px/1 ui-monospace, Menlo, monospace; border-radius:5px; padding:3px 6px; border:1px solid currentColor; }
-.id-R { color:var(--R); } .id-S { color:var(--S); } .id-T { color:var(--T); }
+.id-R { color:var(--R); } .id-S { color:var(--S); } .id-T { color:var(--T); } .id-P { color:var(--P); } .id-none { color:var(--muted); border-style:dashed; }
+.cond .method { font-size:12px; font-weight:700; border-radius:999px; padding:1px 9px; } .cond.by-req .method { color:var(--R); border:1px solid var(--R); } .cond.by-po .method { color:var(--human); border:1px solid var(--human); background:var(--human-bg); }
+.cond { border-top:3px solid var(--P); } .reqs { margin:0; padding-left:18px; } .reqs li { margin:3px 0; }
+.stats { display:grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 120px), 1fr)); gap:8px; margin-top:12px; } .stats div { background:var(--surface); border:1px solid var(--line); border-radius:10px; padding:10px 12px; } .stats b { display:block; font-size:26px; line-height:1.1; color:var(--P); } .stats span { font-size:12.5px; color:var(--muted); }
+.req.loose { border-style:dashed; } .loose-box { background:var(--surface); border:1.5px dashed var(--muted); border-radius:12px; padding:12px 16px; margin-top:16px; } .loose-box h2 { margin-top:0; }
 .steps { margin:0; padding-left:18px; } .steps li { margin:2px 0; }
 .kw { font-weight:700; } .kw.given { color:var(--muted); } .kw.when { color:var(--accent); } .kw.then { color:var(--S); }
 .bg { background:var(--surface); border:1px dashed var(--line); border-radius:10px; padding:10px 14px; margin-bottom:10px; }
@@ -293,10 +349,11 @@ footer.stamp { margin-top:28px; color:var(--muted); font-size:12px; }
 
 export function renderReviewPage(input: ReviewPageInput): string {
   const { root, node, feature, id, hash, files, events } = input;
-  const name = input.sprint ? `${input.sprint} 스프린트` : featureTitle(root, feature);
+  const isProduct = node.approve?.packet === "product" || feature === null;
+  const name = input.sprint ? `${input.sprint} 스프린트` : feature === null ? "제품 목표" : featureTitle(root, feature);
   const title = `${name} 검토`;
   const isPlan = node.approve?.packet === "1-2";
-  const body = isPlan ? n15Body(root, input.features ?? [feature], events) : n04Body(root, feature, events);
+  const body = isProduct ? productBody(root, events) : isPlan ? n15Body(root, input.features ?? [feature!], events) : n04Body(root, feature!, events);
   // 원문 칸에는 글 파일만 (프레임 이미지는 시나리오 카드에 그림으로 들어감)
   const sources = files
     .filter((f) => !f.path.endsWith(".png"))
@@ -312,7 +369,7 @@ export function renderReviewPage(input: ReviewPageInput): string {
 </head>
 <body>
 <div class="wrap">
-<div class="meta"><span>${isPlan ? "Stage 1 · N15 목표와 백로그 승인" : "Stage 0 · N04 스펙과 시나리오 승인"}</span><span>검토 ${esc(id)}</span><span>해시 ${esc(hash.slice(0, 8))}</span></div>
+<div class="meta"><span>${isProduct ? "Stage 0 · N00 제품 목표와 완성 조건 승인" : isPlan ? "Stage 1 · N15 목표와 백로그 승인" : "Stage 0 · N04 스펙과 시나리오 승인"}</span><span>검토 ${esc(id)}</span><span>해시 ${esc(hash.slice(0, 8))}</span></div>
 <h1>${esc(name)}</h1>
 ${body}
 ${sources}

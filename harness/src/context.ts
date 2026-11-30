@@ -14,6 +14,7 @@ import { DIR, readEvents, type LedgerEvent } from "./ledger.ts";
 import { getNode, instructionPath, resolveWrites, type NodeDef, type NodeSet } from "./nodes.ts";
 import { e2eFile, featureFiles, featureIds, featurePath, readSprint, readText, SPRINT_FILE } from "./plan.ts";
 import { checkProject, featureNames, nextIds, parseSpec, parseTasks, scenariosForTask, type FeatureTrace } from "./trace.ts";
+import { PRODUCT_FILE, readProduct } from "./product.ts";
 import { loadState } from "./state.ts";
 
 export const HUMAN_DIR = `${DIR}/human`;
@@ -89,9 +90,10 @@ export function buildContext(opts: ContextOptions): BuiltContext {
   const loaded: Loaded[] = [];
   const parts: string[] = [];
 
-  // 스프린트에 한 번 도는 노드(N11, N15)는 기능 없이 스프린트로 (조각 4)
+  // 스프린트에 한 번 도는 노드(N11, N15)는 기능 없이 스프린트로, 제품 목표(N00)는 프로젝트로 (조각 4)
   const sprintLevel = !task && node.unit === "sprint";
-  const unit = task ? `작업 ${task}` : sprintLevel ? `스프린트 ${loadState(root).state.sprint ?? "-"}` : `기능 ${feature ?? "-"}`;
+  const productLevel = !task && node.approve?.packet === "product";
+  const unit = task ? `작업 ${task}` : sprintLevel ? `스프린트 ${loadState(root).state.sprint ?? "-"}` : productLevel ? "제품 목표" : `기능 ${feature ?? "-"}`;
   parts.push(`# 4DD 하네스 · ${node.id} ${node.name}${opts.readOnly ? " (리뷰)" : ""} · ${unit}`);
   const resolved = resolveWrites(node, feature);
   const writes = !opts.readOnly && resolved.length ? globsText(resolved) : "없음 (읽기 전용)";
@@ -113,6 +115,10 @@ export function buildContext(opts: ContextOptions): BuiltContext {
     loaded.push({ kind: "instruction", id: opts.instruction ? `${nodeId}.review` : nodeId, hash: shortHash(text) });
   }
 
+  if (productLevel) {
+    parts.push(productWork(root, node).join("\n\n"));
+    return { prompt: parts.join("\n\n") + "\n", loaded };
+  }
   if (node.stage < 2 && sprintLevel) {
     parts.push(sprintWork(root, node).join("\n\n"));
     return { prompt: parts.join("\n\n") + "\n", loaded };
@@ -326,6 +332,37 @@ export function stage2Writes(nodes: NodeSet, feature: string | null): string {
   ].join("\n");
 }
 
+/** 제품 목표(N00)의 맥락: PO의 말, 지금 파일, 이미 있는 기능의 요구사항 (조각 4) */
+function productWork(root: string, node: NodeDef): string[] {
+  const { events } = readEvents(root);
+  const reads = new Set(node.reads);
+  const since = events.findLastIndex((e) => e.type === "human" && e.kind === "product");
+  const work: string[] = ["## 제품 목표 (프로젝트에 한 번)"];
+  if (reads.has("product")) {
+    const asked = since >= 0 ? events[since] : undefined;
+    const file = asked ? join(root, HUMAN_DIR, `${(asked as { id: string }).id}.md`) : "";
+    work.push(file && existsSync(file) ? `### PO가 말한 만들 서비스 (${(asked as { id: string }).id})\n${readFileSync(file, "utf8").trim()}` : "### PO가 말한 만들 서비스\n(없음)");
+    const now = readText(root, PRODUCT_FILE);
+    if (now) work.push(`### 지금 제품 목표 (${PRODUCT_FILE})\n이번 차례는 제품 목표를 바꾸는 차례입니다. 이미 있는 조건 ID는 그대로 둡니다.\n${now.trim()}`);
+  }
+  if (reads.has("other_specs")) {
+    const features = featureNames(root);
+    const lines = features.map((f) => {
+      const reqs = parseSpec(readText(root, featurePath(f, "spec.md")) ?? "", "spec.md").requirements;
+      return `- ${f}: ${reqs.map((r) => `${r.id} ${r.text}`).join(" / ")}`;
+    });
+    work.push(features.length ? `### 이미 있는 기능의 요구사항 (모두 완성 조건에 잇습니다)\n${lines.join("\n")}` : "### 이미 있는 기능의 요구사항\n없습니다. `## 이미 있는 요구사항`에는 `- 없음`을 씁니다.");
+  }
+  const mine = (e: { node: string; task: string | null }) => e.node === node.id && e.task === null;
+  const after = events.slice(since + 1);
+  if (reads.has("last_gate")) {
+    const f = lastFailure(root, after, mine);
+    if (f) work.push(f);
+  }
+  if (reads.has("hint")) work.push(...humanWords(root, after, (e) => mine(e) && e.kind !== "product"));
+  return work;
+}
+
 /** 스프린트에 한 번 도는 노드(N11, N15)의 맥락: 스프린트의 기능마다 스토리·스펙·작업 목록 (조각 4) */
 function sprintWork(root: string, node: NodeDef): string[] {
   const { state } = loadState(root);
@@ -390,6 +427,11 @@ function planWork(root: string, node: NodeDef, feature: string, task: string | n
   if (reads.has("spec")) {
     const spec = readText(root, fp("spec.md"));
     if (spec) work.push(`### 스펙 (${fp("spec.md")})\n${spec.trim()}`);
+  }
+  if (reads.has("product")) {
+    // 조각 4: 제품의 완성 조건. 요구사항 줄 끝에 채우는 조건 ID를 단다
+    const p = readProduct(root);
+    if (p) work.push([`### 제품의 완성 조건 (${PRODUCT_FILE})`, `제품 목표: ${p.goal}`, ...p.conditions.map((c) => `- ${c.id} [${c.method}] ${c.text}`), "", "요구사항 줄 끝에 그 요구사항이 채우는 조건 ID를 답니다: `(P1)`, 둘 이상이면 `(P1, P2)`, 어느 조건에도 들지 않으면 `(P-)`."].join("\n"));
   }
   if (reads.has("ids")) {
     const own = featureIds(root, feature);
