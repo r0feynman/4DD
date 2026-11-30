@@ -29,7 +29,7 @@ const SPEC = (questions: string) =>
 const FEATURE = `# language: ko\n기능: 비밀번호 재설정\n\n  @S4 @R4\n  시나리오: 링크 만들기\n    만일 재설정을 요청하면\n    그러면 응답 상태는 202이다\n\n  @S5 @R5\n  시나리오: 링크로 바꾸기\n    만일 링크로 새 비밀번호를 정하면\n    그러면 응답 상태는 200이다\n`;
 const DESIGN = `# 설계: 비밀번호 재설정\n\n## 구조\nsrc/t4.ts (R4), src/t5.ts (R5)\n\n## API\nPOST /password-reset (S4), POST /password-reset/confirm (S5)\n\n## 데이터 모델\n토큰\n\n## 규칙\n30분\n\n## 기존 기능에 주는 영향\n없음\n`;
 const TASKS = "# 작업 목록: 비밀번호 재설정 (N14)\n\n- [ ] T4 재설정 링크 API (R4)\n- [ ] T5 링크로 비밀번호 바꾸기 (R5)\n";
-const SPRINT = (backlog: string) => `# 스프린트\n\n## 목표\n비밀번호를 잊은 사용자가 스스로 다시 로그인할 수 있다.\n\n## 기능\n- ${F}\n\n## 백로그\n${backlog}`;
+const SPRINT = (backlog: string) => `# 스프린트\n\n## 스프린트\nSP1\n\n## 목표\n비밀번호를 잊은 사용자가 스스로 다시 로그인할 수 있다.\n\n## 기능\n- ${F}\n\n## 백로그\n${backlog}`;
 
 /** Stage 0·1은 정해진 문서를 쓰고, Stage 2는 작업 Tn마다 시나리오 Sn과 src/tn.ts를 쓰는 각본 에이전트 */
 function planningAgent(): Adapter & { calls: { node: string; unit: string; session: string | null; readOnly: boolean; prompt: string }[] } {
@@ -41,7 +41,8 @@ function planningAgent(): Adapter & { calls: { node: string; unit: string; sessi
     runTurn(req: TurnRequest): TurnResult {
       const node = req.env.FOURDD_NODE;
       const task = /^# 4DD 하네스 · .* · 작업 (T\d+)$/m.exec(req.prompt)?.[1];
-      const unit = task ?? `${req.env.FOURDD_FEATURE}@${node[1]}`;
+      // 스프린트에 한 번 도는 노드(N11, N15)는 기능 없이 스프린트로 (조각 4)
+      const unit = task ?? `${req.env.FOURDD_FEATURE ?? /· 스프린트 (SP\d+)$/m.exec(req.prompt)?.[1]}@${node[1]}`;
       calls.push({ node, unit, session: req.sessionId, readOnly: !!req.readOnly, prompt: req.prompt });
       if (req.sessionId === null) {
         const { events } = readEvents(req.root);
@@ -71,7 +72,7 @@ function planningAgent(): Adapter & { calls: { node: string; unit: string; sessi
 
 const seq = () =>
   readEvents(root)
-    .events.filter((e) => e.type === "node_end" && (e.feature === F || (e.task && ["T4", "T5"].includes(e.task))))
+    .events.filter((e) => e.type === "node_end" && (e.feature === F || e.sprint === "SP1" || (e.task && ["T4", "T5"].includes(e.task))))
     .map((e) => (e.type === "node_end" ? `${e.node}${e.task ? `/${e.task}` : ""}:${e.result}` : ""));
 
 describe("각본 PO로 스토리부터 Stage 2 끝까지 (로그인에 두 번째 기능)", () => {
@@ -117,7 +118,8 @@ describe("각본 PO로 스토리부터 Stage 2 끝까지 (로그인에 두 번�
     expect(agent.calls.filter((c) => !c.readOnly).some((c) => c.prompt.includes("지적(why)은 한국어로"))).toBe(false);
     const stage1 = agent.calls.filter((c) => !c.readOnly && /^N1/.test(c.node));
     expect(stage1[0].session).toBeNull();
-    expect(stage1.slice(1).every((c) => c.session === `sess-${F}@1`)).toBe(true);
+    // 스프린트의 Stage 1은 세션 하나 (조각 4: N11이 연 세션을 기능마다 도는 N13·N14와 N15가 이어 씀)
+    expect(stage1.slice(1).every((c) => c.session === "sess-SP1@1")).toBe(true);
     expect(loadState(root).state.waiting).toMatchObject({ node: "N15", reason: "review" });
   });
 

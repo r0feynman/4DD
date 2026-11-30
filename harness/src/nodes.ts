@@ -116,6 +116,8 @@ const NodeSchema = z.strictObject({
   figma: z.enum(["write", "read"]).optional(),
   /** project: 프로젝트에 한 번만 도는 노드 (N00F). 이미 통과했으면 건너뜀 */
   once: z.enum(["project"]).optional(),
+  /** sprint: 스프린트에 한 번 도는 노드 (조각 4: N11, N15). 없으면 Stage 1의 노드는 스프린트의 기능마다 돈다 */
+  unit: z.enum(["sprint"]).optional(),
   instruction: z.string().min(1).optional(),
   reads: z.array(z.enum(CONTEXT_ITEMS)).default([]),
   writes: z.array(z.string().min(1)).default([]),

@@ -21,6 +21,8 @@ const Id = (prefix: string) => z.string().regex(new RegExp(`^${prefix}\\d+$`), `
 /** 기능 폴더 이름 (specs/<기능>/) */
 export const FEATURE_NAME = /^[a-z0-9][a-z0-9-]*$/;
 const Feature = z.string().regex(FEATURE_NAME, "기능 이름은 영문 소문자, 숫자, -만 씁니다");
+/** 스프린트 ID (조각 4: 스토리 여러 개를 한 스프린트로 묶음) */
+const Sprint = Id("SP");
 const FileHash = z.strictObject({ path: z.string().min(1), hash: z.string().min(1) });
 
 const Common = {
@@ -37,7 +39,7 @@ const Loaded = z.strictObject({
 
 export const EventSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("run_start"), ...Common, run: Id("RUN"), agent: z.enum(["claude", "codex"]), feature: z.string().min(1), stage: z.number().int().min(0).max(4).optional() }),
-  z.strictObject({ type: z.literal("node_start"), ...Common, id: Id("NR"), node: Node, task: Task.nullable(), feature: Feature.optional(), session: z.string().min(1).nullable() }),
+  z.strictObject({ type: z.literal("node_start"), ...Common, id: Id("NR"), node: Node, task: Task.nullable(), feature: Feature.optional(), sprint: Sprint.optional(), session: z.string().min(1).nullable() }),
   z.strictObject({
     type: z.literal("node_end"),
     ...Common,
@@ -46,6 +48,8 @@ export const EventSchema = z.discriminatedUnion("type", [
     task: Task.nullable(),
     /** Stage 0·1의 노드에는 작업이 없으므로 기능으로 묶는다 (조각 2) */
     feature: Feature.optional(),
+    /** Stage 1의 노드는 스프린트로 묶는다 (조각 4). N11·N15는 기능 없이, N12~N14는 기능과 함께 */
+    sprint: Sprint.optional(),
     result: z.enum(["pass", "fail", "wait"]),
     cause: Cause.optional(),
     /** N29에서 작업을 끝냈을 때 true */
@@ -135,9 +139,11 @@ export const EventSchema = z.discriminatedUnion("type", [
     channel: z.enum(["chat", "terminal"]).optional(),
     /** 작업 노드의 승인을 되돌릴 때 고칠 노드 (N15 → N11·N13·N14·N15) */
     to: Node.optional(),
+    /** 스프린트의 Stage 1에서 한 개입 (조각 4) */
+    sprint: Sprint.optional(),
   }),
   /** 사람 승인이나 스토리를 기다리기 시작함 (조각 2). 기다리는 동안 지휘 프로그램은 돌지 않는다 */
-  z.strictObject({ type: z.literal("await_human"), ...Common, node: Node, task: Task.nullable(), feature: Feature.optional(), reason: z.enum(["review", "story", "not_ready"]) }),
+  z.strictObject({ type: z.literal("await_human"), ...Common, node: Node, task: Task.nullable(), feature: Feature.optional(), sprint: Sprint.optional(), reason: z.enum(["review", "story", "not_ready"]) }),
   /** 검토 페이지를 만들거나(built) 게시함(published) (조각 2) */
   z.strictObject({
     type: z.literal("review"),
@@ -147,6 +153,9 @@ export const EventSchema = z.discriminatedUnion("type", [
     node: Node,
     task: Task.nullable(),
     feature: Feature,
+    /** 스프린트의 검토 페이지(N15)면 스프린트와 그 기능 모두 (feature는 첫 기능) (조각 4) */
+    sprint: Sprint.optional(),
+    features: z.array(Feature).min(1).optional(),
     files: z.array(FileHash).default([]),
     hash: z.string().min(1),
     url: z.string().url().optional(),
@@ -158,9 +167,24 @@ export const EventSchema = z.discriminatedUnion("type", [
     id: Id("PK"),
     boundary: z.enum(PACKETS),
     feature: Feature,
+    /** 스프린트의 패킷 1 → 2는 스프린트의 기능 모두를 고정한다 (feature는 첫 기능) (조각 4) */
+    sprint: Sprint.optional(),
+    features: z.array(Feature).min(1).optional(),
     files: z.array(FileHash).min(1),
     refs: z.array(z.string()).default([]),
     review: Id("RV"),
+  }),
+  /**
+   * 스프린트 (조각 4). start: N04에서 승인된 기능을 모두 묶어 Stage 1을 시작함 · drop: 기능이 스프린트에서 빠짐(보류, 스토리를 다시 받음)
+   * · end: 스프린트가 끝남
+   */
+  z.strictObject({
+    type: z.literal("sprint"),
+    ...Common,
+    id: Sprint,
+    action: z.enum(["start", "drop", "end"]),
+    features: z.array(Feature).default([]),
+    reason: z.string().min(1).optional(),
   }),
   /** 가상 기기를 띄우거나 끔 (조각 3) */
   z.strictObject({
@@ -249,9 +273,10 @@ const ID_FIELDS: Record<string, (e: LedgerEvent) => string | undefined> = {
   HU: (e) => (e.type === "human" ? e.id : undefined),
   RV: (e) => (e.type === "review" ? e.id : undefined),
   PK: (e) => (e.type === "packet" ? e.id : undefined),
+  SP: (e) => (e.type === "sprint" && e.action === "start" ? e.id : undefined),
 };
 
-/** 원장에서 이 종류의 다음 ID를 정한다 (RUN, NR, GR, HR, HU, RV, PK). */
+/** 원장에서 이 종류의 다음 ID를 정한다 (RUN, NR, GR, HR, HU, RV, PK, SP). */
 export function nextId(events: LedgerEvent[], prefix: keyof typeof ID_FIELDS): string {
   const pick = ID_FIELDS[prefix];
   let max = 0;

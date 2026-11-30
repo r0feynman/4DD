@@ -319,15 +319,18 @@ type ReviewEv = Extract<LedgerEvent, { type: "review" }>;
 /** 기능별 Stage 0·1 지표. 작업은 패킷 1 → 2(N15 승인)에 담긴 T로 그 기능에 묶는다. */
 function featureMetrics(events: LedgerEvent[], ends: NodeEnd[], nodes: NodeSet, own: Map<string, number> = ownCosts(events)): FeatureMetrics[] {
   const names = [...new Set([...ends.map((e) => e.feature), ...events.map((e) => (e.type === "human" ? e.feature : undefined))].filter((f): f is string => !!f))];
+  const sprintFeatures = new Map(events.flatMap((e) => (e.type === "sprint" && e.action === "start" ? [[e.id, e.features] as const] : [])));
   return names.map((feature) => {
     const tasks = new Set(events.flatMap((e) => (e.type === "packet" && e.feature === feature && e.boundary === "1-2" ? e.refs.filter((r) => /^T\d+$/.test(r)) : [])));
-    const mine = (e: { task: string | null; feature?: string }) => (e.task ? tasks.has(e.task) : e.feature === feature);
+    // 스프린트에 한 번 도는 노드와 개입(N11, N15, N15 승인)은 그 스프린트의 기능에 잇는다 (조각 4)
+    const mine = (e: { task: string | null; feature?: string; sprint?: string }) =>
+      e.task ? tasks.has(e.task) : e.feature === feature || (!e.feature && !!e.sprint && (sprintFeatures.get(e.sprint) ?? []).includes(feature));
     const hs = events.filter((e): e is Human => e.type === "human" && mine(e));
     const real = hs.filter((e) => e.by !== "script");
     const byKind = new Map<string, number>();
     for (const e of real) inc(byKind, `${e.node}|${e.kind}`);
     // 사람 대기 시간: 검토 페이지를 게시한 때(없으면 만든 때)부터 그 검토에 대한 답까지
-    const reviews = events.filter((e): e is ReviewEv => e.type === "review" && e.feature === feature);
+    const reviews = events.filter((e): e is ReviewEv => e.type === "review" && (e.feature === feature || !!e.features?.includes(feature)));
     const waits = hs
       .filter((e) => e.review)
       .map((e) => {

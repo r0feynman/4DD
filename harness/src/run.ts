@@ -17,7 +17,7 @@ import { budgetFor, getNode, loadNodes, resolveWrites, type Cause, type NodeSet 
 import { matchesAny } from "./glob.ts";
 import { featureOfTask, featurePath, featureWorkType, openQuestions, readSprint, readText } from "./plan.ts";
 import { DeviceError, deviceDown, deviceSettings, deviceUp } from "./device.ts";
-import { decideNext } from "./route.ts";
+import { decideNext, sprintPlanning, sprintTag } from "./route.ts";
 import { loadState, type State } from "./state.ts";
 import { checkProject, type FeatureTrace, type Task } from "./trace.ts";
 import { perTurnCost, runReviewNode, runSessionNode } from "./turn.ts";
@@ -43,7 +43,7 @@ export interface RunOutcome {
 
 export function waitingMessage(s: State): string {
   const w = s.waiting;
-  const unit = w?.task ?? s.task ?? s.planning ?? "-";
+  const unit = w?.task ?? s.task ?? s.planning ?? s.sprint ?? "-";
   const where = w ? `${unit}의 ${w.node}에서 ${w.reason}` : `${unit}의 ${s.node ?? "-"}`;
   if (w?.reason === "review") {
     return [
@@ -143,7 +143,8 @@ function completeTask(root: string, nodes: NodeSet, config: Config, task: string
 function runHarnessDecision(root: string, nodes: NodeSet, config: Config, nodeId: string, task: string | null, feature: string | null, adapter: Adapter, session: string | null) {
   const { events } = readEvents(root);
   const runId = nextId(events, "NR");
-  const featureField = !task && feature ? { feature } : {};
+  const sprint = sprintTag(loadState(root).state, nodes, nodeId);
+  const featureField = { ...(!task && feature ? { feature } : {}), ...(sprint ? { sprint } : {}) };
   appendEvent(root, nodes.version, { type: "node_start", id: runId, node: nodeId, task, ...featureField, session: null });
   const t0 = Date.now();
   const gate = runGate({ root, config, nodes, nodeId, task, feature, runId });
@@ -235,7 +236,8 @@ export function runLoop(opts: RunOptions): RunOutcome {
   };
   /** 사람 대기를 원장에 남기고 끝낸다 (기다리며 돌지 않음) */
   const awaitHuman = (node: string, reason: "review" | "story" | "not_ready", task: string | null, feature: string | null): RunOutcome => {
-    appendEvent(root, H, { type: "await_human", node, task, ...(feature ? { feature } : {}), reason });
+    const sprint = sprintTag(loadState(root).state, nodes, node);
+    appendEvent(root, H, { type: "await_human", node, task, ...(feature ? { feature } : {}), ...(sprint ? { sprint } : {}), reason });
     return finish("wait_human", waitingMessage(loadState(root).state));
   };
 
@@ -253,7 +255,10 @@ export function runLoop(opts: RunOptions): RunOutcome {
 
     if (step.kind === "human") {
       if (state.status !== "waiting_human") {
-        if (step.reason === "review" || step.reason === "story" || step.reason === "not_ready") return awaitHuman(step.node, step.reason, task, feature);
+        // 스프린트의 Stage 1에서 기다리면 그 노드의 기능을 함께 남긴다 (N12가 준비 안 됨으로 멈춘 기능, 조각 4)
+        const last = lastNodeEnd(events);
+        const waitFeature = feature ?? (sprintPlanning(state) && last?.type === "node_end" && last.sprint === state.sprint ? (last.feature ?? null) : null);
+        if (step.reason === "review" || step.reason === "story" || step.reason === "not_ready") return awaitHuman(step.node, step.reason, task, waitFeature);
         const end = lastNodeEnd(events);
         needHuman(root, nodes, end?.type === "node_end" ? end.id : "NR0", step.node, (step.reason === "stopped" ? "env" : step.reason) as Cause);
       }
@@ -261,21 +266,44 @@ export function runLoop(opts: RunOptions): RunOutcome {
     }
 
     // 재사용 전 검증: 노드나 작업 선택을 시작할 때마다 잠긴 파일이 기준 해시와 같은지 본다. 다르면 기준이 승인 없이 바뀐 것이다.
-    const drift = unapprovedDrift(root, config, nodes, step.kind === "node" ? step.node : null, feature);
+    const drift = unapprovedDrift(root, config, nodes, step.kind === "node" ? step.node : null, step.kind === "node" ? (step.feature ?? feature) : feature);
     if (drift.length) return finish("stopped", `잠긴 파일이 기준 해시와 다릅니다: ${drift.join(", ")}. 되돌리거나, 맞으면 4dd human approve로 기준을 새로 고정합니다`);
+
+    // 조각 4: N04에서 승인된 기능을 모두 묶어 스프린트를 연다 (Stage 0에 남은 기능이 없을 때)
+    if (step.kind === "sprint") {
+      const id = nextId(events, "SP");
+      appendEvent(root, H, { type: "sprint", id, action: "start", features: state.approved });
+      log(`${id} 스프린트를 열었습니다: ${state.approved.join(", ")}`);
+      continue;
+    }
+    if (step.kind === "end_sprint") {
+      if (state.sprint) appendEvent(root, H, { type: "sprint", id: state.sprint, action: "end", reason: step.reason });
+      log(`${state.sprint} 스프린트를 닫았습니다: ${step.reason}`);
+      continue;
+    }
 
     if (step.kind === "pick") {
       if (opts.maxTasks !== undefined && tasksDone >= opts.maxTasks) return finish("paused", `작업 ${tasksDone}개를 끝내고 멈췄습니다 (--max-tasks). 4dd run으로 이어 갑니다`);
       const picked = attempt(() => pickTask(root, nodes, config, state));
       if (picked instanceof Error) return finish("stopped", `작업을 고르다 멈췄습니다: ${picked.message}`);
-      if (!picked) return finish("done", "남은 작업이 없습니다. Stage 2 끝 (새 스토리는 4dd story로 받습니다)");
+      if (!picked) {
+        // 스프린트의 백로그를 모두 끝냈다: 스프린트를 닫고, 줄에 선 스토리가 있으면 그 Stage 0으로 이어 간다 (조각 4)
+        if (state.sprint && state.sprint_planned) {
+          appendEvent(root, H, { type: "sprint", id: state.sprint, action: "end", reason: "백로그를 모두 끝냄" });
+          log(`${state.sprint} 스프린트의 작업을 모두 끝냈습니다`);
+          continue;
+        }
+        return finish("done", "남은 작업이 없습니다. Stage 2 끝 (새 스토리는 4dd story로 받습니다)");
+      }
       log(`N21 ${picked.task}을 골랐습니다`);
       continue;
     }
 
     const nodeId = step.node;
     const node = getNode(nodes, nodeId);
-    const unit = task ?? feature;
+    // 스프린트의 Stage 1에서 기능마다 도는 노드는 그 기능으로 (조각 4). N11·N15는 기능 없이 스프린트로
+    const nodeFeature = step.feature ?? feature;
+    const unit = task ?? nodeFeature ?? (sprintPlanning(state) ? state.sprint : null);
     if (!unit) return finish("error", `작업이나 기능 없이 ${nodeId}에 왔습니다`);
 
     // 화면 작업이 Android에서 플로우를 돌리기 전에 가상 기기를 띄운다 (이미 떠 있으면 그대로)
@@ -294,13 +322,13 @@ export function runLoop(opts: RunOptions): RunOutcome {
     if (node.actor === "human") {
       if (node.kind === "decision") {
         const runId = nextId(events, "NR");
-        const f = !task && feature ? { feature } : {};
+        const f = !task && nodeFeature ? { feature: nodeFeature } : {};
         appendEvent(root, H, { type: "node_start", id: runId, node: nodeId, task, ...f, session: null });
         appendEvent(root, H, { type: "node_end", id: runId, node: nodeId, task, ...f, result: "wait", minutes: 0 });
         log(`${nodeId} ${unit} 사람 승인을 기다립니다`);
-        return awaitHuman(nodeId, "review", task, feature);
+        return awaitHuman(nodeId, "review", task, nodeFeature);
       }
-      return awaitHuman(nodeId, "story", task, feature);
+      return awaitHuman(nodeId, "story", task, nodeFeature);
     }
 
     if (nodeId === "N29") {
@@ -318,7 +346,7 @@ export function runLoop(opts: RunOptions): RunOutcome {
     let stop: string | undefined;
     let summary: string;
     if (node.actor === "worker") {
-      const r = runSessionNode({ root, config, nodes, nodeId, task, feature, adapter });
+      const r = runSessionNode({ root, config, nodes, nodeId, task, feature: nodeFeature, adapter });
       ({ runId, passed, cause, stop, summary } = r);
       const t = r.turn;
       log(`${nodeId} ${unit} ${passed ? "통과" : stop ? "멈춤" : "실패"} · ${t.minutes}분${t.costUsd !== undefined ? ` · $${t.costUsd.toFixed(3)}` : ""}`);
@@ -328,7 +356,7 @@ export function runLoop(opts: RunOptions): RunOutcome {
       ({ runId, passed, cause, stop, summary } = r);
       log(`${nodeId} ${task} ${passed ? "통과" : stop ? "멈춤" : `실패 (${cause})`} · ${r.turn.minutes}분${r.turn.costUsd !== undefined ? ` · $${r.turn.costUsd.toFixed(3)}` : ""}`);
     } else {
-      const r = runHarnessDecision(root, nodes, config, nodeId, task, feature, adapter, state.session);
+      const r = runHarnessDecision(root, nodes, config, nodeId, task, nodeFeature, adapter, state.session);
       ({ runId, passed, cause, summary } = r);
       stop = undefined;
       log(`${nodeId} ${unit} ${passed ? "통과" : `실패${cause ? ` (${cause})` : ""}`}`);
@@ -341,7 +369,7 @@ export function runLoop(opts: RunOptions): RunOutcome {
     }
     if (passed) {
       // 커밋이 막히면(pre-commit이 잠금 위반을 찾음) 하네스가 모르는 변경이 섞인 것이다. 멈추고 사람에게 알린다.
-      const sha = attempt(() => commitNode(root, nodes, nodeId, task, runId, node.name, config, feature));
+      const sha = attempt(() => commitNode(root, nodes, nodeId, task, runId, node.name, config, nodeFeature));
       if (sha instanceof Error) return finish("stopped", `${nodeId} 커밋이 막혔습니다: ${sha.message}`);
       continue;
     }

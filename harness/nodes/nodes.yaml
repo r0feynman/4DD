@@ -2,6 +2,8 @@
 #
 # 조각 1은 Stage 2(N21~N29), 조각 2는 Stage 0·1(N01~N04, N11~N15)을 둔다.
 # Figma 노드(N00F, N03W, N03F, N26F)는 조각 3에서, N00은 조각 4에서 더한다.
+# 조각 4: 스토리 여러 개를 Stage 0에서 각각 승인받은 뒤 한 스프린트로 묶는다. Stage 1의 unit: sprint 노드(N11, N15)는 스프린트에 한 번,
+# 나머지(N12~N14)는 스프린트의 기능마다 차례로 돈다.
 # 노드 순서는 이 파일에 적힌 순서이고, next로 바꿀 수 있다.
 #
 # actor:    harness(지휘 프로그램이 직접) | worker(작업 세션) | reviewer(별도 리뷰 세션) | human(사람, PO 창구가 옮김)
@@ -132,6 +134,7 @@ N11:
   method: scrum
   kind: work
   actor: worker
+  unit: sprint                    # 스프린트에 한 번 (조각 4). N12~N14는 스프린트의 기능마다
   instruction: instructions/N11.md
   reads: [story, spec, sprint, last_gate, hint]
   writes: ["specs/sprint.md"]
@@ -182,6 +185,7 @@ N15:
   method: scrum
   kind: work
   actor: worker
+  unit: sprint                    # 스프린트에 한 번 (조각 4). N12~N14는 스프린트의 기능마다
   instruction: instructions/N15.md
   reads: [sprint, tasks, hint]
   writes: ["specs/sprint.md"]

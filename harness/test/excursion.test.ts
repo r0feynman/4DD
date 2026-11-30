@@ -52,10 +52,10 @@ function agentWithSpecGap(): Adapter & { calls: string[] } {
       // Stage 2에서 돌아온 N02는 PO의 답을 반영해 R4의 문장만 고친다
       if (node === "N02") put(`specs/${F}/spec.md`, SPEC(task ? " 링크는 한 번만 쓸 수 있다." : ""));
       if (node === "N03") put(`specs/${F}/${F}.feature`, FEATURE);
-      if (node === "N11") put("specs/sprint.md", `# 스프린트\n\n## 목표\n스스로 다시 로그인한다.\n\n## 기능\n- ${F}\n\n## 백로그\n`);
+      if (node === "N11") put("specs/sprint.md", `# 스프린트\n\n## 스프린트\nSP1\n\n## 목표\n스스로 다시 로그인한다.\n\n## 기능\n- ${F}\n\n## 백로그\n`);
       if (node === "N13") put(`specs/${F}/design.md`, DESIGN);
       if (node === "N14") put(`specs/${F}/tasks.md`, "# 작업 목록\n\n- [ ] T4 링크 API (R4)\n- [ ] T5 바꾸기 (R5)\n");
-      if (node === "N15") put("specs/sprint.md", `# 스프린트\n\n## 목표\n스스로 다시 로그인한다.\n\n## 기능\n- ${F}\n\n## 백로그\n- T4\n- T5\n`);
+      if (node === "N15") put("specs/sprint.md", `# 스프린트\n\n## 스프린트\nSP1\n\n## 목표\n스스로 다시 로그인한다.\n\n## 기능\n- ${F}\n\n## 백로그\n- T4\n- T5\n`);
       if (task) {
         const k = task.slice(1);
         if (node === "N22") put(`tests/acceptance/S${k}.test.ts`, `import { test, expect } from "vitest";\nimport { ok } from "../../src/t${k}.ts";\ntest("S${k}", () => { expect(ok).toBe(true); });\n`);

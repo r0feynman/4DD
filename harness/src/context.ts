@@ -14,6 +14,7 @@ import { DIR, readEvents, type LedgerEvent } from "./ledger.ts";
 import { getNode, instructionPath, resolveWrites, type NodeDef, type NodeSet } from "./nodes.ts";
 import { e2eFile, featureFiles, featureIds, featurePath, readSprint, readText, SPRINT_FILE } from "./plan.ts";
 import { checkProject, featureNames, nextIds, parseSpec, parseTasks, scenariosForTask, type FeatureTrace } from "./trace.ts";
+import { loadState } from "./state.ts";
 
 export const HUMAN_DIR = `${DIR}/human`;
 
@@ -88,7 +89,9 @@ export function buildContext(opts: ContextOptions): BuiltContext {
   const loaded: Loaded[] = [];
   const parts: string[] = [];
 
-  const unit = task ? `작업 ${task}` : `기능 ${feature ?? "-"}`;
+  // 스프린트에 한 번 도는 노드(N11, N15)는 기능 없이 스프린트로 (조각 4)
+  const sprintLevel = !task && node.unit === "sprint";
+  const unit = task ? `작업 ${task}` : sprintLevel ? `스프린트 ${loadState(root).state.sprint ?? "-"}` : `기능 ${feature ?? "-"}`;
   parts.push(`# 4DD 하네스 · ${node.id} ${node.name}${opts.readOnly ? " (리뷰)" : ""} · ${unit}`);
   const resolved = resolveWrites(node, feature);
   const writes = !opts.readOnly && resolved.length ? globsText(resolved) : "없음 (읽기 전용)";
@@ -110,6 +113,10 @@ export function buildContext(opts: ContextOptions): BuiltContext {
     loaded.push({ kind: "instruction", id: opts.instruction ? `${nodeId}.review` : nodeId, hash: shortHash(text) });
   }
 
+  if (node.stage < 2 && sprintLevel) {
+    parts.push(sprintWork(root, node).join("\n\n"));
+    return { prompt: parts.join("\n\n") + "\n", loaded };
+  }
   if (node.stage < 2) {
     if (!feature) throw new Error(`${nodeId}: 어느 기능의 노드인지 모릅니다`);
     parts.push(planWork(root, node, feature, task, nodes).join("\n\n"));
@@ -317,6 +324,44 @@ export function stage2Writes(nodes: NodeSet, feature: string | null): string {
     "|---|---|",
     ...rows,
   ].join("\n");
+}
+
+/** 스프린트에 한 번 도는 노드(N11, N15)의 맥락: 스프린트의 기능마다 스토리·스펙·작업 목록 (조각 4) */
+function sprintWork(root: string, node: NodeDef): string[] {
+  const { state } = loadState(root);
+  const { events } = readEvents(root);
+  const sp = state.sprint;
+  if (!sp) throw new Error(`${node.id}: 열린 스프린트가 없습니다`);
+  const reads = new Set(node.reads);
+  const work: string[] = [`## 이번 스프린트 (${sp})`, [`- 스프린트 ID: ${sp}`, `- 이번 스프린트의 기능: ${state.sprint_features.join(", ")}`].join("\n")];
+  for (const f of state.sprint_features) {
+    const fp = (file: string) => featurePath(f, file);
+    const part: string[] = [`### 기능 ${f}`];
+    if (reads.has("story")) {
+      const story = readText(root, fp("story.md"));
+      if (story) part.push(`#### 스토리 (PO의 말, ${fp("story.md")})\n${story.replace(/^#.*\n+/, "").trim()}`);
+    }
+    if (reads.has("spec")) {
+      const spec = readText(root, fp("spec.md"));
+      if (spec) part.push(`#### 스펙 (${fp("spec.md")})\n${spec.replace(/^#.*\n+/, "").trim()}`);
+    }
+    if (reads.has("tasks")) {
+      const t = readText(root, fp("tasks.md"));
+      if (t) part.push(`#### 작업 목록 (${fp("tasks.md")})\n${t.replace(/^#.*\n+/, "").trim()}`);
+    }
+    work.push(part.join("\n\n"));
+  }
+  if (reads.has("sprint")) {
+    const s = readText(root, SPRINT_FILE);
+    work.push(s ? `### 스프린트 파일 (${SPRINT_FILE})\n${s.trim()}` : `### 스프린트 파일\n${SPRINT_FILE}이 아직 없습니다.`);
+  }
+  const atSprint = (e: { task: string | null; sprint?: string; feature?: string }) => e.task === null && e.sprint === sp && !e.feature;
+  if (reads.has("last_gate")) {
+    const f = lastFailure(root, events, atSprint);
+    if (f) work.push(f);
+  }
+  if (reads.has("hint")) work.push(...humanWords(root, events, (e) => e.task === null && e.sprint === sp));
+  return work;
 }
 
 function planWork(root: string, node: NodeDef, feature: string, task: string | null, nodes: NodeSet): string[] {

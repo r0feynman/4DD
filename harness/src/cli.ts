@@ -29,14 +29,14 @@ const USAGE = `사용법: 4dd <명령>
 
   run [--agent claude|codex] [--max-tasks N] [--root 폴더]   지휘 루프. 끝나거나 사람이 필요할 때까지 돈다 (0 끝 · 3 사람 대기 · 1 오류)
   human <approve|hint|reclassify|hold> [글|원인] [--minutes N] [--by po|dev] [--to <노드>] [--root 폴더]   사람 개입을 남기고 다시 시작할 수 있게 한다. approve --to는 같은 노드를 다시 하지 않고 그 노드부터 이어 감
-  story --feature <이름> [--type mobile|web|backend] "<PO의 말>" [--by po|dev|script] [--channel chat|terminal]   N01: 스토리를 받아 그 기능의 Stage 0을 시작한다 (PO 창구). --type은 「기능 단위」 프로젝트에서 기능의 작업 유형
+  story --feature <이름> [--type mobile|web|backend] "<PO의 말>" [--by po|dev|script] [--channel chat|terminal]   N01: 스토리를 받아 줄에 세운다. 차례가 오면 그 기능의 Stage 0을 돌고, N04 승인을 받은 기능은 한 스프린트로 묶인다 (PO 창구). --type은 「기능 단위」 프로젝트에서 기능의 작업 유형
   review [--url <주소> [--id RV…]] [--root 폴더]   기다리는 승인(N04, N15)의 검토 페이지를 만든다. --url은 게시한 주소를 남긴다 (PO 창구)
   human approve --review <RV…> --quote "<PO의 말>"   검토 해시를 확인하고 승인, 스테이지 패킷을 남긴다 (PO 창구)
-  human reject --review <RV…> (--cause <원인> | --to <노드>) --quote "<PO의 말>"   되돌린다. PO의 말은 다음 차례의 힌트와 학습 후보가 된다 (PO 창구)
+  human reject --review <RV…> (--cause <원인> | --to <노드> [--feature <기능>]) --quote "<PO의 말>"   되돌린다. PO의 말은 다음 차례의 힌트와 학습 후보가 된다 (PO 창구). 스프린트의 N15를 N13·N14로 되돌릴 때 기능이 여럿이면 --feature
   report [--root 폴더]                         원장만으로 개선 지표와 반복 실수·비효율 질의 결과 (.4dd/report.md)
   init <폴더> [--from <원본>] [--no-install]   시험 프로젝트를 새 git 저장소로 만들고 훅과 기준 해시를 건다
   setup codex [--codex-home 폴더]               Codex 사용자 설정(~/.codex/hooks.json)에 4DD 훅을 한 번 넣는다
-  status [폴더] [--root 폴더]                  지금 작업과 노드, 기다리는 이유
+  status [폴더] [--root 폴더]                  지금 작업과 노드, 스프린트와 줄에 선 스토리, 기다리는 이유
   check trace [폴더] [--stage 0]               추적 ID(R, @S, T)가 이어져 있고 프로젝트 전체에서 겹치지 않는지 (--stage 0은 요구사항과 시나리오만)
   ids [폴더] [--json]                          프로젝트에서 다음에 쓸 R, S, T 번호
   figma check [--agent claude|codex] [--root 폴더]   작업 세션처럼 Figma 서버 하나만 열고 로그인이 이어지는지 확인 (조각 3)
@@ -128,6 +128,9 @@ function status(dir: string | undefined): number {
     `되돌림: 작업 전체 ${s.task_backtracks}번${Object.entries(s.fails).filter(([, n]) => n > 0).map(([k, n]) => ` · ${k} 연속 ${n}번`).join("")}`,
     `끝낸 작업: ${s.done_tasks.join(", ") || "-"}${s.held_tasks.length ? ` · 보류: ${s.held_tasks.join(", ")}` : ""}`,
   ];
+  // 조각 4: 스프린트와 줄에 선 스토리
+  if (s.sprint) lines.push(`스프린트: ${s.sprint} (${s.sprint_planned ? "Stage 2 개발" : "Stage 1 플래닝"}) · 기능: ${s.sprint_features.join(", ") || "-"}`);
+  if (s.stories.length || s.approved.length) lines.push(`스토리 줄: ${s.stories.join(", ") || "-"}${s.approved.length ? ` · 첫 승인을 받고 스프린트를 기다림: ${s.approved.join(", ")}` : ""}`);
   if (s.waiting) lines.push(`기다리는 이유: ${s.waiting.node}에서 ${s.waiting.reason}`);
   // 노드 시작만 있고 끝이 없으면, 지휘 프로그램이 그 노드를 돌다가 꺼졌을 수 있다.
   const { events } = readEvents(root);
@@ -330,7 +333,7 @@ function main(argv: string[]): number {
           err(`실패 원인은 ${CAUSES.join(", ")} 가운데 하나입니다`);
           return 1;
         }
-        out(rejectReview(root, reviewId, quote, { ...speaker(opt), ...(cause ? { cause: cause as Cause } : {}), ...(str(opt.to) ? { to: str(opt.to) } : {}) }));
+        out(rejectReview(root, reviewId, quote, { ...speaker(opt), ...(cause ? { cause: cause as Cause } : {}), ...(str(opt.to) ? { to: str(opt.to) } : {}), ...(str(opt.feature) ? { feature: str(opt.feature) } : {}) }));
         return 0;
       }
       err("검토 답은 4dd human approve|reject --review <RV…> --quote \"<PO의 말>\" 꼴입니다");

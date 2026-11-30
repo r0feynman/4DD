@@ -110,8 +110,9 @@ describe("4dd story (N01)", () => {
     expect(dirty()).toBe("");
   });
 
-  it("Stage 0·1을 도는 기능이 있으면 새 스토리를 받지 않는다", () => {
-    expect(() => tellStory(root, "signup", "가입", {}, ENV)).toThrow(/이미 Stage 0·1을 도는 기능이 있습니다/);
+  it("같은 기능의 스토리를 두 번 받거나 이미 있는 기능 이름을 쓰지 않는다 (다른 새 기능은 줄에 선다, 조각 4)", () => {
+    expect(() => tellStory(root, F, "또", {}, ENV)).toThrow(/이미 받은 스토리입니다/);
+    expect(() => tellStory(root, "login", "로그인", {}, ENV)).toThrow(/이미 있는 기능입니다/);
   });
 });
 
@@ -172,15 +173,15 @@ describe("검토 페이지와 승인 (N04)", () => {
     put(`specs/${F}/spec.md`, SPEC("- 없음"));
   });
 
-  it("승인: 패킷 0 → 1에 파일 해시와 ID를 고정하고 N11로", () => {
+  it("승인: 패킷 0 → 1에 파일 해시와 ID를 고정하고 스프린트로 묶기로 (조각 4)", () => {
     expect(recordPublished(root, "https://claude.ai/artifact/abc", undefined, ENV)).toContain("RV2 게시 주소");
     const msg = approveReview(root, "RV2", "좋아요 승인", {}, ENV);
     expect(msg).toContain("패킷 0-1");
     const pk = readEvents(root).events.filter((e) => e.type === "packet").at(-1);
     expect(pk).toMatchObject({ type: "packet", boundary: "0-1", feature: F, review: "RV2", refs: ["R4", "R5", "S4", "S5"] });
     expect(pk?.type === "packet" ? pk.files.map((f) => f.path) : []).toEqual([`specs/${F}/${F}.feature`, `specs/${F}/spec.md`, `specs/${F}/story.md`]);
-    expect(next()).toEqual({ kind: "node", node: "N11" });
-    expect(loadState(root).state.status).toBe("running");
+    expect(next()).toEqual({ kind: "sprint" });
+    expect(loadState(root).state).toMatchObject({ status: "running", approved: [F], planning: null });
     expect(git(root, ["log", "-1", "--format=%B"])).toContain("4DD-Review: RV2");
   });
 });

@@ -17,6 +17,9 @@ export interface ReviewPageInput {
   root: string;
   node: NodeDef;
   feature: string;
+  /** 스프린트의 검토(N15)면 스프린트와 그 기능 모두 (조각 4) */
+  sprint?: string;
+  features?: string[];
   id: string;
   hash: string;
   files: FileHash[];
@@ -214,26 +217,32 @@ function reviewResults(root: string, feature: string, events: LedgerEvent[]): st
   return rows.join("");
 }
 
-function n15Body(root: string, feature: string, events: LedgerEvent[]): string {
-  const sprint = readSprint(root) ?? { goal: "", features: [], backlog: [] };
-  const trace = checkFeatureDir(join(root, "specs", feature), root, "full");
-  const tasksText = readText(root, featurePath(feature, "tasks.md")) ?? "";
-  const tasks = parseTasks(tasksText, "tasks.md").tasks;
+function n15Body(root: string, features: string[], events: LedgerEvent[]): string {
+  const sprint = readSprint(root) ?? { id: null, goal: "", features: [], backlog: [] };
+  // 스프린트의 기능 모두에서 작업과 시나리오를 찾는다 (조각 4: 스토리 여러 개를 한 스프린트에)
+  const owned = features.map((f) => ({ f, trace: checkFeatureDir(join(root, "specs", f), root, "full"), tasks: parseTasks(readText(root, featurePath(f, "tasks.md")) ?? "", "tasks.md").tasks }));
+  const many = features.length > 1;
   const lane = sprint.backlog
     .map((id, i) => {
-      const t = tasks.find((x) => x.id === id);
-      const ss = t ? scenariosForTask(trace, t.id).map((s) => s.id) : [];
-      return `${i ? '<span class="arrow" aria-hidden="true">→</span>' : ""}<article class="card task"><header>${idChip(id)}${t ? t.reqs.map(idChip).join("") : ""}</header><p>${esc(t?.title ?? "(작업 목록에 없음)")}</p><footer>${ss.length ? `통과시킬 시나리오 ${ss.map(idChip).join("")}` : '<span class="muted">시나리오는 같은 요구사항의 뒤 작업이 확인</span>'}</footer></article>`;
+      const o = owned.find((x) => x.tasks.some((t) => t.id === id));
+      const t = o?.tasks.find((x) => x.id === id);
+      const ss = t && o ? scenariosForTask(o.trace, t.id).map((s) => s.id) : [];
+      return `${i ? '<span class="arrow" aria-hidden="true">→</span>' : ""}<article class="card task"><header>${idChip(id)}${t ? t.reqs.map(idChip).join("") : ""}${many && o ? `<span class="feat">${esc(o.f)}</span>` : ""}</header><p>${esc(t?.title ?? "(작업 목록에 없음)")}</p><footer>${ss.length ? `통과시킬 시나리오 ${ss.map(idChip).join("")}` : '<span class="muted">시나리오는 같은 요구사항의 뒤 작업이 확인</span>'}</footer></article>`;
     })
     .join("");
-  const design = readText(root, featurePath(feature, "design.md")) ?? "";
-  const dsec = sections(design);
-  const designHtml = DESIGN_SECTIONS.map((name) => `<article class="card dsec${name === "기존 기능에 주는 영향" ? " impact" : ""}"><h3>${esc(name)}</h3><div class="md">${md(dsec.get(name) ?? "(비어 있음)")}</div></article>`).join("");
+  const designHtml = (f: string) => {
+    const dsec = sections(readText(root, featurePath(f, "design.md")) ?? "");
+    return DESIGN_SECTIONS.map((name) => `<article class="card dsec${name === "기존 기능에 주는 영향" ? " impact" : ""}"><h3>${esc(name)}</h3><div class="md">${md(dsec.get(name) ?? "(비어 있음)")}</div></article>`).join("");
+  };
+  const perFeature = features
+    .map((f) => `${many ? `<h3 class="fhead"><span class="feat">${esc(f)}</span> ${esc(featureTitle(root, f))}</h3>` : ""}<div class="grid">${designHtml(f)}</div>`)
+    .join("");
+  const reviews = features.map((f) => `${many ? `<h3 class="fhead"><span class="feat">${esc(f)}</span></h3>` : ""}<div class="grid">${reviewResults(root, f, events)}</div>`).join("");
   return `
-<section class="goal"><span class="k">이번 스프린트의 목표</span><p>${esc(sprint.goal)}</p><div>${sprint.features.map((f) => `<span class="feat">${esc(f)}</span>`).join("")}</div></section>
+<section class="goal"><span class="k">이번 스프린트의 목표${sprint.id ? ` · ${esc(sprint.id)}` : ""}</span><p>${esc(sprint.goal)}</p><div>${sprint.features.map((f) => `<span class="feat">${esc(f)}</span>`).join("")}</div></section>
 <section><h2>할 순서 (백로그 ${sprint.backlog.length}개)</h2><div class="lane">${lane}</div></section>
-<section><h2>설계 요약</h2><p class="muted">개발자가 아니어도 「기존 기능에 주는 영향」만은 확인해 주세요. 이미 쓰는 기능이 어떻게 바뀌는지 적혀 있습니다.</p><div class="grid">${designHtml}</div></section>
-<section><h2>리뷰 세션의 확인</h2><div class="grid">${reviewResults(root, feature, events)}</div></section>
+<section><h2>설계 요약</h2><p class="muted">개발자가 아니어도 「기존 기능에 주는 영향」만은 확인해 주세요. 이미 쓰는 기능이 어떻게 바뀌는지 적혀 있습니다.</p>${perFeature}</section>
+<section><h2>리뷰 세션의 확인</h2>${reviews}</section>
 <section class="how"><h2>답하는 법</h2><p>채팅에 <b>「승인」</b>이라고 적어 주세요. 고칠 곳이 있으면 목표·백로그, 설계, 작업 나누기 가운데 어디인지와 무엇을 바꿀지 적어 주세요. 승인하면 개발(Stage 2)이 시작됩니다.</p></section>`;
 }
 
@@ -270,6 +279,7 @@ h1 { font-size: 24px; margin: 6px 0 4px; } h2 { font-size: 18px; margin: 28px 0 
 .chips { display:flex; flex-wrap:wrap; gap:6px; } .chip { font-size:12.5px; border:1px solid var(--line); border-radius:8px; padding:2px 8px; background:var(--surface); }
 .lane { display:flex; flex-wrap:wrap; gap:8px; align-items:stretch; } .lane .card { flex: 1 1 200px; } .arrow { align-self:center; color:var(--muted); font-size:18px; }
 .feat { display:inline-block; margin-top:8px; font:600 12px/1 ui-monospace, Menlo, monospace; border:1px solid var(--line); border-radius:5px; padding:4px 7px; }
+.fhead { margin:18px 0 8px; font-size:15px; display:flex; gap:8px; align-items:center; } .fhead .feat { margin-top:0; }
 .dsec.impact { border:1.5px solid var(--human); }
 .md :is(p, ul, ol, pre) { margin: 4px 0; } .md pre, pre { white-space: pre-wrap; font-size:12.5px; background:var(--bg); border-radius:6px; padding:8px; }
 .rv header { justify-content:space-between; } .badge { font-size:12px; font-weight:700; border-radius:999px; padding:1px 9px; }
@@ -283,10 +293,10 @@ footer.stamp { margin-top:28px; color:var(--muted); font-size:12px; }
 
 export function renderReviewPage(input: ReviewPageInput): string {
   const { root, node, feature, id, hash, files, events } = input;
-  const name = featureTitle(root, feature);
+  const name = input.sprint ? `${input.sprint} 스프린트` : featureTitle(root, feature);
   const title = `${name} 검토`;
   const isPlan = node.approve?.packet === "1-2";
-  const body = isPlan ? n15Body(root, feature, events) : n04Body(root, feature, events);
+  const body = isPlan ? n15Body(root, input.features ?? [feature], events) : n04Body(root, feature, events);
   // 원문 칸에는 글 파일만 (프레임 이미지는 시나리오 카드에 그림으로 들어감)
   const sources = files
     .filter((f) => !f.path.endsWith(".png"))
