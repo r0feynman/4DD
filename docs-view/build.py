@@ -32,6 +32,7 @@ PAGES = [
     ("slice1.html", "조각 1"),
     ("slice2.html", "조각 2"),
     ("slice3.html", "조각 3"),
+    ("slice4.html", "조각 4"),
     ("glossary.html", "용어집"),
     ("changes.html", "변경 기록"),
 ]
@@ -1535,6 +1536,190 @@ def page_slice3(ctx):
     return subpage(ctx, "slice3.html", "4DD 조각 3", body)
 
 
+def plain_flow(ctx, sec, what):
+    """코드 블록의 「A ─▶ B ─▶ C」를 설명 없는 단계 상자로."""
+    m = re.search(r"```\n(.*?)```", sec, flags=re.S)
+    if not m:
+        raise BuildError(f"{what} 그림을 찾지 못했습니다")
+    steps = []
+    for name in (x.strip() for x in m.group(1).strip().split("─▶")):
+        if steps:
+            steps.append('<span class="sep" aria-hidden="true">→</span>')
+        steps.append(f'<div class="step c-plain"><b>{chipify(ctx, name)}</b></div>')
+    return "".join(steps)
+
+
+def page_slice4(ctx):
+    rel = "docs/harness-slice4.md"
+    sd = read(rel)
+    lead = slice_intro(sd, "조각 4")
+    rows = first_table(sd, "## 정한 것")
+    decided = "".join(
+        f'<div class="card top {"c-human" if "(20" in r["항목"] else "c-plain prop"}"><span class="k">{"오너 결정" if "(20" in r["항목"] else "제안 · 승인 전"}</span>'
+        f'<span class="t">{inline(re.sub(r" [(]20[0-9-]+[)]$", "", r["항목"]))}</span><span class="d">{chipify(ctx, r["결정"])}</span></div>'
+        for r in rows
+    )
+    n_owner = sum(1 for r in rows if "(20" in r["항목"])
+    n_prop = len(rows) - n_owner
+    scope_html = slice_scope(ctx, sd)
+    parts_html = slice_parts(ctx, sd, "부림")
+    nrows = slice_nodes(ctx, sd)
+    # 이 조각에서 처음 도는 노드: Stage 3·4와 N00, N2D (범위 N41~N43은 노드 목록 순서로 펼침)
+    ids = [n["id"] for n in ctx["nodes"]]
+    def expand(cell):
+        a, _, b = cell.strip().partition("~")
+        return ids[ids.index(a): ids.index(b) + 1] if b else [a]
+    n_new = len({x for r in first_table(sd, "## 노드마다 누가 무엇을") for x in expand(r["노드"]) if ctx["by_id"][x]["stage"] >= 3 or x in ("N00", "N2D")})
+    node_notes = bullet_cards(ctx, section(sd, "## 노드마다 누가 무엇을").split("\n### ", 1)[0], "노드 규칙")
+    files = bullet_cards(ctx, section(sd, "### 파일 형식"), "파일 형식")
+    yaml_cards = bullet_cards(ctx, section(sd, "### `nodes.yaml`에 더하는 것"), "nodes.yaml")
+    instr_cards = bullet_cards(ctx, section(sd, "### 노드 지시문"), "노드 지시문")
+    ssteps, key_name = slice_pipeline(ctx, sd, "## 스프린트가 흐르는 길")
+    done_cards = bullet_cards(ctx, section(sd, "## 완성 조건과 진행도"), "완성 조건")
+    bsec = section(sd, "## 검토 페이지의 승인 버튼과 댓글")
+    button_flow = plain_flow(ctx, bsec, "승인 버튼")
+    button_cards = bullet_cards(ctx, bsec, "버튼과 댓글")
+    retro = bullet_cards(ctx, section(sd, "## 회고와 개선 후보"), "회고")
+    replay = bullet_cards(ctx, section(sd, "## 시험 세트"), "시험 세트")
+    progress = bullet_cards(ctx, section(sd, "## 진행 요약 (N2D)"), "진행 요약")
+    fx_sec = section(sd, "## 시험 프로젝트")
+    fixture = bullet_cards(ctx, fx_sec, "시험 프로젝트")
+    tree = re.search(r"```\n(.*?)```", fx_sec, flags=re.S)
+    cmds_h, cmds_m = slice_cmds(sd)
+    events = slice_events(sd)
+    ev_intro = next((p.strip() for p in section(sd, "## 원장 이벤트").split("\n\n") if p.strip() and not p.lstrip().startswith("|")), "")
+    queries = "".join(
+        f'<div class="card top c-plain"><span class="k">질의</span><span class="t">{inline(r["질의"])}</span><span class="d">{inline(r["무엇을 보나"])}</span></div>'
+        for r in first_table(sd, "## 보고서에 더하는 것")
+    )
+    human = slice_human(sd)
+    n_steps, steps_html, order_note = slice_steps(ctx, sd)
+    n_done, done_html = slice_done(ctx, sd)
+    nexts = slice_nexts(ctx, 4)
+    verify = "".join(verify_card(ctx, k, v, subs) for k, v, subs in bold_bullets_nested(section(sd, "## 구현하며 확인할 것")))
+    review = ""
+    for title in ("1차 검토에서 찾은 문제와 바꾼 점", "2차 검토에서 찾은 문제와 바꾼 점"):
+        review += f'<h3 class="sub">{esc(title)}</h3><div class="cards onto-cards">{bullet_cards(ctx, section(sd, "### " + title), title[:2] + " 검토")}</div>'
+    risks = "".join(f"<li>{chipify(ctx, l[2:].strip())}</li>" for l in section(sd, "### 남은 위험").splitlines() if l.startswith("- "))
+
+    body = f"""
+<header>
+  <h1>조각 4: 스프린트 리뷰와 회고</h1>
+  <p class="lead">{inline(lead)}</p>
+  <div class="stats">
+    <div class="stat"><b>{len(nrows)}</b><span>노드 줄</span></div>
+    <div class="stat"><b>{n_new}</b><span>처음 도는 노드</span></div>
+    <div class="stat"><b>{n_owner}</b><span>정한 것{f" (+ 제안 {n_prop})" if n_prop else ""}</span></div>
+    <div class="stat"><b>{n_steps}</b><span>구현 단계</span></div>
+    <div class="stat"><b>{n_done}</b><span>완료 기준</span></div>
+  </div>
+</header>
+<section>
+  <h2>정한 것</h2>
+  <p>{"노랑은 오너가 정한 것, 점선은 이 명세의 제안(승인 전)입니다." if n_prop else "모두 오너가 정했습니다."}</p>
+  <div class="cards onto-cards">{decided}</div>
+</section>
+<section>
+  <h2>범위</h2>
+  <div class="scope">{scope_html}</div>
+</section>
+<section>
+  <h2>스프린트가 흐르는 길</h2>
+  <p>굵은 테두리의 {esc(key_name)}이 결정적인 자리입니다. 완성 조건을 몇 개 채웠는지 여기서 세고, 이 숫자로 다음 스프린트로 갈지 멈출지 정합니다.</p>
+  <div class="pipeline">{ssteps}</div>
+</section>
+<section>
+  <h2>구조</h2>
+  <div class="structure">{parts_html}</div>
+</section>
+<section>
+  <h2>노드마다 누가 무엇을</h2>
+  <p>모양이 누가 하는지를 나타냅니다: <span class="who w-p">사람</span> <span class="who w-h">하네스</span> <span class="who w-w">작업 세션</span> <span class="who w-r">리뷰 세션</span> <span class="who w-r">분류</span></p>
+  <div class="nflow">{"".join(nrows)}</div>
+  <div class="cards onto-cards">{node_notes}</div>
+  <h3 class="sub">파일 형식</h3>
+  <div class="cards onto-cards">{files}</div>
+  <h3 class="sub">nodes.yaml에 더하는 것</h3>
+  <div class="cards onto-cards">{yaml_cards}</div>
+  <h3 class="sub">노드 지시문</h3>
+  <div class="cards onto-cards">{instr_cards}</div>
+</section>
+<section>
+  <h2>완성 조건과 진행도</h2>
+  <div class="cards onto-cards">{done_cards}</div>
+</section>
+<section>
+  <h2>검토 페이지의 승인 버튼과 댓글</h2>
+  <p>PO가 휴대폰에서 버튼을 누르면 창구 세션이 받아 원장에 남깁니다. 채팅으로 답하는 길도 그대로입니다.</p>
+  <div class="pipeline">{button_flow}</div>
+  <div class="cards onto-cards">{button_cards}</div>
+</section>
+<section>
+  <h2>회고와 개선 후보</h2>
+  <div class="cards onto-cards">{retro}</div>
+</section>
+<section>
+  <h2>시험 세트</h2>
+  <div class="cards onto-cards">{replay}</div>
+</section>
+<section>
+  <h2>진행 요약 (N2D)</h2>
+  <div class="cards onto-cards">{progress}</div>
+</section>
+<section>
+  <h2>시험 프로젝트</h2>
+  <div class="cards onto-cards">{fixture}</div>
+  {f'<pre class="tree">{esc(tree.group(1).rstrip())}</pre>' if tree else ""}
+</section>
+<section>
+  <h2><code>4dd</code> 명령</h2>
+  <h3 class="sub">사람과 PO 창구가 부르는 것</h3>
+  <div class="cmds">{"".join(cmds_h)}</div>
+  <h3 class="sub">지휘 프로그램이 부르는 것</h3>
+  <div class="cmds">{"".join(cmds_m)}</div>
+</section>
+<section>
+  <h2>원장 이벤트</h2>
+  <p>{inline(ev_intro)}</p>
+  <div class="evs">{events}</div>
+</section>
+<section>
+  <h2>보고서에 더하는 것</h2>
+  <div class="cards onto-cards">{queries}</div>
+</section>
+<section>
+  <h2>사람이 하는 일</h2>
+  <div class="less">{human}</div>
+</section>
+<section>
+  <h2>구현 순서</h2>
+  <div class="lsteps">{steps_html}</div>
+  <p class="route-note">{inline(order_note)}</p>
+</section>
+<section>
+  <h2>완료 기준</h2>
+  <ul class="chk">{done_html}</ul>
+</section>
+<section>
+  <h2>구현하며 확인할 것</h2>
+  <div class="cards onto-cards">{verify}</div>
+</section>
+<section>
+  <h2>자기 검토</h2>
+  {review}
+  <h3 class="sub">남은 위험</h3>
+  <ul class="chk risks">{risks}</ul>
+</section>
+<section>
+  <h2>다음 조각</h2>
+  <div class="lsteps">{nexts}</div>
+  <p class="route-note">전체 조각과 순서는 <a href="slices.html">구현 조각</a> 페이지 한 곳에 있습니다.</p>
+</section>
+{source_block(rel)}
+"""
+    return subpage(ctx, "slice4.html", "4DD 조각 4", body)
+
+
 def spec_link(r):
     if r["page"]:
         return f'<a class="sc-link" href="{r["page"]}">명세 보기 →</a>'
@@ -1777,7 +1962,8 @@ def page_index(ctx):
       <a class="card top c-scrum" href="slices.html"><span class="k">구현 조각</span><span class="t">조각 {wf["slices"]}개 · 끝난 조각 {wf["slices_done"]}개</span><span class="d">하네스를 처음부터 끝까지 도는 작은 범위로 잘라 차례로 만듦</span></a>
       <a class="card top c-tdd" href="slice1.html"><span class="k">첫 구현 조각</span><span class="t">구현 {wf["slice_steps"]}단계 · 완료 기준 {wf["slice_done"]}개</span><span class="d">백엔드 기능 하나가 Stage 2를 사람 손 없이 도는 것부터</span></a>
       <a class="card top c-human" href="slice2.html"><span class="k">조각 2 · 끝</span><span class="t">구현 {wf["slice2_steps"]}단계 · 사람이 하는 노드 {wf["slice2_human"]}개</span><span class="d">PO가 채팅으로 스토리를 적고 검토 페이지에서 승인하면 Stage 0부터 끝까지</span></a>
-      <a class="card top c-fig" href="slice3.html"><span class="k">조각 3 · 명세</span><span class="t">구현 {wf["slice3_steps"]}단계 · Figma 노드 4개</span><span class="d">Figma 디자인부터 앱 구현과 화면 비교까지, Android와 웹에서</span></a>
+      <a class="card top c-fig" href="slice3.html"><span class="k">조각 3 · 끝</span><span class="t">구현 {wf["slice3_steps"]}단계 · Figma 노드 4개</span><span class="d">Figma 디자인부터 앱 구현과 화면 비교까지, Android와 웹에서</span></a>
+      <a class="card top c-scrum" href="slice4.html"><span class="k">조각 4 · 명세</span><span class="t">구현 {wf["slice4_steps"]}단계 · 완료 기준 {wf["slice4_done"]}개</span><span class="d">스프린트 한 바퀴를 Stage 0부터 4까지 돌고, 완성 조건을 모두 채우면 멈춤</span></a>
       <a class="card top c-scrum" href="glossary.html"><span class="k">용어집</span><span class="t">용어 {wf["terms"]}개</span><span class="d">노드 ID 읽는 법, 스테이지, 용어</span></a>
       <a class="card top c-fig" href="changes.html"><span class="k">변경 기록</span><span class="t">{wf["changes"]}건 · 최근 {esc(wf["latest"])}</span><span class="d">언제 무엇이 바뀌었나</span></a>
     </div>
@@ -1829,6 +2015,8 @@ def make_context():
         "slice_done": sum(1 for l in section(read("docs/harness-slice1.md"), "## 완료 기준").splitlines() if l.startswith("- [ ] ")),
         "slice2_steps": len(first_table(read("docs/harness-slice2.md"), "## 구현 순서")),
         "slice3_steps": len(first_table(read("docs/harness-slice3.md"), "## 구현 순서")),
+        "slice4_steps": len(first_table(read("docs/harness-slice4.md"), "## 구현 순서")),
+        "slice4_done": sum(1 for l in section(read("docs/harness-slice4.md"), "## 완료 기준").splitlines() if l.startswith(("- [ ] ", "- [x] "))),
         "slices": len(load_slices()["rows"]),
         "slices_done": sum(1 for r in load_slices()["rows"] if r["status"] == "끝"),
         "slice2_human": sum(1 for r in first_table(read("docs/harness-slice2.md"), "## 노드마다 누가 무엇을") if "사람" in r["누가"]),
@@ -1850,6 +2038,7 @@ def build():
         "slice1.html": page_slice1(ctx),
         "slice2.html": page_slice2(ctx),
         "slice3.html": page_slice3(ctx),
+        "slice4.html": page_slice4(ctx),
         "glossary.html": page_glossary(ctx),
         "changes.html": page_changes(ctx),
     }

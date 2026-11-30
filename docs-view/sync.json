@@ -1,17 +1,18 @@
 {
   "artifact_url": "https://claude.ai/artifact/QvwmRXisABunc6DLTiaegf",
-  "source_hash": "fd07560d4fc2aa3d68353d2bcbf6b9130d005537be7787bc8138edf79b38d9f7",
-  "published_at": "2026-11-30T08:23:09",
-  "artifact_version": "51 (1795994589-7307)",
+  "source_hash": "91ad8218714279c4fec24d79f5283c948ae6064e76002891a0d7c51bff28975e",
+  "published_at": "2026-11-30T16:24:30",
+  "artifact_version": "53 (1796023470-f70a)",
   "pages": {
-    "index.html": "9a82f4356eecd41e58b42bd69bd6f93878f1c7110134f8568d5db0c3a78cf4a0",
-    "workflow.html": "32de304918eb52a30ff000cd0ba8fc6ef79010d03466c36ce4e115c2021467a6",
-    "harness.html": "78fb14645a383f29ab4012a12e897ceab0d7bdd33aa5ea7262633b0dbf3827a8",
-    "slices.html": "1052786818de231db0bab0f7e1dcd76206f448447a6231d0e0d881f9dcd88d28",
-    "slice1.html": "ad3c50737040a576cdd7127b54b100b5d497be6a865fec40486185632b331c20",
-    "slice2.html": "1fde9fa9f58c4fed9367428a9d446279355dbd28d5074329344d022284f0f631",
-    "slice3.html": "7e4c36ff56dfef58135beeec021b9adc62e41bbf87b1d7452bfa31d62da62fc4",
-    "glossary.html": "d5fbc31113d3bb8335ccbf77a2887c4a962abe0b1b99c4c0106c0f009a9e882c",
-    "changes.html": "aece7c37b80676cca4ba5f74054bf3268d42d3c9d0b6cd0d5a67e69bdea25ba9"
+    "index.html": "8e2833594caf5ab59ca11882643a62f4462991f58f7fd1eac5601c428f525569",
+    "workflow.html": "d465ba9bb7694c081d2b491a8582870695ce6230442c589cc83602b135635812",
+    "harness.html": "f3c48a89e8d6ec16f57bab0db4afc668937a22d50c0556a0c7e838d3866bc638",
+    "slices.html": "753695a311b9938796d3b1bf5ce3c272ef3e48d148bde2ca7a05ac98d84b1ae7",
+    "slice1.html": "3d0c23f3b31f6dc5e07fc1591ea8b4745559aeb83ca1117e8d7dc16e47923ce8",
+    "slice2.html": "b75658117b65e7a4ac1e0e49f8299793105091c92469b58fd3cb6a75c302e694",
+    "slice3.html": "a1662f08964f9faabc54353f33e9534730dba62e2a9df3267ad65bae667e35f2",
+    "slice4.html": "50ce89f07295dea5a89080d8af90f109239fdfd476b4977901723b9479d8d76e",
+    "glossary.html": "b5c17cf3ad3def5751f3767a18f80213071fdb0014baff7ecfe26db04caa8b95",
+    "changes.html": "418989c0a607af3040ad5b7c1194a823084c9b77503b651b884f2319e4e17db9"
   }
 }
