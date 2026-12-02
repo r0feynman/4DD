@@ -18,3 +18,18 @@ export function verifyAll(prompt: string, fail: string[] = []): { verdicts: { re
     });
   return { verdicts };
 }
+
+// N33 각본 분류 (조각 4 5단계): 맥락의 「분류할 피드백」마다 항목을 돌려준다. plan에 없는 피드백은 의견으로.
+export type ScriptItem = { feedback: string; part: string; kind: "new" | "screen" | "bug" | "opinion"; feature: string; type: "" | "mobile" | "web" | "backend"; refs: string[]; why: string };
+
+export function classifyAll(prompt: string, plan: Record<string, Partial<ScriptItem>[]> = {}): { items: ScriptItem[] } {
+  const start = prompt.indexOf("## 분류할 피드백");
+  const rest = start < 0 ? "" : prompt.slice(start);
+  const end = rest.indexOf("\n## ", 3);
+  const brief = end < 0 ? rest : rest.slice(0, end);
+  const ids = [...brief.matchAll(/^### (FB\d+) /gm)].map((m) => m[1]);
+  const items = ids.flatMap((id) =>
+    (plan[id] ?? [{}]).map((p) => ({ feedback: id, part: "", kind: "opinion" as const, feature: "", type: "" as const, refs: [], why: "고칠 것이 없는 말입니다.", ...p })),
+  );
+  return { items };
+}

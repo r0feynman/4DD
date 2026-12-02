@@ -8,6 +8,10 @@ import { join } from "node:path";
 import { z } from "zod";
 import { CAUSES, NODE_ID, PACKETS } from "./nodes.ts";
 
+/** 스프린트 리뷰 피드백의 분류 (조각 4 N33): 새 요구, 화면 수정, 버그, 의견 */
+export const FEEDBACK_KINDS = ["new", "screen", "bug", "opinion"] as const;
+export type FeedbackKind = (typeof FEEDBACK_KINDS)[number];
+
 export const SCHEMA_VERSION = 1;
 export const DIR = ".4dd";
 export const EVENTS_FILE = "events.jsonl";
@@ -108,15 +112,28 @@ export const EventSchema = z.discriminatedUnion("type", [
     target: z.string().optional(),
     result: z.enum(["allowed", "blocked"]),
   }),
-  z.strictObject({
-    type: z.literal("classify"),
-    ...Common,
-    run: Id("NR"),
-    node: Node,
-    cause: Cause,
-    by: z.enum(["harness", "agent", "human"]),
-    needs_human: z.boolean(),
-  }),
+  /**
+   * 분류. 실패 원인 분류(조각 1~3: cause)이거나, 스프린트 리뷰 피드백의 분류(조각 4 N33: feedback, kind) 가운데 하나다.
+   * 피드백 분류 kind: new(새 요구 → 새 기능의 스토리) · screen(화면 수정 → 그 기능을 다시 엶) · bug(버그 → 그 기능을 다시 엶, refs의 요구사항은 다시 못 채움)
+   * · opinion(의견 → 스토리가 되지 않음). 앞의 셋은 다음 스프린트의 스토리가 된다 (출처는 피드백 ID)
+   */
+  z
+    .strictObject({
+      type: z.literal("classify"),
+      ...Common,
+      run: Id("NR"),
+      node: Node,
+      cause: Cause.optional(),
+      by: z.enum(["harness", "agent", "human"]),
+      needs_human: z.boolean(),
+      feedback: Id("FB").optional(),
+      kind: z.enum(FEEDBACK_KINDS).optional(),
+      /** 이어진 기능 (새 요구면 새 기능 이름) */
+      feature: Feature.optional(),
+      /** 피드백이 겨냥하는 요구사항·시나리오 */
+      refs: z.array(z.string().regex(/^[RS]\d+$/)).optional(),
+    })
+    .refine((e) => (e.cause ? !e.feedback && !e.kind : !!e.feedback && !!e.kind), { message: "실패 원인(cause)이나 피드백 분류(feedback, kind) 가운데 하나만 씁니다" }),
   z.strictObject({
     type: z.literal("human"),
     ...Common,
@@ -213,6 +230,25 @@ export const EventSchema = z.discriminatedUnion("type", [
     verified: z.array(z.string().regex(/^R\d+$/)).default([]),
     failed: z.array(z.string().regex(/^R\d+$/)).default([]),
   }),
+  /**
+   * 스프린트 리뷰 피드백 (조각 4, 4dd feedback). PO나 이해관계자의 말을 그대로 .4dd/human/<FB>.md에 두고 원장에는 해시만.
+   * by: po(PO의 답, 스프린트 리뷰의 대기를 풂) · stakeholder(이해관계자, 대기를 풀지 않음) · script(각본 PO)
+   * fills: PO가 확인하는 완성 조건을 PO가 「채움」이라고 함 · who: 보낸 사람 이름의 해시 · on: 어느 카드에 단 말인가
+   */
+  z.strictObject({
+    type: z.literal("feedback"),
+    ...Common,
+    id: Id("FB"),
+    node: Node,
+    sprint: Sprint,
+    review: Id("RV"),
+    by: z.enum(["po", "stakeholder", "script"]),
+    who: z.string().min(1).optional(),
+    quote_hash: z.string().min(1),
+    on: z.string().regex(/^[RSTP]\d+$/).optional(),
+    fills: z.array(z.string().regex(/^P\d+$/)).optional(),
+    channel: z.enum(["chat", "terminal"]),
+  }),
   z.strictObject({ type: z.literal("commit"), ...Common, sha: z.string().regex(/^[0-9a-f]{7,40}$/), node: Node, task: Task.nullable() }),
   /** paused: 작업 수 한도로 잠시 멈춤 (그대로 다시 돌리면 됨) · stopped: 사람이 고치고 승인해야 다시 감 · error: 하네스 오류 */
   z.strictObject({ type: z.literal("run_end"), ...Common, run: Id("RUN"), reason: z.enum(["done", "wait_human", "paused", "error", "stopped"]) }),
@@ -292,9 +328,10 @@ const ID_FIELDS: Record<string, (e: LedgerEvent) => string | undefined> = {
   RV: (e) => (e.type === "review" ? e.id : undefined),
   PK: (e) => (e.type === "packet" ? e.id : undefined),
   SP: (e) => (e.type === "sprint" && e.action === "start" ? e.id : undefined),
+  FB: (e) => (e.type === "feedback" ? e.id : undefined),
 };
 
-/** 원장에서 이 종류의 다음 ID를 정한다 (RUN, NR, GR, HR, HU, RV, PK, SP). */
+/** 원장에서 이 종류의 다음 ID를 정한다 (RUN, NR, GR, HR, HU, RV, PK, SP, FB). */
 export function nextId(events: LedgerEvent[], prefix: keyof typeof ID_FIELDS): string {
   const pick = ID_FIELDS[prefix];
   let max = 0;

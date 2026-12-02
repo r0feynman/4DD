@@ -214,15 +214,45 @@ export interface ProgressCount {
   conditions: { id: string; method: string; reqs: string[]; filled: boolean }[];
 }
 
+/** PO가 스프린트 리뷰(N33)에서 「채움」이라고 한 완성 조건 (이해관계자의 말은 채우지 않음) */
+export function poFills(events: LedgerEvent[]): string[] {
+  return [...new Set(events.flatMap((e) => (e.type === "feedback" && e.by !== "stakeholder" ? (e.fills ?? []) : [])))];
+}
+
+export interface OpenBug {
+  feedback: string;
+  feature: string;
+  refs: string[];
+}
+
+/**
+ * 열린 버그: 분류가 버그인 피드백 가운데, 그 기능을 담고 분류 뒤에 시작한 스프린트가 아직 진행도(N32)까지 가지 않은 것.
+ * closing: 지금 진행도를 세는 스프린트의 기능 (그 스프린트의 N32가 이 버그를 닫는다)
+ */
+export function openBugs(events: LedgerEvent[], closing: string[] = []): OpenBug[] {
+  const out: OpenBug[] = [];
+  events.forEach((e, i) => {
+    if (e.type !== "classify" || e.kind !== "bug" || !e.feature || !e.feedback) return;
+    const f = e.feature;
+    const later = events.slice(i + 1);
+    const sprints = later.filter((x): x is Extract<LedgerEvent, { type: "sprint" }> => x.type === "sprint" && x.action === "start" && x.features.includes(f)).map((x) => x.id);
+    const closed = closing.includes(f) || later.some((x) => x.type === "progress" && sprints.includes(x.sprint));
+    if (!closed) out.push({ feedback: e.feedback, feature: f, refs: e.refs ?? [] });
+  });
+  return out;
+}
+
 /**
  * 완성 조건 진행도. 확인 방법이 요구사항인 조건은 이어진 요구사항이 하나 이상이고 모두 가장 최근 판정이 「검증됨」이면 채운 것.
- * PO가 확인하는 조건은 PO가 스프린트 리뷰(N33)에서 정한다 (5단계). 이 판정(verdicts)과 이어 가는 요구사항(carried)을 앞 판정 위에 덮는다
+ * PO가 확인하는 조건은 PO가 스프린트 리뷰(N33)에서 「채움」이라고 한 것이다. 이 판정(verdicts)과 이어 가는 요구사항(carried)을 앞 판정 위에 덮고,
+ * unverified(N33에서 버그가 남은 요구사항)는 「안 됨」으로 둔다 (다시 못 채움)
  */
-export function countProgress(root: string, events: LedgerEvent[], verdicts: Verdict[], carried: VerifyScope["carried"], poFilled: string[] = []): ProgressCount {
+export function countProgress(root: string, events: LedgerEvent[], verdicts: Verdict[], carried: VerifyScope["carried"], poFilled: string[] = poFills(events), unverified: string[] = []): ProgressCount {
   const latest = latestVerdicts(events);
   for (const v of verdicts) latest.set(v.req, v.verified);
   for (const c of carried) latest.set(c.req, c.demoFailed.length === 0);
-  const now = [...verdicts.map((v) => v.req), ...carried.map((c) => c.req)];
+  for (const r of unverified) latest.set(r, false);
+  const now = [...new Set([...verdicts.map((v) => v.req), ...carried.map((c) => c.req), ...unverified])];
   const links = conditionLinks(root);
   const product = readProduct(root);
   const conditions = (product?.conditions ?? []).map((c) => {

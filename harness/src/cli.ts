@@ -20,7 +20,7 @@ import { bashViolation, canSessionWrite } from "./lock.ts";
 import { CAUSES, getNode, loadNodes, type Cause } from "./nodes.ts";
 import { loadState, type State } from "./state.ts";
 import { checkProject, formatIssues, nextIds } from "./trace.ts";
-import { approveReview, buildReview, recordPublished, rejectReview, tellProduct, tellStory, type Speaker } from "./po.ts";
+import { approveReview, buildReview, recordFeedback, recordPublished, rejectReview, tellProduct, tellStory, type Speaker } from "./po.ts";
 import { checkProductLinks, readProduct } from "./product.ts";
 import { writeProgress } from "./progress.ts";
 import { featureOfTask, STORY_TYPES, type StoryType } from "./plan.ts";
@@ -33,7 +33,8 @@ const USAGE = `사용법: 4dd <명령>
   human <approve|hint|reclassify|hold> [글|원인] [--minutes N] [--by po|dev] [--to <노드>] [--root 폴더]   사람 개입을 남기고 다시 시작할 수 있게 한다. approve --to는 같은 노드를 다시 하지 않고 그 노드부터 이어 감
   product "<PO의 말>" [--by po|dev|script] [--channel chat|terminal]   N00: PO가 말한 만들 서비스를 받는다. 스토리보다 먼저 제품 목표와 완성 조건을 쓰고 PO 승인을 받는다. 완성 조건을 바꿀 때도 같은 명령 (PO 창구, 조각 4)
   story --feature <이름> [--type mobile|web|backend] "<PO의 말>" [--by po|dev|script] [--channel chat|terminal]   N01: 스토리를 받아 줄에 세운다. 차례가 오면 그 기능의 Stage 0을 돌고, N04 승인을 받은 기능은 한 스프린트로 묶인다 (PO 창구). --type은 「기능 단위」 프로젝트에서 기능의 작업 유형
-  review [--url <주소> [--id RV…]] [--root 폴더]   기다리는 승인(N00, N04, N15)의 검토 페이지를 만든다. --url은 게시한 주소를 남긴다 (PO 창구)
+  review [--url <주소> [--id RV…]] [--root 폴더]   기다리는 승인(N00, N04, N15)의 검토 페이지나 스프린트 리뷰 페이지(N33)를 만든다. --url은 게시한 주소를 남긴다 (PO 창구)
+  feedback --review <RV…> --quote "<말>" [--by po|stakeholder|script] [--who <이름>] [--on <카드 ID>] [--fill P3]   N33: 스프린트 리뷰에서 PO와 이해관계자의 말을 그대로 남긴다. PO의 답(「의견 없음」도 답)이 오면 4dd run이 분류해 다음 스프린트의 스토리로 만든다. --fill은 PO가 「채움」이라고 한 완성 조건 (PO 창구, 조각 4)
   human approve --review <RV…> --quote "<PO의 말>"   검토 해시를 확인하고 승인, 스테이지 패킷을 남긴다 (PO 창구)
   human reject --review <RV…> (--cause <원인> | --to <노드> [--feature <기능>]) --quote "<PO의 말>"   되돌린다. PO의 말은 다음 차례의 힌트와 학습 후보가 된다 (PO 창구). 스프린트의 N15를 N13·N14로 되돌릴 때 기능이 여럿이면 --feature
   report [--root 폴더]                         원장만으로 개선 지표와 반복 실수·비효율 질의 결과 (.4dd/report.md)
@@ -343,7 +344,41 @@ function main(argv: string[]): number {
         return 0;
       }
       const r = buildReview(root);
-      out(`${r.id} 검토 페이지를 만들었습니다: ${r.file}\n제목: ${r.title} · ${r.node} · 해시 ${r.hash.slice(0, 12)}\n아티팩트로 게시한 뒤 4dd review --url <주소>로 주소를 남기고, PO의 답은 4dd human approve|reject --review ${r.id} --quote "<PO의 말>"로 옮깁니다`);
+      const answer = loadNodes().nodes[r.node]?.answer;
+      const how = answer
+        ? `PO의 답은 4dd feedback --review ${r.id} --quote "<PO의 말>"로 하나씩 옮깁니다 (「의견 없음」도 답, PO가 확인 조건을 채웠다고 하면 --fill P3). 이해관계자의 말은 --by stakeholder --who <이름>`
+        : `PO의 답은 4dd human approve|reject --review ${r.id} --quote "<PO의 말>"로 옮깁니다`;
+      out(`${r.id} ${answer ? "스프린트 리뷰" : "검토"} 페이지를 만들었습니다: ${r.file}\n제목: ${r.title} · ${r.node} · 해시 ${r.hash.slice(0, 12)}\n아티팩트로 게시한 뒤 4dd review --url <주소>로 주소를 남기고, ${how}`);
+      return 0;
+    }
+    if (cmd === "feedback") {
+      const { pos, opt } = parseArgs(rest);
+      const reviewId = str(opt.review);
+      const quote = str(opt.quote) ?? pos.join(" ");
+      if (!reviewId || !quote) {
+        err('사용법: 4dd feedback --review <RV…> --quote "<말>" [--by po|stakeholder|script] [--who <이름>] [--on <카드 ID>] [--fill P3,P4] [--channel chat|terminal]');
+        return 1;
+      }
+      const by = str(opt.by);
+      if (by && !["po", "stakeholder", "script"].includes(by)) {
+        err("--by는 po, stakeholder, script 가운데 하나입니다");
+        return 1;
+      }
+      const channel = str(opt.channel);
+      if (channel && !["chat", "terminal"].includes(channel)) {
+        err("--channel은 chat, terminal 가운데 하나입니다");
+        return 1;
+      }
+      const fills = str(opt.fill)?.split(",").map((x) => x.trim()).filter(Boolean);
+      out(
+        recordFeedback(resolve(str(opt.root) ?? "."), reviewId, quote, {
+          ...(by ? { by: by as "po" | "stakeholder" | "script" } : {}),
+          ...(channel ? { channel: channel as "chat" | "terminal" } : {}),
+          ...(str(opt.who) ? { who: str(opt.who) } : {}),
+          ...(str(opt.on) ? { on: str(opt.on) } : {}),
+          ...(fills?.length ? { fills } : {}),
+        }),
+      );
       return 0;
     }
     if (cmd === "human" && str(parseArgs(rest).opt.review)) {

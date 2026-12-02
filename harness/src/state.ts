@@ -8,8 +8,8 @@ import { join } from "node:path";
 import { DIR, readEvents, type LedgerEvent } from "./ledger.ts";
 
 export const STATE_FILE = "state.json";
-/** 접는 규칙이 바뀌면 올린다. 그러면 저장된 state.json을 버리고 원장에서 다시 만든다 (3: 리뷰 세션을 작업 세션으로 쓰지 않음, 4: 스프린트, 5: 제품 목표) */
-export const STATE_SCHEMA_VERSION = 5;
+/** 접는 규칙이 바뀌면 올린다. 그러면 저장된 state.json을 버리고 원장에서 다시 만든다 (3: 리뷰 세션을 작업 세션으로 쓰지 않음, 4: 스프린트, 5: 제품 목표, 6: 스프린트 리뷰 피드백) */
+export const STATE_SCHEMA_VERSION = 6;
 export const statePath = (root: string) => join(root, DIR, STATE_FILE);
 
 export type Status = "idle" | "running" | "waiting_human" | "done" | "stopped";
@@ -186,9 +186,22 @@ export function reduce(prev: State, e: LedgerEvent): State {
       s.last_gate = e.result === "fail" ? e.id : null;
       break;
     case "classify":
-      if (e.needs_human) {
+      if (e.needs_human && e.cause) {
         s.status = "waiting_human";
         s.waiting = { node: e.node, task: s.task, reason: e.cause };
+      }
+      // 스프린트 리뷰 피드백의 분류 (조각 4 N33): 새 요구·화면 수정·버그는 다음 스프린트의 스토리로 줄에 선다.
+      // 지금 스프린트의 기능이어도 그 스프린트에서 빼지 않는다 (곧 닫히고, 다시 연 기능은 그 뒤 Stage 0부터 돈다)
+      if (e.feedback && e.kind && e.kind !== "opinion" && e.feature) {
+        s.approved = without(s.approved, e.feature);
+        if (!s.stories.includes(e.feature)) s.stories.push(e.feature);
+      }
+      break;
+    case "feedback":
+      // PO의 답(이해관계자 말고)이 오면 스프린트 리뷰의 기다림을 푼다. 그다음 4dd run이 분류 세션을 돌린다
+      if (e.by !== "stakeholder" && s.waiting?.node === e.node && s.sprint === e.sprint) {
+        s.waiting = null;
+        s.status = "idle";
       }
       break;
     case "await_human":

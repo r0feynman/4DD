@@ -101,8 +101,8 @@ export function bashViolation(command: string): string | null {
   return null;
 }
 
-/** 사람만 부르는 4dd 명령 (조각 2): 승인·되돌림, 스토리, 검토 페이지 */
-const HUMAN_SUBCOMMANDS = new Set(["human", "story", "review"]);
+/** 사람만 부르는 4dd 명령 (조각 2): 승인·되돌림, 스토리, 검토 페이지. 조각 4: 제품 목표, 스프린트 리뷰 피드백 */
+const HUMAN_SUBCOMMANDS = new Set(["human", "story", "review", "product", "feedback"]);
 
 /** 셸 명령이 사람 명령을 부르나 (4dd human …, node …/cli.ts story …, npx 4dd review …) */
 export function humanCommandViolation(command: string): string | null {

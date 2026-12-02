@@ -16,6 +16,7 @@ import { e2eFile, featureFiles, featureIds, featurePath, readSprint, readText, S
 import { checkProject, featureNames, nextIds, parseSpec, parseTasks, scenariosForTask, type FeatureTrace } from "./trace.ts";
 import { PRODUCT_FILE, readProduct } from "./product.ts";
 import { verifyBrief } from "./sprintreview.ts";
+import { feedbackBrief, KIND_WORD, readQuote, reopening, reopenIndex } from "./feedback.ts";
 import { loadState } from "./state.ts";
 
 export const HUMAN_DIR = `${DIR}/human`;
@@ -400,6 +401,8 @@ function sprintWork(root: string, node: NodeDef): string[] {
     if (p) work.push([`### 제품의 완성 조건 (${PRODUCT_FILE})`, `제품 목표: ${p.goal}`, ...p.conditions.map((c) => `- ${c.id} [${c.method}] ${c.text}`)].join("\n"));
   }
   if (reads.has("demo")) work.push(verifyBrief(root, sp, state.sprint_features, events));
+  // 조각 4: 스프린트 리뷰 피드백 (N33 분류 세션). 분류할 피드백과 프로젝트의 기능 목록
+  if (reads.has("feedback")) work.push(feedbackBrief(root, loadConfig(root), sp, state.sprint_features, events));
   const atSprint = (e: { task: string | null; sprint?: string; feature?: string }) => e.task === null && e.sprint === sp && !e.feature;
   if (reads.has("last_gate")) {
     const f = lastFailure(root, events, atSprint);
@@ -410,7 +413,9 @@ function sprintWork(root: string, node: NodeDef): string[] {
 }
 
 function planWork(root: string, node: NodeDef, feature: string, task: string | null, nodes: NodeSet): string[] {
-  const { events } = readEvents(root);
+  const all = readEvents(root).events;
+  // 다시 연 기능(스프린트 리뷰의 화면 수정·버그)은 다시 연 뒤의 기록만 본다 (앞 스프린트의 되돌림 말이 섞이지 않게)
+  const events = task ? all : all.slice(reopenIndex(all, feature) + 1);
   const reads = new Set(node.reads);
   const fp = (file: string) => featurePath(feature, file);
   const others = featureNames(root).filter((f) => f !== feature);
@@ -431,6 +436,32 @@ function planWork(root: string, node: NodeDef, feature: string, task: string | n
   if (reads.has("story")) {
     const story = readText(root, fp("story.md"));
     if (story) work.push(`### 스토리 (PO의 말, ${fp("story.md")})\n${story.replace(/^#.*\n+/, "").trim()}`);
+  }
+  // 조각 4: 스프린트 리뷰의 피드백으로 다시 연 기능 (N04 승인 전까지). 이미 있는 요구사항은 지키고 고칠 곳만 바꾼다
+  const re = !task ? reopening(all, feature) : null;
+  if (re && node.stage === 0) {
+    const kinds = re.kinds.map((k) => KIND_WORD[k]).join("·");
+    work.push(
+      [
+        `### 다시 연 기능 (스프린트 리뷰의 ${kinds}: ${re.feedback.join(", ")})`,
+        "이미 만든 기능을 PO와 이해관계자의 피드백으로 다시 열었습니다. 스토리 파일의 「다시 연 스토리」가 이번에 고칠 것입니다.",
+        "- 이미 있는 요구사항은 빼지 않고, 이어진 완성 조건 ID도 바꾸지 않습니다. 고칠 곳만 문장과 규칙을 바꾸고, 새로 바라는 동작은 새 ID로 더합니다.",
+        ...(re.kinds.includes("bug") ? [`- 버그가 남은 요구사항: ${re.refs.filter((r) => /^R\d+$/.test(r)).join(", ") || "-"}. 시나리오(N03)는 그 잘못을 잡는 새 시나리오를 하나 이상 더합니다(새 시나리오 ID, 그 요구사항 ID를 붙여).`] : []),
+        ...re.feedback.map((id) => `- ${id}: 「${readQuote(root, id).replace(/\s+/g, " ")}」`),
+      ].join("\n"),
+    );
+  }
+  // 다시 연 기능의 Stage 1 (N04 승인 뒤, 다음 스프린트 계획): 끝난 설계와 작업은 지키고, 바뀐 것을 새 작업으로 더한다
+  const ri = !task && node.stage === 1 ? reopenIndex(all, feature) : -1;
+  if (ri >= 0 && !all.slice(ri + 1).some((e) => e.type === "packet" && e.boundary === "1-2" && e.feature === feature)) {
+    work.push(
+      [
+        "### 다시 연 기능 (스프린트 리뷰의 피드백)",
+        "이미 만든 기능을 스프린트 리뷰의 피드백으로 다시 열었고, 바뀐 스펙과 시나리오를 PO가 승인했습니다. 스토리 파일의 「다시 연 스토리」가 이번에 고칠 것입니다.",
+        "- 설계는 이미 있는 내용을 지키고 바뀌는 곳만 고칩니다. 「기존 기능에 주는 영향」에 무엇이 바뀌는지 적습니다.",
+        "- 작업 목록의 끝난 작업(`[x]`)은 그대로 둡니다. 고칠 것은 새 작업 ID로 더합니다(문장이 바뀐 요구사항도 새 작업으로). 새 작업이 없으면 다음 스프린트에서 할 일이 없습니다.",
+      ].join("\n"),
+    );
   }
   if (reads.has("spec")) {
     const spec = readText(root, fp("spec.md"));

@@ -1587,6 +1587,14 @@ def page_slice4(ctx):
     instr_cards = bullet_cards(ctx, section(sd, "### 노드 지시문"), "노드 지시문")
     ssteps, key_name = slice_pipeline(ctx, sd, "## 스프린트가 흐르는 길")
     done_cards = bullet_cards(ctx, section(sd, "## 완성 조건과 진행도"), "완성 조건")
+    # 스프린트 리뷰의 피드백 (5단계): 흐름 상자와 네 갈래(분류 → 다음 스프린트에서)
+    fsec = section(sd, "## 스프린트 리뷰의 피드백")
+    fb_flow = plain_flow(ctx, fsec, "피드백")
+    fb_intro = next((x.strip() for x in fsec.split("\n\n") if x.strip() and not x.lstrip().startswith(("|", "```"))), "")
+    fb_rows = "".join(
+        f'<div class="less-row"><b>{inline(r["분류"])}</b><span class="before">{inline(r["무엇"])}</span><span class="arrow" aria-hidden="true">→</span><span class="after">{chipify(ctx, r["다음 스프린트에서"])}</span></div>'
+        for r in first_table(sd, "## 스프린트 리뷰의 피드백")
+    )
     bsec = section(sd, "## 검토 페이지의 승인 버튼과 댓글")
     button_flow = plain_flow(ctx, bsec, "승인 버튼")
     button_cards = bullet_cards(ctx, bsec, "버튼과 댓글")
@@ -1668,6 +1676,12 @@ def page_slice4(ctx):
 <section>
   <h2>완성 조건과 진행도</h2>
   <div class="cards onto-cards">{done_cards}</div>
+</section>
+<section>
+  <h2>스프린트 리뷰의 피드백</h2>
+  <p>{inline(fb_intro)}</p>
+  <div class="pipeline">{fb_flow}</div>
+  <div class="less">{fb_rows}</div>
 </section>
 <section>
   <h2>검토 페이지의 승인 버튼과 댓글</h2>

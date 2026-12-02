@@ -40,6 +40,8 @@ export const CONTEXT_ITEMS = [
   "product",
   // 조각 4: 스프린트 리뷰 (N32가 판정할 요구사항과 그 시연 증거)
   "demo",
+  // 조각 4: 스프린트 리뷰 피드백 (N33 분류 세션이 나눌 PO·이해관계자의 말과 프로젝트의 기능 목록)
+  "feedback",
 ] as const;
 export const GATE_CHECKS = [
   "scenario_files_exist", "new_tests", "test_count_kept", "tdd_order", "no_new_skips", "locked_unchanged",
@@ -51,6 +53,8 @@ export const GATE_CHECKS = [
   "product_sections", "product_links",
   // 조각 4 (Stage 3: N31 시연이 시나리오를 모두 담았나, N32가 요구사항마다 판정했나)
   "demo_complete", "verify_complete",
+  // 조각 4 (N33: 피드백마다 분류가 있나 · 버그로 다시 연 기능의 N03이 그 잘못을 잡는 시나리오를 더했나)
+  "feedback_classified", "bug_scenario",
 ] as const;
 /** 검토 페이지에 넣을 수 있는 것 (조각 2) */
 export const REVIEW_ITEMS = ["story", "spec", "scenarios", "sprint", "design", "tasks", "review_results", "states", "frames", "design_system", "product"] as const;
@@ -132,6 +136,11 @@ const NodeSchema = z.strictObject({
    * 다음 노드를 정할 때는 건너뛴다
    */
   repeat: z.strictObject({ on: z.array(z.enum(["run_end", "daily"])).min(1) }).optional(),
+  /**
+   * 세션을 띄우기 전에 사람의 답을 먼저 받는 노드 (조각 4: N33). feedback: 스프린트 리뷰 페이지를 보이고 PO의 답(4dd feedback)을 기다린 뒤,
+   * 분류 세션(읽기 전용)이 그 답을 나눈다. 이해관계자의 말은 받아 두되 기다림을 풀지 않는다
+   */
+  answer: z.enum(["feedback"]).optional(),
   instruction: z.string().min(1).optional(),
   reads: z.array(z.enum(CONTEXT_ITEMS)).default([]),
   writes: z.array(z.string().min(1)).default([]),
@@ -240,6 +249,7 @@ export function parseNodes(text: string, dir: string): NodeSet {
     if (n.actor === "human" && n.gate) problems.push(`${id}: 사람이 하는 노드에는 관문을 두지 않습니다 (판정은 사람이 함)`);
     if (n.session && n.actor !== "worker") problems.push(`${id}: session은 작업 세션 노드에만 씁니다`);
     if (n.repeat && (n.actor !== "harness" || n.kind !== "work")) problems.push(`${id}: 반복 노드(repeat)는 하네스가 하는 작업 노드여야 합니다`);
+    if (n.answer && (n.actor !== "reviewer" || n.unit !== "sprint")) problems.push(`${id}: 사람의 답을 먼저 받는 노드(answer)는 스프린트에 한 번 도는 리뷰 세션 노드여야 합니다`);
     if (n.kind === "decision") {
       if (!n.gate && n.actor !== "reviewer" && n.actor !== "human") problems.push(`${id}: 판단 노드에는 관문(gate), 리뷰 세션, 사람 가운데 하나가 있어야 합니다`);
       if (n.on_fail.length === 0 && !n.otherwise) problems.push(`${id}: 판단 노드에는 실패했을 때 갈 곳(on_fail이나 otherwise)이 있어야 합니다`);

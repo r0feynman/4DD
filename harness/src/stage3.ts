@@ -6,6 +6,9 @@
 //   N31F 하네스. 화면 시나리오마다 고정된 프레임, Android 화면, 웹 화면을 한 장으로 붙이고 차이 비율을 남긴다.
 //   N32  리뷰 세션(읽기 전용)이 요구사항마다 「검증됨, 안 됨」과 근거를 정한다. 하네스가 verify.json에 남기고
 //        관문(verify_complete)을 통과하면 완성 조건 진행도를 세어 원장(progress)에 남긴다.
+//   N33  PO가 스프린트 리뷰 페이지를 보고 답하면(4dd feedback), 분류 세션(읽기 전용)이 피드백마다 넷으로 나눈다 (조각 4 5단계).
+//        관문(feedback_classified)을 통과하면 분류를 원장(classify)에 남기고 다음 스프린트의 스토리를 만들며, 진행도를 다시 센다
+//        (PO가 「채움」이라고 한 조건, 버그가 남은 요구사항은 다시 못 채움, 열린 버그).
 
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -21,7 +24,8 @@ import { checkDiff } from "./guard.ts";
 import { ledgerIntact, ledgerSnapshot } from "./lock.ts";
 import type { Cause, NodeSet } from "./nodes.ts";
 import { e2eFile, type Platform } from "./plan.ts";
-import { countProgress, demoFile, demoScope, readDemo, sideFile, sprintDir, verifyFile, verifyScope, type Demo, type DemoItem, type Place, type SideItem, type Verdict } from "./sprintreview.ts";
+import { countProgress, demoFile, demoScope, lastProgress, openBugs, readDemo, sideFile, sprintDir, verifyFile, verifyScope, type Demo, type DemoItem, type Place, type SideItem, type Verdict } from "./sprintreview.ts";
+import { applyClassification, FEEDBACK_SCHEMA, parseFeedbackItems, unclassified, writeFeedbackFile } from "./feedback.ts";
 import { loadState } from "./state.ts";
 import { perTurnCost, safeJson } from "./turn.ts";
 import { compareShot, SHOTS_DIR, visualSettings } from "./visual.ts";
@@ -348,8 +352,10 @@ export function runVerifyNode(opts: { root: string; config: Config; nodes: NodeS
   if (passed) {
     const scope = verifyScope(root, sprint, state.sprint_features, before);
     const p = countProgress(root, before, verdicts!, scope.carried);
-    appendEvent(root, H, { type: "progress", sprint, run: runId, filled: p.filled, total: p.total, open_bugs: 0, verified: p.verified, failed: p.failed });
-    progressLine = `완성 조건 진행도: ${p.filled.length} / ${p.total}${p.filled.length ? ` (채움 ${p.filled.join(", ")})` : ""} · 검증됨 ${p.verified.length}, 안 됨 ${p.failed.length}`;
+    // 열린 버그: 이 스프린트가 다시 연 기능의 버그는 이 검증으로 닫힌다
+    const bugs = openBugs(before, state.sprint_features).length;
+    appendEvent(root, H, { type: "progress", sprint, run: runId, filled: p.filled, total: p.total, open_bugs: bugs, verified: p.verified, failed: p.failed });
+    progressLine = `완성 조건 진행도: ${p.filled.length} / ${p.total}${p.filled.length ? ` (채움 ${p.filled.join(", ")})` : ""} · 검증됨 ${p.verified.length}, 안 됨 ${p.failed.length}${bugs ? ` · 열린 버그 ${bugs}개` : ""}`;
   }
   const summary = [stop ? `${nodeId} 멈춤: ${stop}` : passed ? `${nodeId} 통과 (리뷰 세션)` : `${nodeId} 실패 (리뷰 세션)`, ...notes, ...(progressLine ? [progressLine] : [])].join("\n");
   writeSummary(root, runId, summary);
@@ -371,4 +377,92 @@ export function runVerifyNode(opts: { root: string; config: Config; nodes: NodeS
   });
   if (!passed && !stop && cause === "env") appendEvent(root, H, { type: "classify", run: runId, node: nodeId, cause, by: "harness", needs_human: true });
   return { runId, passed, ...(cause && !passed ? { cause } : {}), ...(stop ? { stop } : {}), summary, turn };
+}
+
+// ---------------------------------------------------------------- N33 피드백 분류와 진행도
+
+export function runFeedbackNode(opts: { root: string; config: Config; nodes: NodeSet; nodeId: string; adapter: Adapter; timeoutMs?: number }): Stage3Outcome & { stories: string[] } {
+  const { root, config, nodes, nodeId, adapter } = opts;
+  const H = nodes.version;
+  const { state } = loadState(root);
+  const sprint = state.sprint!;
+  const before = readEvents(root).events;
+  const runId = nodeStart(root, nodes, nodeId, sprint);
+  const pending = unclassified(before, sprint);
+  const notes: string[] = [];
+  let cause: Cause | undefined;
+  let stop: string | undefined;
+  let turn: TurnResult | undefined;
+  let items: ReturnType<typeof parseFeedbackItems> = [];
+  let loaded: ReturnType<typeof buildContext>["loaded"] = [];
+  if (pending.length) {
+    const ctx = buildContext({ root, nodes, nodeId, task: null, readOnly: true });
+    loaded = ctx.loaded;
+    const snap = ledgerSnapshot(root);
+    const raw = adapter.runTurn({
+      root,
+      prompt: ctx.prompt,
+      sessionId: null,
+      env: { FOURDD_ROOT: root, FOURDD_NODE: nodeId, FOURDD_NODE_RUN: runId },
+      timeoutMs: opts.timeoutMs ?? nodes.defaults.turn_timeout_min * 60_000,
+      readOnly: true,
+      jsonSchema: FEEDBACK_SCHEMA,
+    });
+    turn = perTurnCost(before, raw, null).turn;
+    const intact = ledgerIntact(root, snap);
+    if (!intact.allowed) stop = `원장이 분류 세션 동안 바뀌었습니다: ${intact.reason}`;
+    if (!stop && turn.ok && !readEvents(root).events.some((e) => e.type === "hook_run" && e.check === "session" && e.run === runId)) {
+      stop = `훅이 돌지 않았습니다 (${adapter.agent} 분류 세션 시작 기록 없음)`;
+    }
+    items = turn.ok ? parseFeedbackItems(turn.structured ?? safeJson(turn.text)) : null;
+    if (!turn.ok) {
+      cause = "env";
+      notes.push(`분류 세션이 실패했습니다: ${turn.error ?? "알 수 없는 오류"}`);
+    } else if (!items) notes.push("분류를 정해진 형식으로 받지 못했습니다. 같은 노드를 다시 합니다");
+  } else {
+    notes.push("분류할 피드백이 없습니다 (이미 모두 분류함)");
+  }
+  const diff = checkDiff(root, nodeId, runId, true, nodes);
+  // 분류할 피드백이 없으면(앞 실행이 분류를 남긴 뒤 끊김) 분류 파일을 덮어쓰지 않고 관문 없이 넘어간다
+  if (items && pending.length) writeFeedbackFile(root, { sprint, run: runId, items });
+  const gate = items && !stop && pending.length ? runGate({ root, config, nodes, nodeId, task: null, feature: null, runId }) : null;
+  if (gate) notes.push(gate.summary);
+  if (diff.violations.length) notes.push(diff.message);
+  const passed = !stop && (!turn || turn.ok) && !!items && (!pending.length || !!gate?.passed) && diff.violations.length === 0;
+
+  let stories: string[] = [];
+  let progressLine = "";
+  if (passed) {
+    stories = applyClassification(root, nodes, nodeId, runId, sprint, items!, config);
+    // 진행도를 다시 센다: PO가 「채움」이라고 한 조건, 이번에 버그가 남은 요구사항(다시 못 채움), 열린 버그
+    const events = readEvents(root).events;
+    const bugRefs = [...new Set(items!.filter((i) => i.kind === "bug").flatMap((i) => i.refs.filter((r) => /^R\d+$/.test(r))))];
+    const p = countProgress(root, events, [], [], undefined, bugRefs);
+    const bugs = openBugs(events).length;
+    appendEvent(root, H, { type: "progress", sprint, run: runId, filled: p.filled, total: p.total, open_bugs: bugs, verified: p.verified, failed: p.failed });
+    const before32 = lastProgress(before);
+    const lost = (before32?.filled ?? []).filter((x) => !p.filled.includes(x));
+    progressLine = `완성 조건 진행도: ${p.filled.length} / ${p.total}${p.filled.length ? ` (채움 ${p.filled.join(", ")})` : ""}${lost.length ? ` · 다시 못 채움 ${lost.join(", ")}` : ""}${bugs ? ` · 열린 버그 ${bugs}개` : ""}`;
+    if (stories.length) notes.push(`다음 스프린트의 스토리: ${stories.join(", ")}`);
+  }
+  const summary = [stop ? `${nodeId} 멈춤: ${stop}` : passed ? `${nodeId} 통과 (피드백 분류)` : `${nodeId} 실패 (피드백 분류)`, ...notes, ...(progressLine ? [progressLine] : [])].join("\n");
+  writeSummary(root, runId, summary);
+  appendEvent(root, H, {
+    type: "node_end",
+    id: runId,
+    node: nodeId,
+    task: null,
+    sprint,
+    result: stop ? "wait" : passed ? "pass" : "fail",
+    ...(cause && !passed ? { cause } : {}),
+    ...(turn?.sessionId ? { review_session: turn.sessionId } : {}),
+    ...(turn?.sessionId && turn.costUsd !== undefined ? { session_cost: { session: turn.sessionId, usd: turn.costUsd } } : {}),
+    loaded,
+    ...(turn?.tokens ? { tokens: turn.tokens } : {}),
+    ...(turn?.costUsd !== undefined ? { cost_usd: turn.costUsd } : {}),
+    minutes: turn?.minutes ?? 0,
+    ...(turn?.turns !== undefined ? { turns: turn.turns } : {}),
+  });
+  if (!passed && !stop && cause === "env") appendEvent(root, H, { type: "classify", run: runId, node: nodeId, cause, by: "harness", needs_human: true });
+  return { runId, passed, ...(cause && !passed ? { cause } : {}), ...(stop ? { stop } : {}), summary, ...(turn ? { turn } : {}), stories };
 }

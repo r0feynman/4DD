@@ -118,7 +118,11 @@ export function buildProgress(root: string, nodes: NodeSet, opts: { now?: Date; 
   const w = state.waiting;
   if (w) {
     const unit = w.task ? `「${tasks.get(w.task)?.title ?? w.task}」 작업` : null;
-    if (w.reason === "review") blocked.push({ kind: "review", node: w.node, text: `${reviewWhat(root, nodes, state, w.node)} 검토 페이지에서 PO의 승인을 기다립니다` });
+    if (w.reason === "review") {
+      // 스프린트 리뷰 (조각 4 N33)는 승인이 아니라 PO의 답(피드백)을 기다린다
+      const text = nodes.nodes[w.node]?.answer ? `${state.sprint ?? "이번"} 스프린트 리뷰 페이지에서 PO의 답(고칠 점, 새로 바라는 것, 「의견 없음」)을 기다립니다` : `${reviewWhat(root, nodes, state, w.node)} 검토 페이지에서 PO의 승인을 기다립니다`;
+      blocked.push({ kind: "review", node: w.node, text });
+    }
     else if (w.reason === "story") blocked.push({ kind: "story", node: w.node, text: "스토리를 다시 들려주시기를 기다립니다" });
     else blocked.push({ kind: w.reason === "budget_exceeded" ? "budget" : "human", node: w.node, ...(w.task ? { unit: w.task } : {}), text: `${unit ?? getNode(nodes, w.node).name}: ${CAUSE_WORD[w.reason] ?? `${w.reason}로 사람 확인을 기다립니다`}` });
   } else if (state.status === "stopped") {

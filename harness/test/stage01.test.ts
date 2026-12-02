@@ -7,7 +7,8 @@ import type { Adapter, TurnRequest, TurnResult } from "../src/adapters.ts";
 import { git } from "../src/git.ts";
 import { fixtureDir, initProject } from "../src/init.ts";
 import { seedProduct } from "./product-seed.ts";
-import { verifyAll } from "./verify-helper.ts";
+import { classifyAll, verifyAll } from "./verify-helper.ts";
+import { answerSprintReview } from "./review-helper.ts";
 import { appendEvent, nextId, readEvents } from "../src/ledger.ts";
 import { loadNodes } from "../src/nodes.ts";
 import { approveReview, buildReview, rejectReview, tellStory } from "../src/po.ts";
@@ -51,7 +52,7 @@ function planningAgent(): Adapter & { calls: { node: string; unit: string; sessi
         appendEvent(req.root, nodes.version, { type: "hook_run", id: nextId(events, "HR"), hook: "claude.session_start", check: "session", run: req.env.FOURDD_NODE_RUN, result: "allowed" });
       }
       const done = (extra: Partial<TurnResult> = {}): TurnResult => ({ ok: true, sessionId: req.sessionId ?? `sess-${unit}`, text: "끝", tokens: { input: 10, output: 5 }, costUsd: 0.01, minutes: 0.1, turns: 2, timedOut: false, ...extra });
-      if (req.readOnly) return done({ sessionId: `review-${calls.length}`, structured: node === "N32" ? verifyAll(req.prompt) : { pass: true, cause: null, fix_in: null, findings: [] } });
+      if (req.readOnly) return done({ sessionId: `review-${calls.length}`, structured: node === "N32" ? verifyAll(req.prompt) : node === "N33" ? classifyAll(req.prompt) : { pass: true, cause: null, fix_in: null, findings: [] } });
       if (node === "N02") put(`specs/${F}/spec.md`, SPEC(req.prompt.includes("### PO의 말") ? "- 없음" : "- 메일을 실제로 보내나요?"));
       if (node === "N03") put(`specs/${F}/${F}.feature`, FEATURE);
       if (node === "N11") put("specs/sprint.md", SPRINT(""));
@@ -129,7 +130,12 @@ describe("각본 PO로 스토리부터 Stage 2 끝까지 (로그인에 두 번�
   it("N15 승인(패킷 1 → 2) 뒤 백로그 순서대로 T4, T5를 끝내고, 로그인 테스트도 그대로 통과한다", () => {
     approveReview(root, buildReview(root, ENV).id, "시작해요", SCRIPT, ENV);
     expect(loadState(root).state.planning).toBeNull();
-    const r = runLoop({ root, adapter: agent });
+    let r = runLoop({ root, adapter: agent });
+    // 스프린트 리뷰(N33)에서 PO의 답을 기다린다. 각본 PO가 「의견 없음」으로 답하면 분류하고 스프린트를 닫는다
+    expect(r.reason, r.message).toBe("wait_human");
+    expect(loadState(root).state.waiting).toMatchObject({ node: "N33", reason: "review" });
+    answerSprintReview(root);
+    r = runLoop({ root, adapter: agent });
     expect(r.reason, r.message).toBe("done");
     expect(loadState(root).state.done_tasks).toEqual(["T4", "T5"]);
     expect(readFileSync(join(root, `specs/${F}/tasks.md`), "utf8")).toMatch(/- \[x\] T4[\s\S]*- \[x\] T5/);

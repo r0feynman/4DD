@@ -18,7 +18,8 @@ import { countProgress, demoScope, latestVerdicts, readDemo, readVerify, verifyS
 import { lastRegression, parseVerdicts, runSideNode } from "../src/stage3.ts";
 import { loadState } from "../src/state.ts";
 import { seedProduct } from "./product-seed.ts";
-import { verifyAll } from "./verify-helper.ts";
+import { classifyAll, verifyAll } from "./verify-helper.ts";
+import { answerSprintReview } from "./review-helper.ts";
 
 const nodes = loadNodes();
 const H = nodes.version;
@@ -33,7 +34,8 @@ function reviewer(fails: (string[] | null)[]): Adapter & { prompts: string[] } {
       prompts.push(req.prompt);
       const { events } = readEvents(req.root);
       appendEvent(req.root, H, { type: "hook_run", id: nextId(events, "HR"), hook: "claude.session_start", check: "session", run: req.env.FOURDD_NODE_RUN, result: "allowed" });
-      const f = fails[prompts.length - 1] ?? [];
+      if (req.env.FOURDD_NODE === "N33") return { ok: true, sessionId: `classify-${prompts.length}`, text: "끝", structured: classifyAll(req.prompt), tokens: { input: 10, output: 5 }, costUsd: 0.01, minutes: 0.1, turns: 1, timedOut: false };
+      const f = fails[prompts.filter((p) => p.includes("· N32 ")).length - 1] ?? [];
       return { ok: true, sessionId: `review-${prompts.length}`, text: "끝", structured: verifyAll(req.prompt, f), tokens: { input: 10, output: 5 }, costUsd: 0.02, minutes: 0.1, turns: 1, timedOut: false };
     },
   };
@@ -55,7 +57,7 @@ function openPlannedSprint(root: string, id: string, features: string[]): void {
 
 const stage3Ends = (root: string, sprint: string) =>
   readEvents(root)
-    .events.filter((e) => e.type === "node_end" && e.sprint === sprint && ["N31", "N31F", "N32"].includes(e.node))
+    .events.filter((e) => e.type === "node_end" && e.sprint === sprint && ["N31", "N31F", "N32", "N33"].includes(e.node))
     .map((e) => (e.type === "node_end" ? `${e.node}:${e.result}` : ""));
 
 describe("스프린트 리뷰 (조각 4 4단계)", () => {
@@ -88,10 +90,14 @@ describe("스프린트 리뷰 (조각 4 4단계)", () => {
   it("N31은 마지막 N28이 없으면 시나리오마다 돌려 실패도 「실패」로 남기고, N32가 실패한 요구사항을 검증됨이라 하면 관문이 막는다", () => {
     const agent = reviewer([null, ["R3"]]);
     const lines: string[] = [];
-    const r = runLoop({ root, adapter: agent, log: (l) => lines.push(l) });
-    expect(r.reason, r.message).toBe("done");
+    let r = runLoop({ root, adapter: agent, log: (l) => lines.push(l) });
+    expect(r.reason, r.message).toBe("wait_human");
     expect(lines).toContain("SP1 스프린트의 작업을 모두 끝냈습니다. 스프린트 리뷰(Stage 3)를 시작합니다");
-    expect(stage3Ends(root, "SP1")).toEqual(["N31:pass", "N32:fail", "N32:pass"]);
+    expect(stage3Ends(root, "SP1")).toEqual(["N31:pass", "N32:fail", "N32:pass", "N33:wait"]);
+    answerSprintReview(root);
+    r = runLoop({ root, adapter: agent, log: (l) => lines.push(l) });
+    expect(r.reason, r.message).toBe("done");
+    expect(stage3Ends(root, "SP1")).toEqual(["N31:pass", "N32:fail", "N32:pass", "N33:wait", "N33:pass"]);
 
     const demo = readDemo(root, "SP1")!;
     expect(demo.reused).toBeNull();
@@ -108,13 +114,16 @@ describe("스프린트 리뷰 (조각 4 4단계)", () => {
     const fail = readEvents(root).events.find((e) => e.type === "node_end" && e.node === "N32" && e.result === "fail");
     expect(readFileSync(join(root, `.4dd/gates/${fail?.type === "node_end" ? fail.id : ""}.summary.md`), "utf8")).toContain("R3: 「검증됨」인데 시연에서 모두 통과한 시나리오가 없습니다");
     expect(agent.prompts[1]).toMatch(/지난 관문 결과 \(N32\)/);
+    expect(agent.prompts[2]).toContain("## 분류할 피드백 (1개)");
 
     // 판정과 진행도: R3이 안 됨이라 P2는 못 채움
     expect(readVerify(root, "SP1")!.verdicts.map((v) => `${v.req}:${v.verified}:${v.feature}`)).toEqual(["R1:true:login", "R2:true:login", "R3:false:login"]);
     const progress = readEvents(root).events.filter((e) => e.type === "progress");
-    expect(progress).toEqual([expect.objectContaining({ sprint: "SP1", filled: ["P1"], total: 2, open_bugs: 0, verified: ["R1", "R2"], failed: ["R3"] })]);
+    expect(progress[0]).toEqual(expect.objectContaining({ sprint: "SP1", filled: ["P1"], total: 2, open_bugs: 0, verified: ["R1", "R2"], failed: ["R3"] }));
+    // N33 분류 뒤에 다시 셈 (「의견 없음」이라 바뀐 것 없음)
+    expect(progress[1]).toEqual(expect.objectContaining({ sprint: "SP1", filled: ["P1"], total: 2, open_bugs: 0, verified: [], failed: [] }));
     const end = readEvents(root).events.filter((e) => e.type === "sprint").at(-1);
-    expect(end).toMatchObject({ id: "SP1", action: "end", reason: expect.stringContaining("스프린트 리뷰 준비를 마침") });
+    expect(end).toMatchObject({ id: "SP1", action: "end", reason: expect.stringContaining("스프린트 리뷰를 마침") });
     expect(loadState(root).state.sprint).toBeNull();
     // 증거 파일은 git에 올리지 않는다
     expect(git(root, ["status", "--porcelain"]).split("\n").filter((l) => l.trim() && !l.endsWith("events.jsonl"))).toEqual([]);
@@ -146,15 +155,18 @@ describe("스프린트 리뷰 (조각 4 4단계)", () => {
     expect(carried.map((c) => c.req)).toEqual(["R1", "R2"]);
 
     const agent = reviewer([null]);
-    const r = runLoop({ root, adapter: agent });
+    let r = runLoop({ root, adapter: agent });
+    expect(r.reason, r.message).toBe("wait_human");
+    answerSprintReview(root);
+    r = runLoop({ root, adapter: agent });
     expect(r.reason, r.message).toBe("done");
-    expect(stage3Ends(root, "SP2")).toEqual(["N31:pass", "N32:pass"]);
+    expect(stage3Ends(root, "SP2")).toEqual(["N31:pass", "N32:pass", "N33:wait", "N33:pass"]);
     const demo = readDemo(root, "SP2")!;
     expect(demo.reused).toEqual({ run: nr, commit: expect.any(String) });
     expect(demo.items.map((d) => `${d.scenario}:${d.result}:${d.from}`)).toEqual(["S1:pass:N28", "S2:pass:N28", "S3:pass:N28", "S4:pass:N28"]);
     expect(agent.prompts[0]).toContain("시연은 마지막 전체 회귀");
     expect(agent.prompts[0]).toContain("앞 스프린트에서 검증되어 이어 갑니다: R1, R2");
-    const p = readEvents(root).events.filter((e) => e.type === "progress").at(-1);
+    const p = readEvents(root).events.filter((e) => e.type === "progress" && e.verified.length).at(-1);
     expect(p).toMatchObject({ sprint: "SP2", filled: ["P1", "P2"], total: 2, verified: ["R3", "R4", "R1", "R2"], failed: [] });
   }, 180_000);
 

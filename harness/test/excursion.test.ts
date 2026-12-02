@@ -7,7 +7,8 @@ import type { Adapter, TurnRequest, TurnResult } from "../src/adapters.ts";
 import { humanAction } from "../src/human.ts";
 import { fixtureDir, initProject } from "../src/init.ts";
 import { seedProduct } from "./product-seed.ts";
-import { verifyAll } from "./verify-helper.ts";
+import { classifyAll, verifyAll } from "./verify-helper.ts";
+import { answerSprintReview } from "./review-helper.ts";
 import { appendEvent, nextId, readEvents } from "../src/ledger.ts";
 import { loadNodes } from "../src/nodes.ts";
 import { approveReview, buildReview, tellStory } from "../src/po.ts";
@@ -50,6 +51,7 @@ function agentWithSpecGap(): Adapter & { calls: string[] } {
         // N26 분류 차례: 스펙이 모호하다고 고른다. 그 밖(N13·N14·N27 리뷰)은 통과.
         if (node === "N26") return done({ structured: { cause: "spec_ambiguous", evidence: "링크를 몇 번 쓸 수 있는지 스펙에 없음" } });
         if (node === "N32") return done({ structured: verifyAll(req.prompt) });
+        if (node === "N33") return done({ structured: classifyAll(req.prompt) });
         return done({ structured: { pass: true, cause: null, fix_in: null, findings: [] } });
       }
       // Stage 2에서 돌아온 N02는 PO의 답을 반영해 R4의 문장만 고친다
@@ -110,7 +112,10 @@ describe("Stage 2에서 스펙으로 돌아갔다 오기", () => {
   it("N04를 다시 승인하면 원래 작업의 N22로 돌아와 T4와 T5를 끝낸다", () => {
     const rv = buildReview(root, ENV);
     approveReview(root, rv.id, "승인", SCRIPT, ENV);
-    const r = runLoop({ root, adapter: agent });
+    let r = runLoop({ root, adapter: agent });
+    expect(r.reason, r.message).toBe("wait_human");
+    answerSprintReview(root);
+    r = runLoop({ root, adapter: agent });
     expect(r.reason, r.message).toBe("done");
     const t4 = readEvents(root).events.filter((e) => e.type === "node_end" && e.task === "T4").map((e) => (e.type === "node_end" ? e.node : ""));
     const back = t4.lastIndexOf("N04");

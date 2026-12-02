@@ -13,6 +13,7 @@ import type { NodeDef } from "./nodes.ts";
 import { DESIGN_SECTIONS, featureFiles, featurePath, listItems, openQuestions, readSprint, readText, sections, type FileHash } from "./plan.ts";
 import { checkFeatureDir, parseSpec, parseTasks, scenariosForTask } from "./trace.ts";
 import { allRequirements, conditionLinks, hasProduct, NO_CONDITION, readProduct, requirementTags, stripTags } from "./product.ts";
+import { latestVerdicts, poFills, readDemo, readSide, readVerify, type DemoItem } from "./sprintreview.ts";
 
 export interface ReviewPageInput {
   root: string;
@@ -145,6 +146,25 @@ function designSystemBlock(root: string): string {
 <div class="swatches">${colors}</div><h3>간격</h3><div class="chips">${kv("space")}</div><h3>글꼴</h3><div class="chips">${kv("font")}</div><h3>모서리</h3><div class="chips">${kv("radius")}</div><h3>부품 (Code Connect)</h3><div class="chips">${comps}</div></section>`;
 }
 
+/**
+ * 스토리 칸. 스프린트 리뷰의 피드백으로 다시 연 기능(「## 다시 연 스토리」)이나 피드백에서 온 새 기능(「- FB1 · …」 줄)은
+ * 피드백 줄을 따로 모아 보인다 (조각 4)
+ */
+function storyBlock(story: string): string {
+  const [orig, ...reopens] = `\n${story}`.split(/\n(?=## 다시 연 스토리)/);
+  const fbLines = (text: string) => text.split("\n").filter((l) => /^-\s+FB\d+/.test(l.trim())).map((l) => `<li>${chips(l.trim().replace(/^-\s+/, "")).replace(/\b(FB\d+)\b/g, '<span class="id id-F">$1</span>')}</li>`);
+  const head = orig.trim();
+  const fromFeedback = head && head.split("\n").every((l) => !l.trim() || /^-\s+FB\d+/.test(l.trim()));
+  const parts: string[] = [];
+  if (head && !fromFeedback) parts.push(`<section class="story"><span class="k">PO의 스토리</span><p>${esc(head)}</p></section>`);
+  if (fromFeedback) parts.push(`<section class="reopen"><span class="k">스프린트 리뷰의 피드백에서 온 새 기능</span><ul>${fbLines(head).join("")}</ul></section>`);
+  for (const r of reopens) {
+    const title = /^## (.+)$/m.exec(r)?.[1] ?? "다시 연 스토리";
+    parts.push(`<section class="reopen"><span class="k">${esc(title)}: 이미 만든 기능을 고칩니다</span><ul>${fbLines(r).join("")}</ul><p class="muted">이미 있는 요구사항은 지키고, 피드백이 말한 곳만 고쳤습니다. 피드백이 고칠 것이 아니면 「보류」라고 적어 주세요.</p></section>`);
+  }
+  return parts.join("\n");
+}
+
 function n04Body(root: string, feature: string, events: LedgerEvent[] = []): string {
   // 머리(# 스토리)와 작업 유형 줄은 빼고 PO의 말만
   const story = (readText(root, featurePath(feature, "story.md")) ?? "").replace(/^#.*\n+/, "").replace(/^작업 유형:.*\n+/m, "").trim();
@@ -180,7 +200,7 @@ function n04Body(root: string, feature: string, events: LedgerEvent[] = []): str
     ? `<section class="loose-box"><h2>어느 완성 조건에도 들지 않는 요구사항 ${unlinked.length}개</h2><p>제품 목표의 완성 조건과 이어지지 않습니다. 꼭 필요한지 봐 주세요. 필요 없으면 「빼 주세요」라고 적어 주세요.</p><ul>${unlinked.map((r) => `<li>${idChip(r.id)} ${chips(stripTags(r.text))}</li>`).join("")}</ul></section>`
     : "";
   return `
-<section class="story"><span class="k">PO의 스토리</span><p>${esc(story)}</p></section>
+${storyBlock(story)}
 ${questions.length ? `<section class="ask"><h2>답이 필요한 것 ${questions.length}개</h2><p>이 질문에 답해 주셔야 승인할 수 있습니다. 답을 받으면 스펙을 고쳐 다시 보여 드립니다.</p><ol>${questions.map((q) => `<li>${chips(q)}</li>`).join("")}</ol></section>` : ""}
 <section><h2>목적</h2><p class="lead">${esc(sec.get("목적") ?? "")}</p></section>
 <section><h2>요구사항 ${reqs.length}개</h2>${product ? '<p class="muted">요구사항 옆의 보라색 칩은 이 요구사항이 채우는 제품의 완성 조건입니다.</p>' : ""}<div class="grid">${reqCards}</div></section>
@@ -298,6 +318,95 @@ function n15Body(root: string, features: string[], events: LedgerEvent[]): strin
 <section class="how"><h2>답하는 법</h2><p>채팅에 <b>「승인」</b>이라고 적어 주세요. 고칠 곳이 있으면 목표·백로그, 설계, 작업 나누기 가운데 어디인지와 무엇을 바꿀지 적어 주세요. 승인하면 개발(Stage 2)이 시작됩니다.</p></section>`;
 }
 
+
+/** 이미지 파일을 페이지에 넣는다 (아티팩트는 한 장짜리라 바깥 파일을 부를 수 없음) */
+const dataUri = (root: string, rel: string | null | undefined) => (rel && existsSync(join(root, rel)) ? `data:image/png;base64,${readFileSync(join(root, rel)).toString("base64")}` : null);
+const PLACE_WORD: Record<string, string> = { backend: "백엔드", android: "Android", web: "웹" };
+const RESULT_WORD: Record<DemoItem["result"], string> = { pass: "통과", fail: "실패", missing: "테스트 없음" };
+
+/**
+ * 스프린트 리뷰 페이지 (N33, 조각 4): 완성 조건 진행도, 요구사항 검증(N32), 시연(N31)과 나란히 비교(N31F), PO가 확인할 조건.
+ * PO는 이 페이지를 보고 채팅으로 답한다(「의견 없음」도 답). 카드마다 data-card를 달아 둔다 (7단계: 카드 댓글)
+ */
+function sprintReviewBody(root: string, sprint: string, features: string[], events: LedgerEvent[]): string {
+  const product = readProduct(root);
+  const conds = product?.conditions ?? [];
+  const progress = events.filter((e): e is Extract<LedgerEvent, { type: "progress" }> => e.type === "progress");
+  const mine = progress.filter((p) => p.sprint === sprint).at(-1);
+  const everFilled = new Set(progress.filter((p) => p.sprint !== sprint).flatMap((p) => p.filled));
+  const latest = latestVerdicts(events);
+  const links = conditionLinks(root);
+  const reqText = new Map(allRequirements(root).map((x) => [x.req.id, { text: stripTags(x.req.text), feature: x.feature }]));
+  const verify = readVerify(root, sprint);
+  const demo = readDemo(root, sprint);
+  const side = readSide(root, sprint);
+  const sp = readSprint(root);
+  const filledNow = new Set(mine?.filled ?? []);
+  const fills = new Set(poFills(events));
+  const linkedTo = (pid: string) => [...links].filter(([, ps]) => ps.includes(pid)).map(([r]) => r).sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)));
+  const reqChip = (r: string) => {
+    const v = latest.get(r);
+    return `<span class="id id-R ${v === true ? "v-ok" : v === false ? "v-no" : "v-none"}" title="${v === true ? "검증됨" : v === false ? "안 됨" : "아직 판정 없음"}">${esc(r)}${v === true ? " ✓" : v === false ? " ✗" : ""}</span>`;
+  };
+
+  // 완성 조건 카드
+  const condCards = conds
+    .map((c) => {
+      const rs = linkedTo(c.id);
+      const filled = filledNow.has(c.id);
+      const state = filled ? ["ok", "채움"] : c.method === "PO" ? ["po", fills.has(c.id) ? "채움" : "PO 확인을 기다림"] : everFilled.has(c.id) ? ["lost", "다시 못 채움"] : ["no", "아직 못 채움"];
+      const foot = c.method === "PO" ? "PO가 써 보고 정합니다" : rs.length ? `이어진 요구사항 ${rs.map(reqChip).join("")}` : '<span class="warn">이어진 요구사항이 아직 없습니다</span>';
+      return `<article class="card cond ${c.method === "PO" ? "by-po" : "by-req"} st-${state[0]}" data-card="${esc(c.id)}"><header>${idChip(c.id)}<span class="method">${c.method === "PO" ? "PO가 확인" : "요구사항으로 확인"}</span><span class="state">${state[1]}</span></header><p>${esc(c.text)}</p><footer>${foot}</footer></article>`;
+    })
+    .join("");
+  const dots = conds.map((c) => `<i class="${filledNow.has(c.id) ? "on" : ""}" title="${esc(c.id)}"></i>`).join("");
+
+  // 요구사항 검증 (N32)
+  const verdicts = verify?.verdicts ?? [];
+  const ok = verdicts.filter((v) => v.verified).length;
+  const verdictCards = verdicts
+    .map((v) => {
+      const ps = (links.get(v.req) ?? []).filter((x) => x !== NO_CONDITION);
+      const t = reqText.get(v.req);
+      const ev = v.evidence.filter((e) => /^S\d+$/.test(e));
+      return `<article class="card verdict ${v.verified ? "v-ok" : "v-no"}" data-card="${esc(v.req)}"><header>${idChip(v.req)}${ps.map(idChip).join("")}<span class="feat">${esc(v.feature)}</span><span class="badge">${v.verified ? "검증됨" : "안 됨"}</span></header><p>${chips(t?.text ?? "")}</p><p class="why">${chips(v.why)}</p>${ev.length ? `<footer>근거 ${ev.map(idChip).join("")}</footer>` : ""}</article>`;
+    })
+    .join("");
+  const judged = new Set(verdicts.map((v) => v.req));
+  const carried = [...links].filter(([r, ps]) => !judged.has(r) && ps.some((p) => p !== NO_CONDITION) && latest.has(r)).map(([r]) => r).sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)));
+
+  // 시연 (N31)과 나란히 비교 (N31F)
+  const items = demo?.items ?? [];
+  const scenarioIds = [...new Set(items.map((d) => d.scenario))];
+  const passedAll = scenarioIds.filter((id) => items.filter((d) => d.scenario === id).every((d) => d.result === "pass")).length;
+  const demoCards = scenarioIds
+    .map((id) => {
+      const mineItems = items.filter((d) => d.scenario === id);
+      const first = mineItems[0];
+      const places = mineItems.map((d) => `<span class="place r-${d.result}">${PLACE_WORD[d.place] ?? d.place} ${RESULT_WORD[d.result]}</span>`).join("");
+      const sd = side?.items.find((x) => x.scenario === id);
+      const sideImg = dataUri(root, sd?.image);
+      const shots = sideImg ? [] : mineItems.map((d) => ({ place: d.place, uri: dataUri(root, d.shot) })).filter((x) => x.uri);
+      const diffs = sd?.diffs.length ? `<p class="muted">Figma 프레임과 차이: ${sd.diffs.map((d) => `${PLACE_WORD[d.platform]} ${d.percent ?? "?"}%`).join(" · ")}</p>` : "";
+      const img = sideImg
+        ? `<figure class="side"><img src="${sideImg}" alt="${esc(id)} 나란히 비교"><figcaption>왼쪽부터 ${sd?.frame ? "Figma 프레임, " : ""}${mineItems.filter((d) => d.shot).map((d) => PLACE_WORD[d.place]).join(", ")} 화면</figcaption></figure>${diffs}`
+        : shots.map((x) => `<figure class="frame"><img src="${x.uri}" alt="${esc(id)} ${esc(PLACE_WORD[x.place] ?? x.place)} 끝 화면"><figcaption>${esc(PLACE_WORD[x.place] ?? x.place)} 끝 화면</figcaption></figure>`).join("");
+      return `<article class="card demo ${mineItems.every((d) => d.result === "pass") ? "v-ok" : "v-no"}" data-card="${esc(id)}"><header>${idChip(id)}${first.reqs.map(idChip).join("")}<b>${esc(first.title)}</b></header><div class="places">${places}</div>${img}</article>`;
+    })
+    .join("");
+
+  const poWaiting = conds.filter((c) => c.method === "PO" && !filledNow.has(c.id) && !fills.has(c.id));
+  const featTags = features.map((f) => `<span class="feat">${esc(f)}</span> ${esc(featureTitle(root, f))}`).join(" · ");
+  return `
+<section class="goal"><span class="k">이번 스프린트의 목표 · ${esc(sprint)}</span><p>${esc(sp?.id === sprint ? sp.goal : "")}</p><div>${featTags}</div></section>
+<section class="stats"><div><b>${filledNow.size} / ${conds.length}</b><span>완성 조건을 채움</span><span class="dots">${dots}</span></div><div><b>${ok}</b><span>요구사항 검증됨</span></div><div><b class="${verdicts.length - ok ? "warn" : ""}">${verdicts.length - ok}</b><span>요구사항 안 됨</span></div><div><b>${passedAll} / ${scenarioIds.length}</b><span>시연한 시나리오 통과</span></div>${mine?.open_bugs ? `<div><b class="warn">${mine.open_bugs}</b><span>열린 버그</span></div>` : ""}</section>
+${poWaiting.length ? `<section class="ask"><h2>PO가 확인할 완성 조건 ${poWaiting.length}개</h2><p>써 보시고 채웠다고 보시면 「${poWaiting.map((c) => c.id).join(", ")} 채움」처럼 적어 주세요. 아직이면 적지 않아도 됩니다.</p><ol>${poWaiting.map((c) => `<li>${idChip(c.id)} ${esc(c.text)}</li>`).join("")}</ol></section>` : ""}
+<section><h2>완성 조건 진행도</h2><p class="muted">모두 채우면 하네스가 개발을 멈추고 서비스 완성 승인을 받습니다. 요구사항 칩의 ✓는 검증됨, ✗는 안 됨입니다.</p><div class="grid">${condCards}</div></section>
+<section><h2>요구사항 검증 ${verdicts.length}개</h2><p class="muted">리뷰 세션이 시연 결과를 스펙과 맞대어 판정했습니다. 판정이 다르다고 보시면 그 요구사항에 대해 적어 주세요.</p><div class="grid">${verdictCards || '<p class="muted">판정한 요구사항이 없습니다.</p>'}</div>${carried.length ? `<p class="muted">앞 스프린트에서 검증되어 이어 가는 요구사항: ${carried.map(reqChip).join(" ")}</p>` : ""}</section>
+<section><h2>시연 ${scenarioIds.length}개</h2><p class="muted">${demo?.reused ? "마지막 전체 회귀의 결과를 썼습니다 (그 뒤로 코드가 그대로)." : "이번 스프린트 리뷰에서 시나리오마다 돌린 결과입니다."}</p><div class="grid">${demoCards || '<p class="muted">시연한 시나리오가 없습니다.</p>'}</div></section>
+<section class="how"><h2>답하는 법</h2><p>채팅에 고칠 점, 새로 바라는 것, 잘못 동작하는 것을 그대로 적어 주세요. 여럿이면 한 번에 적어도 됩니다. 할 말이 없으면 <b>「의견 없음」</b>이라고 적어 주세요. 다른 분의 의견을 전하실 때는 누구의 말인지 함께 적어 주세요.</p><p>적어 주신 말은 에이전트가 새 요구, 화면 수정, 버그, 의견으로 나눠 다음 스프린트의 스토리로 만듭니다. 다시 적으실 필요는 없고, 다음 스프린트의 검토 페이지에서 승인하거나 보류하시면 됩니다.</p></section>`;
+}
+
 const CSS = `
 :root { --bg:#f6f7f9; --surface:#fff; --fg:#17202b; --muted:#5b6675; --line:#dde2e8; --accent:#2f5fb3; --human:#9a5b00; --human-bg:#fbefdc; --ok:#1f7a4d; --warn:#b3261e; --R:#2f5fb3; --S:#1f7a4d; --T:#b35c00; --P:#6b47b8; color-scheme: light dark; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --bg:#11161d; --surface:#19212b; --fg:#e7edf4; --muted:#9aa7b6; --line:#2c3846; --accent:#7ea6f0; --human:#f2b55c; --human-bg:#3a2a12; --ok:#5fc795; --warn:#ff8a80; --R:#7ea6f0; --S:#5fc795; --T:#f0a35c; --P:#b79cf2; } }
@@ -337,6 +446,18 @@ h1 { font-size: 24px; margin: 6px 0 4px; } h2 { font-size: 18px; margin: 28px 0 
 .feat { display:inline-block; margin-top:8px; font:600 12px/1 ui-monospace, Menlo, monospace; border:1px solid var(--line); border-radius:5px; padding:4px 7px; }
 .fhead { margin:18px 0 8px; font-size:15px; display:flex; gap:8px; align-items:center; } .fhead .feat { margin-top:0; }
 .dsec.impact { border:1.5px solid var(--human); }
+.reopen { background:var(--surface); border:1px solid var(--line); border-left:4px solid var(--P); border-radius:10px; padding:12px 16px; margin-top:16px; } .reopen ul { margin:6px 0 4px; padding-left:18px; } .reopen li { margin:3px 0; }
+.id-F { color:var(--P); }
+.v-ok { color:inherit; } .id.v-ok { color:var(--ok); } .id.v-no { color:var(--warn); } .id.v-none { color:var(--muted); border-style:dashed; }
+.card.v-ok { border-top:3px solid var(--ok); } .card.v-no { border-top:3px solid var(--warn); }
+.verdict header, .cond header { justify-content:flex-start; } .verdict .badge, .cond .state { margin-left:auto; font-size:12px; font-weight:700; border-radius:999px; padding:1px 9px; border:1px solid currentColor; }
+.verdict.v-ok .badge, .cond.st-ok .state { color:var(--ok); } .verdict.v-no .badge, .cond.st-no .state, .cond.st-lost .state { color:var(--warn); } .cond.st-po .state { color:var(--human); }
+.cond.st-ok { border-top-color:var(--ok); } .cond.st-lost { border-top-color:var(--warn); border-style:dashed; }
+.why { font-size:14px; } .verdict .feat { margin-top:0; }
+.dots { display:flex; gap:4px; margin-top:6px; } .dots i { width:12px; height:12px; border-radius:50%; border:1.5px solid var(--P); } .dots i.on { background:var(--P); }
+.places { display:flex; flex-wrap:wrap; gap:4px; } .place { font-size:12px; font-weight:700; border-radius:999px; padding:1px 9px; border:1px solid currentColor; } .place.r-pass { color:var(--ok); } .place.r-fail { color:var(--warn); } .place.r-missing { color:var(--muted); border-style:dashed; }
+.side { margin:6px 0 0; } .side img { width:100%; border:1px solid var(--line); border-radius:10px; display:block; } .side figcaption { font-size:12px; color:var(--muted); margin-top:4px; }
+.stats b.warn { color:var(--warn); }
 .md :is(p, ul, ol, pre) { margin: 4px 0; } .md pre, pre { white-space: pre-wrap; font-size:12.5px; background:var(--bg); border-radius:6px; padding:8px; }
 .rv header { justify-content:space-between; } .badge { font-size:12px; font-weight:700; border-radius:999px; padding:1px 9px; }
 .rv.ok .badge { color:var(--ok); border:1px solid var(--ok); } .rv.no .badge { color:var(--warn); border:1px solid var(--warn); }
@@ -349,14 +470,22 @@ footer.stamp { margin-top:28px; color:var(--muted); font-size:12px; }
 
 export function renderReviewPage(input: ReviewPageInput): string {
   const { root, node, feature, id, hash, files, events } = input;
-  const isProduct = node.approve?.packet === "product" || feature === null;
+  // 스프린트 리뷰 페이지 (N33, 조각 4): 승인이 아니라 PO의 답을 받는 페이지
+  const isSprintReview = !!node.answer && !!input.sprint;
+  const isProduct = !isSprintReview && (node.approve?.packet === "product" || feature === null);
   const name = input.sprint ? `${input.sprint} 스프린트` : feature === null ? "제품 목표" : featureTitle(root, feature);
-  const title = `${name} 검토`;
+  const title = `${name} ${isSprintReview ? "리뷰" : "검토"}`;
   const isPlan = node.approve?.packet === "1-2";
-  const body = isProduct ? productBody(root, events) : isPlan ? n15Body(root, input.features ?? [feature!], events) : n04Body(root, feature!, events);
-  // 원문 칸에는 글 파일만 (프레임 이미지는 시나리오 카드에 그림으로 들어감)
+  const body = isSprintReview
+    ? sprintReviewBody(root, input.sprint!, input.features ?? [], events)
+    : isProduct
+      ? productBody(root, events)
+      : isPlan
+        ? n15Body(root, input.features ?? [feature!], events)
+        : n04Body(root, feature!, events);
+  // 원문 칸에는 글 파일만 (프레임 이미지는 시나리오 카드에 그림으로 들어감. 스프린트 리뷰의 시연·판정 JSON은 카드로 보임)
   const sources = files
-    .filter((f) => !f.path.endsWith(".png"))
+    .filter((f) => !f.path.endsWith(".png") && !f.path.endsWith(".json"))
     .map((f) => `<details class="src"><summary>원문 · <code>${esc(f.path)}</code></summary><pre>${esc(readText(root, f.path) ?? "(없음)")}</pre></details>`)
     .join("");
   return `<!doctype html>
@@ -369,11 +498,11 @@ export function renderReviewPage(input: ReviewPageInput): string {
 </head>
 <body>
 <div class="wrap">
-<div class="meta"><span>${isProduct ? "Stage 0 · N00 제품 목표와 완성 조건 승인" : isPlan ? "Stage 1 · N15 목표와 백로그 승인" : "Stage 0 · N04 스펙과 시나리오 승인"}</span><span>검토 ${esc(id)}</span><span>해시 ${esc(hash.slice(0, 8))}</span></div>
-<h1>${esc(name)}</h1>
+<div class="meta"><span>${isSprintReview ? "Stage 3 · N33 스프린트 리뷰 (피드백)" : isProduct ? "Stage 0 · N00 제품 목표와 완성 조건 승인" : isPlan ? "Stage 1 · N15 목표와 백로그 승인" : "Stage 0 · N04 스펙과 시나리오 승인"}</span><span>검토 ${esc(id)}</span><span>해시 ${esc(hash.slice(0, 8))}</span></div>
+<h1>${esc(isSprintReview ? `${name} 리뷰` : name)}</h1>
 ${body}
 ${sources}
-<footer class="stamp">이 페이지는 하네스가 파일에서 바로 만들었습니다 (${esc(node.id)} · ${esc(id)} · ${esc(hash.slice(0, 12))}). 승인은 이 해시의 파일에만 적용됩니다.</footer>
+<footer class="stamp">이 페이지는 하네스가 파일에서 바로 만들었습니다 (${esc(node.id)} · ${esc(id)} · ${esc(hash.slice(0, 12))}). ${isSprintReview ? "답은 이 스프린트의 리뷰에만 적용됩니다." : "승인은 이 해시의 파일에만 적용됩니다."}</footer>
 </div>
 </body>
 </html>

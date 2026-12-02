@@ -7,7 +7,8 @@ import type { Adapter, TurnRequest, TurnResult } from "../src/adapters.ts";
 import { git } from "../src/git.ts";
 import { fixtureDir, initProject } from "../src/init.ts";
 import { seedProduct } from "./product-seed.ts";
-import { verifyAll } from "./verify-helper.ts";
+import { classifyAll, verifyAll } from "./verify-helper.ts";
+import { answerSprintReview } from "./review-helper.ts";
 import { appendEvent, nextId, readEvents } from "../src/ledger.ts";
 import { loadNodes } from "../src/nodes.ts";
 import { approveReview, buildReview, rejectReview, tellStory } from "../src/po.ts";
@@ -64,7 +65,7 @@ function sprintAgent(): Adapter & { calls: Call[] } {
         appendEvent(req.root, nodes.version, { type: "hook_run", id: nextId(events, "HR"), hook: "claude.session_start", check: "session", run: req.env.FOURDD_NODE_RUN, result: "allowed" });
       }
       const done = (extra: Partial<TurnResult> = {}): TurnResult => ({ ok: true, sessionId: req.sessionId ?? `sess-${unit}`, text: "끝", tokens: { input: 10, output: 5 }, costUsd: 0.01, minutes: 0.1, turns: 2, timedOut: false, ...extra });
-      if (req.readOnly) return done({ sessionId: `review-${calls.length}`, structured: node === "N32" ? verifyAll(req.prompt) : { pass: true, cause: null, fix_in: null, findings: [] } });
+      if (req.readOnly) return done({ sessionId: `review-${calls.length}`, structured: node === "N32" ? verifyAll(req.prompt) : node === "N33" ? classifyAll(req.prompt) : { pass: true, cause: null, fix_in: null, findings: [] } });
       if (f && node === "N02") put(`specs/${f}/spec.md`, DOCS[f].spec);
       if (f && node === "N03") put(`specs/${f}/${f}.feature`, DOCS[f].feature);
       if (f && node === "N13") put(`specs/${f}/design.md`, DOCS[f].design);
@@ -167,7 +168,12 @@ describe("스토리 둘을 한 스프린트로 (조각 4 1단계)", () => {
     // 진행 요약 (N2D, 3단계): 어제 만든 요약이 있으면 오늘 처음 끝난 작업 뒤에 한 번 다시 쓰고, 실행이 멈출 때 또 쓴다
     put(".4dd/progress.md", "# 진행 요약\n\n> 만든 날: 2000-01-01 09:00 · RUN1 사람을 기다려 멈춤\n");
     const lines: string[] = [];
-    const r = runLoop({ root, adapter: agent, log: (l) => lines.push(l) });
+    let r = runLoop({ root, adapter: agent, log: (l) => lines.push(l) });
+    // 스프린트 리뷰(N33): 페이지를 보고 각본 PO가 「의견 없음」으로 답하면 분류하고 스프린트를 닫는다
+    expect(r.reason, r.message).toBe("wait_human");
+    expect(readFileSync(join(root, ".4dd/progress.md"), "utf8")).toContain("- SP1 스프린트 리뷰 페이지에서 PO의 답(고칠 점, 새로 바라는 것, 「의견 없음」)을 기다립니다.");
+    answerSprintReview(root);
+    r = runLoop({ root, adapter: agent, log: (l) => lines.push(l) });
     expect(r.reason, r.message).toBe("done");
     expect(lines.filter((l) => l.startsWith("N2D 진행 요약을 썼습니다 (오늘 처음 끝난 작업 뒤)"))).toHaveLength(1);
     expect(lines.findIndex((l) => l.startsWith("N2D"))).toBe(lines.findIndex((l) => l === "N29 T4 완료") + 1);
@@ -177,12 +183,16 @@ describe("스토리 둘을 한 스프린트로 (조각 4 1단계)", () => {
     expect(progress).toContain("- 오늘 작업 3개를 끝냈습니다: 「재설정 링크 API」, 「로그아웃 API」, 「링크로 비밀번호 바꾸기」. SP1 스프린트 작업 3개 가운데 3개가 끝났습니다. 완성 조건 2개 가운데 2개를 채웠습니다.");
     expect(progress).toContain("| 완성 조건 진행도 | 2 / 2 (채움 P1, P2) · SP1 검증 |");
     // 스프린트 리뷰 (4단계): 백엔드 스프린트라 N31F는 건너뛰고, 시연은 마지막 N28(같은 코드)의 결과를 다시 씀
-    const review = readEvents(root).events.filter((e) => e.type === "node_end" && e.sprint === "SP1" && ["N31", "N31F", "N32"].includes(e.node));
-    expect(review.map((e) => (e.type === "node_end" ? `${e.node}:${e.result}` : ""))).toEqual(["N31:pass", "N32:pass"]);
+    const review = readEvents(root).events.filter((e) => e.type === "node_end" && e.sprint === "SP1" && ["N31", "N31F", "N32", "N33"].includes(e.node));
+    expect(review.map((e) => (e.type === "node_end" ? `${e.node}:${e.result}` : ""))).toEqual(["N31:pass", "N32:pass", "N33:wait", "N33:pass"]);
     const demo = JSON.parse(readFileSync(join(root, ".4dd/sprint/SP1/demo/demo.json"), "utf8"));
     expect(demo.reused).not.toBeNull();
     expect(demo.items.map((d: { scenario: string; from: string; result: string }) => `${d.scenario}:${d.from}:${d.result}`)).toEqual(["S1:N28:pass", "S2:N28:pass", "S3:N28:pass", "S6:N28:pass", "S4:N28:pass", "S5:N28:pass"]); // 기능 폴더 순서 (login, logout, password-reset)
-    expect(readEvents(root).events.filter((e) => e.type === "progress")).toEqual([expect.objectContaining({ sprint: "SP1", filled: ["P1", "P2"], total: 2, failed: [] })]);
+    // 진행도는 N32에서 세고, N33 분류 뒤에 다시 센다 (PO 채움, 버그로 다시 못 채움, 열린 버그)
+    expect(readEvents(root).events.filter((e) => e.type === "progress")).toEqual([
+      expect.objectContaining({ sprint: "SP1", filled: ["P1", "P2"], total: 2, failed: [] }),
+      expect.objectContaining({ sprint: "SP1", filled: ["P1", "P2"], total: 2, failed: [], open_bugs: 0 }),
+    ]);
     expect(progress).toContain("- 막힌 곳은 없습니다.");
     expect(progress).toContain("- 다음: 남은 작업이 없습니다. 새 스토리를 기다립니다.");
     expect(progress).toMatch(/\| 통과한 시나리오 \| \d+개 \(S\d+/);

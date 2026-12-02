@@ -18,7 +18,8 @@ import { matchesAny } from "./glob.ts";
 import { featureOfTask, featurePath, featureWorkType, openQuestions, readSprint, readText } from "./plan.ts";
 import { DeviceError, deviceDown, deviceSettings, deviceUp } from "./device.ts";
 import { decideNext, firstReviewNode, productTurn, sprintPlanning, sprintTag } from "./route.ts";
-import { demoLivePlatforms, runDemoNode, runSideNode, runVerifyNode, type Stage3Outcome } from "./stage3.ts";
+import { demoLivePlatforms, runDemoNode, runFeedbackNode, runSideNode, runVerifyNode, type Stage3Outcome } from "./stage3.ts";
+import { poAnswered } from "./feedback.ts";
 import { loadState, type State } from "./state.ts";
 import { localDay, progressDay, writeProgress, PROGRESS_FILE } from "./progress.ts";
 import { checkProject, type FeatureTrace, type Task } from "./trace.ts";
@@ -47,6 +48,16 @@ export function waitingMessage(s: State): string {
   const w = s.waiting;
   const unit = w?.task ?? s.task ?? (productTurn(s) ? "제품 목표" : null) ?? s.planning ?? s.sprint ?? "-";
   const where = w ? `${unit}의 ${w.node}에서 ${w.reason}` : `${unit}의 ${s.node ?? "-"}`;
+  if (w?.reason === "review" && loadNodes().nodes[w.node]?.answer === "feedback") {
+    // 스프린트 리뷰 (조각 4 N33): PO의 답을 피드백으로 받는다 (승인하지 않음)
+    return [
+      `스프린트 리뷰에서 PO의 답을 기다립니다: ${where}`,
+      "PO 창구가 할 것:",
+      "  4dd review                                   스프린트 리뷰 페이지를 만들고 아티팩트로 게시한 뒤 4dd review --url <주소>",
+      '  4dd feedback --review <RV…> --quote "<PO의 말>" [--fill P3]          PO의 답 (「의견 없음」도 답). 고칠 점이 여럿이면 하나씩',
+      '  4dd feedback --review <RV…> --by stakeholder --who <이름> --quote "<말>"   이해관계자의 말 (기다림을 풀지 않음)',
+    ].join("\n");
+  }
   if (w?.reason === "review") {
     return [
       `사람의 검토 승인을 기다립니다: ${where}`,
@@ -373,9 +384,21 @@ export function runLoop(opts: RunOptions): RunOutcome {
     let stop: string | undefined;
     let summary: string;
     if (!task && node.stage >= 3) {
-      // 스프린트 리뷰 (조각 4): N31 시연, N31F 나란히 비교, N32 검증과 진행도
+      // 스프린트 리뷰 (조각 4): N31 시연, N31F 나란히 비교, N32 검증과 진행도, N33 스프린트 리뷰 페이지와 피드백 분류
       let r: Stage3Outcome;
-      if (node.actor === "reviewer") r = runVerifyNode({ root, config, nodes, nodeId, adapter });
+      if (node.answer === "feedback") {
+        // N33: PO의 답이 아직 없으면 스프린트 리뷰 페이지를 기다린다. 답이 오면 분류 세션
+        if (!poAnswered(events, state.sprint!)) {
+          const runId = nextId(events, "NR");
+          appendEvent(root, H, { type: "node_start", id: runId, node: nodeId, task: null, sprint: state.sprint!, session: null });
+          appendEvent(root, H, { type: "node_end", id: runId, node: nodeId, task: null, sprint: state.sprint!, result: "wait", minutes: 0 });
+          log(`${nodeId} ${unit} 스프린트 리뷰 페이지에서 PO의 답을 기다립니다`);
+          return awaitHuman(nodeId, "review", null, null);
+        }
+        const fr = runFeedbackNode({ root, config, nodes, nodeId, adapter });
+        if (fr.passed && fr.stories.length) log(`${nodeId} 피드백이 다음 스프린트의 스토리가 됐습니다: ${fr.stories.join(", ")}`);
+        r = fr;
+      } else if (node.actor === "reviewer") r = runVerifyNode({ root, config, nodes, nodeId, adapter });
       else if (nodeId === "N31") {
         if (!deviceStarted && demoLivePlatforms(root, config, state.sprint_features, events).includes("android")) {
           try {

@@ -19,6 +19,8 @@ import { checkProject, parseSpec, scenariosForTask, type TraceMode } from "./tra
 import { loadState } from "./state.ts";
 import { checkProductLinks, checkProductSections } from "./product.ts";
 import { checkDemo, checkVerify } from "./sprintreview.ts";
+import { checkFeedback, reopening, requirementsAt, scenariosAt } from "./feedback.ts";
+import { conditionLinks } from "./product.ts";
 
 export const GATE_DIR = `${DIR}/gates`;
 /** 통과한 리뷰 세션이 남긴 참고 지적의 머리말 (검토 페이지가 찾음) */
@@ -376,6 +378,8 @@ function planCheck(name: GateCheck, ctx: GateContext, events: LedgerEvent[]): Ga
     const { state } = loadState(root);
     return name === "demo_complete" ? { name, ...checkDemo(root, ctx.config, state.sprint, state.sprint_features) } : { name, ...checkVerify(root, state.sprint, state.sprint_features, events) };
   }
+  // 조각 4: 스프린트 리뷰 피드백의 분류 (N33)
+  if (name === "feedback_classified") return { name, ...checkFeedback(root, ctx.config, loadState(root).state.sprint, events) };
   const f = ctx.feature;
   if (!f) return { name, ok: false, detail: `${name}: 어느 기능인지 모릅니다 (하네스 오류)` };
   const traceErrors = (mode: TraceMode) =>
@@ -400,6 +404,27 @@ function planCheck(name: GateCheck, ctx: GateContext, events: LedgerEvent[]): Ga
         : { name, ok: true, detail: `spec.md: 요구사항 ${reqs.length}개, 물을 것 ${openQuestions(text).length}개` };
     }
     case "requirements_kept": {
+      // 조각 4: 스프린트 리뷰의 화면 수정·버그로 다시 연 기능은 이미 있는 요구사항을 지킨다 (빼지 않고, 이어진 완성 조건을 바꾸지 않음).
+      // 새 요구사항은 새 ID로 더할 수 있다 (다시 연 스토리가 곧 새 스토리다)
+      const re = !ctx.task ? reopening(events, f) : null;
+      if (re) {
+        const before = requirementsAt(root, f, re.commit ?? "HEAD");
+        const links = conditionLinks(root);
+        const now = new Set(featureIds(root, f).R);
+        const removed = [...before.keys()].filter((r) => !now.has(r));
+        const relinked = [...before]
+          .filter(([r]) => now.has(r))
+          .filter(([r, ps]) => [...(links.get(r) ?? [])].sort().join(",") !== ps.join(","))
+          .map(([r, ps]) => `${r} (${ps.join(", ") || "없음"} → ${(links.get(r) ?? []).join(", ") || "없음"})`);
+        const added = [...now].filter((r) => !before.has(r));
+        return removed.length || relinked.length
+          ? {
+              name,
+              ok: false,
+              detail: `다시 연 기능(${re.feedback.join(", ")})은 이미 있는 요구사항을 지킵니다: ${removed.length ? `뺌 ${removed.join(", ")}` : ""}${removed.length && relinked.length ? " · " : ""}${relinked.length ? `완성 조건을 바꿈 ${relinked.join(", ")}` : ""}. 고칠 곳만 문장을 바꾸고, 새 요구는 새 ID로 더합니다`,
+            }
+          : { name, ok: true, detail: `다시 연 기능: 이미 있는 요구사항 ${before.size}개를 지킴${added.length ? `, 새 요구사항 ${added.join(", ")}` : ""}` };
+      }
       // Stage 2에서 스펙을 고치러 돌아왔을 때만: 요구사항을 더하거나 빼지 않는다 (조각 2 정한 것)
       if (!ctx.task) return { name, ok: true, detail: "처음 쓰는 스펙이라 해당 없음" };
       const packet = lastPacket(events, f, "0-1");
@@ -411,6 +436,21 @@ function planCheck(name: GateCheck, ctx: GateContext, events: LedgerEvent[]): Ga
       return added.length || removed.length
         ? { name, ok: false, detail: `Stage 2에서 돌아온 스펙은 요구사항을 더하거나 빼지 않습니다 (새 요구는 새 스토리로): 더함 ${added.join(", ") || "-"}, 뺌 ${removed.join(", ") || "-"}` }
         : { name, ok: true, detail: `요구사항 ${now.length}개가 승인 때와 같습니다` };
+    }
+    case "bug_scenario": {
+      // 조각 4: 버그 피드백으로 다시 연 기능은 N03에서 그 잘못을 잡는 시나리오(버그가 남은 요구사항을 확인하는 새 시나리오)를 하나 이상 더한다
+      const re = !ctx.task ? reopening(events, f) : null;
+      if (!re || !re.kinds.includes("bug")) return { name, ok: true, detail: "버그로 다시 연 기능이 아니라 해당 없음" };
+      const before = new Set(scenariosAt(root, f, re.commit ?? "HEAD"));
+      const bugReqs = re.refs.filter((r) => /^R\d+$/.test(r));
+      const fresh = checkProject(root, "auto", { [f]: "scenarios" })
+        .filter((t) => t.dir === `specs/${f}`)
+        .flatMap((t) => t.scenarios)
+        .filter((sc) => !before.has(sc.id));
+      const catching = fresh.filter((sc) => sc.reqs.some((r) => bugReqs.includes(r)));
+      return catching.length
+        ? { name, ok: true, detail: `버그(${re.feedback.join(", ")})를 잡는 새 시나리오: ${catching.map((sc) => `${sc.id}(${sc.reqs.join(",")})`).join(", ")}` }
+        : { name, ok: false, detail: `버그 피드백(${re.feedback.join(", ")})으로 다시 연 기능입니다. 버그가 남은 요구사항(${bugReqs.join(", ")})을 확인하는 새 시나리오를 하나 이상 더합니다 (새 시나리오 ID로, 그 요구사항 ID를 붙여)` };
     }
     case "trace_scenarios":
     case "trace_full": {
