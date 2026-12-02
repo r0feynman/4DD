@@ -1598,7 +1598,15 @@ def page_slice4(ctx):
     bsec = section(sd, "## 검토 페이지의 승인 버튼과 댓글")
     button_flow = plain_flow(ctx, bsec, "승인 버튼")
     button_cards = bullet_cards(ctx, bsec, "버튼과 댓글")
-    retro = bullet_cards(ctx, section(sd, "## 회고와 개선 후보"), "회고")
+    # 회고 (6단계): 흐름 상자와 회고 뒤 두 갈래(서비스 완성 · 다음 스프린트)
+    rsec = section(sd, "## 회고와 개선 후보")
+    retro = bullet_cards(ctx, rsec, "회고")
+    retro_flow = plain_flow(ctx, rsec, "회고")
+    retro_intro = next((x.strip() for x in rsec.split("\n\n") if x.strip() and not x.lstrip().startswith(("|", "```", "- "))), "")
+    retro_rows = "".join(
+        f'<div class="less-row"><b>{inline(r["회고 뒤"])}</b><span class="before">{inline(r["언제"])}</span><span class="arrow" aria-hidden="true">→</span><span class="after">{chipify(ctx, r["다음"])}</span></div>'
+        for r in first_table(sd, "## 회고와 개선 후보")
+    )
     replay = bullet_cards(ctx, section(sd, "## 시험 세트"), "시험 세트")
     # 진행 요약: 무엇·언제·어디는 카드, 「PO에게 전할 말 (예)」의 세 줄은 창구가 전하는 말풍선으로
     psec = section(sd, "## 진행 요약 (N2D)")
@@ -1691,6 +1699,9 @@ def page_slice4(ctx):
 </section>
 <section>
   <h2>회고와 개선 후보</h2>
+  <p>{inline(retro_intro)}</p>
+  <div class="pipeline">{retro_flow}</div>
+  <div class="less">{retro_rows}</div>
   <div class="cards onto-cards">{retro}</div>
 </section>
 <section>

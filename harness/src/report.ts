@@ -25,7 +25,7 @@ export interface TaskMetrics {
 
 export interface Report {
   tasks: TaskMetrics[];
-  totals: { humansPerTask: number; firstPassRate: number | null; backtracksPerTask: number; tokensPerTask: number; minutesPerTask: number; costUsd: number };
+  totals: { humansPerTask: number; firstPassRate: number | null; backtracksPerTask: number; tokensPerTask: number; minutesPerTask: number; costUsd: number; sprintsPerFeature: number | null };
   repeatedHookBlocks: { node: string; check: string; count: number }[];
   repeatedCauses: { node: string; cause: string; count: number }[];
   pingPong: { from: string; to: string; count: number }[];
@@ -122,6 +122,13 @@ export function ownCosts(events: LedgerEvent[]): Map<string, number> {
   return out;
 }
 
+/** 기능당 스프린트 수 (조각 4): 스프린트에 담긴 적이 있는 기능마다 담긴 스프린트 수의 평균. 스프린트가 없으면 null */
+export function sprintsPerFeature(events: LedgerEvent[]): number | null {
+  const count = new Map<string, number>();
+  for (const e of events) if (e.type === "sprint" && e.action === "start") for (const f of e.features) count.set(f, (count.get(f) ?? 0) + 1);
+  return count.size ? round([...count.values()].reduce((a, b) => a + b, 0) / count.size) : null;
+}
+
 export function buildReport(events: LedgerEvent[], nodes: NodeSet): Report {
   const ends = events.filter((e): e is NodeEnd => e.type === "node_end");
   const own = ownCosts(events);
@@ -179,6 +186,7 @@ export function buildReport(events: LedgerEvent[], nodes: NodeSet): Report {
     tokensPerTask: Math.round(tasks.reduce((s, t) => s + t.tokensIn + t.tokensOut, 0) / n),
     minutesPerTask: round(tasks.reduce((s, t) => s + t.minutes, 0) / n),
     costUsd: round(tasks.reduce((s, t) => s + t.costUsd, 0), 3),
+    sprintsPerFeature: sprintsPerFeature(events),
   };
 
   // 같은 노드가 같은 검사에 반복해서 막힘
@@ -385,7 +393,7 @@ export function renderReport(r: Report): string {
   lines.push(`| 작업당 사람 개입 수 | ${r.totals.humansPerTask} | 줄어듦 (가장 중요) |`);
   lines.push(`| 첫 통과율 (판단 노드) | ${pct(r.totals.firstPassRate)} | 늘어남 |`);
   lines.push(`| 작업당 되돌림 수 | ${r.totals.backtracksPerTask} | 줄어듦 |`);
-  lines.push("| 기능당 스프린트 수 | - (조각 4에서 잼) | 줄어듦 |");
+  lines.push(`| 기능당 스프린트 수 | ${r.totals.sprintsPerFeature ?? "- (스프린트 없음)"} | 줄어듦 |`);
   lines.push(`| 작업당 토큰과 시간 | ${r.totals.tokensPerTask.toLocaleString("en-US")} 토큰 · ${r.totals.minutesPerTask}분 (전체 표시 가격 $${r.totals.costUsd}) | 줄어듦 |`, "");
   lines.push("## 작업별", "", "| 작업 | 끝남 | 사람 개입 | 판단 노드 첫 통과 | 되돌림 (원인별) | 토큰 입력·캐시·출력 | 시간 | 표시 가격 |", "|---|---|---|---|---|---|---|---|");
   for (const t of r.tasks) {
@@ -432,9 +440,12 @@ export function renderReport(r: Report): string {
   return lines.join("\n") + "\n";
 }
 
-export function writeReport(root: string, nodes: NodeSet): { file: string; text: string; report: Report } {
-  const report = buildReport(readEvents(root).events, nodes);
-  const text = renderReport(report);
+/** extra: 보고서 끝에 붙일 칸 (조각 4: 스프린트별 칸은 retro.ts가 만든다) */
+export function writeReport(root: string, nodes: NodeSet, extra: (events: LedgerEvent[]) => string = () => ""): { file: string; text: string; report: Report } {
+  const events = readEvents(root).events;
+  const report = buildReport(events, nodes);
+  const more = extra(events);
+  const text = renderReport(report) + (more ? `\n${more}` : "");
   mkdirSync(join(root, DIR), { recursive: true });
   const file = join(root, DIR, "report.md");
   writeFileSync(file, text, "utf8");

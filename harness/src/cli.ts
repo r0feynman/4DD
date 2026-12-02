@@ -9,6 +9,8 @@ import { buildContext } from "./context.ts";
 import { runGate } from "./gate.ts";
 import { humanAction, type HumanKind } from "./human.ts";
 import { writeReport } from "./report.ts";
+import { renderSprintReport, sprintOrder, writeRetroPacket } from "./retro.ts";
+import { sprintProgress } from "./sprintreview.ts";
 import { runLoop } from "./run.ts";
 import { setupCodexHooks } from "./setup.ts";
 import { runSessionNode } from "./turn.ts";
@@ -37,7 +39,8 @@ const USAGE = `사용법: 4dd <명령>
   feedback --review <RV…> --quote "<말>" [--by po|stakeholder|script] [--who <이름>] [--on <카드 ID>] [--fill P3]   N33: 스프린트 리뷰에서 PO와 이해관계자의 말을 그대로 남긴다. PO의 답(「의견 없음」도 답)이 오면 4dd run이 분류해 다음 스프린트의 스토리로 만든다. --fill은 PO가 「채움」이라고 한 완성 조건 (PO 창구, 조각 4)
   human approve --review <RV…> --quote "<PO의 말>"   검토 해시를 확인하고 승인, 스테이지 패킷을 남긴다 (PO 창구)
   human reject --review <RV…> (--cause <원인> | --to <노드> [--feature <기능>]) --quote "<PO의 말>"   되돌린다. PO의 말은 다음 차례의 힌트와 학습 후보가 된다 (PO 창구). 스프린트의 N15를 N13·N14로 되돌릴 때 기능이 여럿이면 --feature
-  report [--root 폴더]                         원장만으로 개선 지표와 반복 실수·비효율 질의 결과 (.4dd/report.md)
+  report [--sprint SP…] [--root 폴더]          원장만으로 개선 지표와 반복 실수·비효율 질의 결과, 스프린트별 지표 (.4dd/report.md). --sprint는 그 스프린트의 회고 패킷도 다시 만듦 (조각 4)
+  sprint [--root 폴더]                         지금 스프린트, 묶인 기능, 스테이지, 완성 조건 진행도 (조각 4)
   progress [--root 폴더]                       N2D: 원장만으로 진행 요약을 만듦 (.4dd/progress.md). 4dd run도 멈출 때마다 만든다. 맨 위 두세 줄을 창구가 PO에게 전함 (조각 4)
   init <폴더> [--from <원본>] [--no-install]   시험 프로젝트를 새 git 저장소로 만들고 훅과 기준 해시를 건다
   setup codex [--codex-home 폴더]               Codex 사용자 설정(~/.codex/hooks.json)에 4DD 훅을 한 번 넣는다
@@ -140,6 +143,7 @@ function status(dir: string | undefined): number {
   const PRODUCT_WORD = { none: "아직 없음 (4dd product로 받음)", asked: "PO의 말을 받음, N00 승인 전", approved: "승인됨" } as const;
   lines.push(`제품 목표: ${PRODUCT_WORD[s.product]}${product ? ` · ${product.goal} · 완성 조건 ${product.conditions.map((c) => c.id).join(", ") || "-"}` : ""}`);
   if (s.sprint) lines.push(`스프린트: ${s.sprint} (${s.sprint_planned ? "Stage 2 개발" : "Stage 1 플래닝"}) · 기능: ${s.sprint_features.join(", ") || "-"}`);
+  if (s.project_done) lines.push("서비스 완성: PO가 승인했습니다. 새로 바라는 것은 4dd product로 받습니다");
   if (s.stories.length || s.approved.length) lines.push(`스토리 줄: ${s.stories.join(", ") || "-"}${s.approved.length ? ` · 첫 승인을 받고 스프린트를 기다림: ${s.approved.join(", ")}` : ""}`);
   if (s.waiting) lines.push(`기다리는 이유: ${s.waiting.node}에서 ${s.waiting.reason}`);
   // 노드 시작만 있고 끝이 없으면, 지휘 프로그램이 그 노드를 돌다가 꺼졌을 수 있다.
@@ -415,8 +419,42 @@ function main(argv: string[]): number {
       return 0;
     }
     if (cmd === "report") {
-      const r = writeReport(resolve(str(parseArgs(rest).opt.root) ?? "."), loadNodes());
+      const { opt } = parseArgs(rest);
+      const root = resolve(str(opt.root) ?? ".");
+      const nodes = loadNodes();
+      const r = writeReport(root, nodes, (events) => renderSprintReport(root, events, nodes));
+      const sprint = str(opt.sprint);
+      if (sprint) {
+        // 조각 4: 그 스프린트의 회고 패킷 (하네스가 원장으로 만듦, 회고 노드가 시작하기 전까지의 기록)
+        const p = writeRetroPacket(root, readEvents(root).events, nodes, sprint, true);
+        out(`${p.text}\n(${p.file}에 썼습니다. 전체 보고서는 ${r.file})`);
+        return 0;
+      }
       out(`${r.text}\n(${r.file}에도 썼습니다)`);
+      return 0;
+    }
+    if (cmd === "sprint") {
+      // 조각 4: 지금 스프린트, 묶인 기능, 스테이지, 완성 조건 진행도
+      const { pos, opt } = parseArgs(rest);
+      const root = resolve(str(opt.root) ?? pos[0] ?? ".");
+      if (!existsSync(join(root, DIR))) {
+        out(`아직 시작하지 않았습니다 (${DIR} 폴더 없음)`);
+        return 0;
+      }
+      const { state: s } = loadState(root);
+      const { events } = readEvents(root);
+      const nodes = loadNodes();
+      const order = sprintOrder(events);
+      const stage = s.sprint ? (s.node && nodes.nodes[s.node] ? nodes.nodes[s.node].stage : s.sprint_planned ? 2 : 1) : null;
+      const lines = [s.sprint ? `지금 스프린트: ${s.sprint} · 기능 ${s.sprint_features.join(", ") || "-"} · Stage ${stage}` : `지금 열린 스프린트가 없습니다${s.project_done ? " (서비스 완성)" : ""}`];
+      const product = readProduct(root);
+      for (const id of order) {
+        const p = sprintProgress(events, id);
+        const feats = events.find((e) => e.type === "sprint" && e.action === "start" && e.id === id);
+        lines.push(`- ${id}: ${feats?.type === "sprint" ? feats.features.join(", ") : "-"} · 완성 조건 ${p ? `${p.filled.length} / ${p.total}${p.open_bugs ? ` · 열린 버그 ${p.open_bugs}` : ""}` : "아직 안 잼"}`);
+      }
+      if (product) lines.push(`완성 조건: ${product.conditions.map((c) => `${c.id} ${c.text}`).join(" · ")}`);
+      out(lines.join("\n"));
       return 0;
     }
     if (cmd === "init") return init(rest);

@@ -18,6 +18,7 @@ import { PRODUCT_FILE, readProduct } from "./product.ts";
 import { verifyBrief } from "./sprintreview.ts";
 import { feedbackBrief, KIND_WORD, readQuote, reopening, reopenIndex } from "./feedback.ts";
 import { loadState } from "./state.ts";
+import { retroFile, writeRetroPacket } from "./retro.ts";
 
 export const HUMAN_DIR = `${DIR}/human`;
 
@@ -106,7 +107,7 @@ export function buildContext(opts: ContextOptions): BuiltContext {
       `- 이 노드에서 고칠 수 있는 곳: ${writes}. 다른 곳을 고치려 하면 막히고, 고쳐도 하네스가 되돌립니다.`,
       "- 커밋하지 않습니다. 하네스가 합니다.",
       ...(opts.readOnly ? ["- 지적(why)은 한국어로 씁니다. PO가 검토 페이지에서, 사람이 회고에서 읽습니다."] : []),
-      ...(node.stage >= 2 ? ["- 테스트는 `npx vitest run <파일>`로 직접 돌려 봐도 됩니다."] : ["- 사람 명령(4dd human, story, review)은 쓰지 않습니다. 승인은 PO가 합니다."]),
+      ...(node.stage >= 2 && node.stage < 4 ? ["- 테스트는 `npx vitest run <파일>`로 직접 돌려 봐도 됩니다."] : ["- 사람 명령(4dd human, story, review)은 쓰지 않습니다. 승인은 PO가 합니다."]),
     ].join("\n"),
   );
 
@@ -123,7 +124,7 @@ export function buildContext(opts: ContextOptions): BuiltContext {
   }
   // 스프린트에 한 번 도는 노드 (Stage 1의 N11·N15, Stage 3의 N32)
   if (sprintLevel) {
-    parts.push(sprintWork(root, node).join("\n\n"));
+    parts.push(sprintWork(root, node, nodes).join("\n\n"));
     return { prompt: parts.join("\n\n") + "\n", loaded };
   }
   if (node.stage < 2) {
@@ -367,7 +368,7 @@ function productWork(root: string, node: NodeDef): string[] {
 }
 
 /** 스프린트에 한 번 도는 노드(N11, N15)의 맥락: 스프린트의 기능마다 스토리·스펙·작업 목록 (조각 4) */
-function sprintWork(root: string, node: NodeDef): string[] {
+function sprintWork(root: string, node: NodeDef, nodes: NodeSet): string[] {
   const { state } = loadState(root);
   const { events } = readEvents(root);
   const sp = state.sprint;
@@ -389,7 +390,7 @@ function sprintWork(root: string, node: NodeDef): string[] {
       const t = readText(root, fp("tasks.md"));
       if (t) part.push(`#### 작업 목록 (${fp("tasks.md")})\n${t.replace(/^#.*\n+/, "").trim()}`);
     }
-    work.push(part.join("\n\n"));
+    if (part.length > 1) work.push(part.join("\n\n"));
   }
   if (reads.has("sprint")) {
     const s = readText(root, SPRINT_FILE);
@@ -403,6 +404,15 @@ function sprintWork(root: string, node: NodeDef): string[] {
   if (reads.has("demo")) work.push(verifyBrief(root, sp, state.sprint_features, events));
   // 조각 4: 스프린트 리뷰 피드백 (N33 분류 세션). 분류할 피드백과 프로젝트의 기능 목록
   if (reads.has("feedback")) work.push(feedbackBrief(root, loadConfig(root), sp, state.sprint_features, events));
+  // 조각 4: 회고 (N41~N44). 하네스가 원장으로 뽑은 회고 패킷 (원장 대신 읽음)과 지금까지 쓴 회고
+  if (reads.has("retro_packet")) {
+    const packet = writeRetroPacket(root, events, nodes, sp);
+    work.push(`### 회고 패킷 (${packet.file})\n${packet.text.replace(/^#.*\n+/, "").trim()}`);
+  }
+  if (reads.has("retro")) {
+    const r = readText(root, retroFile(sp));
+    work.push(r ? `### 지금까지 쓴 회고 (${retroFile(sp)})\n이 파일에 이어 씁니다. 앞 칸은 그대로 둡니다.\n\n${r.trim()}` : `### 회고 파일\n${retroFile(sp)}이 아직 없습니다. 이 차례에 만듭니다. 맨 위 줄은 \`# 회고 · ${sp}\`입니다.`);
+  }
   const atSprint = (e: { task: string | null; sprint?: string; feature?: string }) => e.task === null && e.sprint === sp && !e.feature;
   if (reads.has("last_gate")) {
     const f = lastFailure(root, events, atSprint);

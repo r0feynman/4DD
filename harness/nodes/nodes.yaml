@@ -8,6 +8,7 @@
 # PO가 승인하면 패킷 product를 남긴다. 그 뒤 N02는 요구사항마다 완성 조건 ID를 단다.
 # 조각 4: N2D(진행 요약)는 반복 노드(repeat)라 노드 순서로 가지 않는다.
 # 조각 4: 스프린트의 백로그를 모두 끝내면 Stage 3(N31 시연 → N31F 나란히 비교 → N32 검증·진행도 → N33 스프린트 리뷰)을 스프린트에 한 번 돈다.
+# 조각 4: N33 다음은 Stage 4 회고(N41~N44)를 회고 세션 하나가 돈다. 완성 조건을 모두 채우면 N44에서 PO가 서비스 완성을 승인한다.
 # 조각 4: N33은 PO의 답(4dd feedback)을 먼저 받고(answer: feedback), 분류 세션이 피드백을 새 요구·화면 수정·버그·의견으로 나눈다.
 #         앞의 셋은 다음 스프린트의 스토리가 된다(화면 수정·버그는 그 기능을 다시 엶).
 # 노드 순서는 이 파일에 적힌 순서이고, next로 바꿀 수 있다.
@@ -427,6 +428,74 @@ N33:
   writes: ["specs/backlog.md", "specs/*/story.md"]   # 하네스가 분류 결과로 쓰는 곳 (세션은 읽기 전용): 다음 스프린트로 넘어갈 것과 그 스토리
   gate:
     checks: [feedback_classified]   # 피드백마다 분류가 있고, 나눈 말은 PO의 말 그대로이며, 기능과 카드가 맞음. 통과하면 하네스가 진행도를 다시 셈
+
+# ---------------------------------------------------------------- Stage 4 회고 (조각 4)
+# 회고 세션 하나(session: stage)가 N41~N44를 차례로 맡는다. 세션은 원장을 읽지 않고, 하네스가 원장으로 뽑은 회고 패킷
+# (.4dd/sprint/<SP>/retro-packet.md)을 받는다. 줄마다 근거 ID를 붙이고 관문이 그 ID가 원장에 있는지 본다.
+# N44의 개선 항목은 하네스가 .4dd/learnings.yaml에 후보로만 더한다(개발 세션은 읽지 않음, 승격은 조각 5).
+# N44 뒤: 완성 조건을 모두 채웠고 열린 버그가 없으면 PO의 서비스 완성 승인을 기다리고, 아니면 다음 스프린트로 간다.
+
+N41:
+  name: 잘된 점과 아쉬운 점
+  stage: 4
+  method: scrum
+  kind: work
+  actor: worker                   # 회고 세션 (N41이 연 세션을 N42~N44가 이어 씀)
+  session: stage
+  unit: sprint
+  instruction: instructions/N41.md
+  reads: [retro_packet, retro, last_gate, hint]
+  writes: ["retro/*.md"]
+  gate:
+    checks: [retro_evidence]      # 칸이 있고 줄마다 원장에 있는 근거 ID
+    sections: [잘된 점, 아쉬운 점]
+
+N42:
+  name: 스펙과 화면 품질 점검
+  stage: 4
+  method: sdd
+  kind: work
+  actor: worker
+  session: stage
+  unit: sprint
+  instruction: instructions/N42.md
+  reads: [retro_packet, retro, last_gate, hint]
+  writes: ["retro/*.md"]
+  gate:
+    checks: [retro_evidence]
+    sections: [잘된 점, 아쉬운 점, 스펙과 화면 품질]
+
+N43:
+  name: 테스트 지표 점검
+  stage: 4
+  method: tdd
+  kind: work
+  actor: worker
+  session: stage
+  unit: sprint
+  instruction: instructions/N43.md
+  reads: [retro_packet, retro, last_gate, hint]
+  writes: ["retro/*.md"]
+  gate:
+    checks: [retro_evidence]
+    sections: [잘된 점, 아쉬운 점, 스펙과 화면 품질, 테스트 지표]
+
+N44:
+  name: 개선 항목과 서비스 완성
+  stage: 4
+  method: scrum
+  kind: work
+  actor: worker
+  session: stage
+  unit: sprint
+  instruction: instructions/N44.md
+  reads: [retro_packet, retro, last_gate, hint]
+  writes: ["retro/*.md"]
+  gate:
+    checks: [retro_evidence, learnings_append_only]   # 개선 항목마다 근거 ID, 바꾸는 것 하나, 잴 지표 하나. 하네스가 후보로만 더함
+    sections: [잘된 점, 아쉬운 점, 스펙과 화면 품질, 테스트 지표, 개선 항목]
+  review: [product, retro]        # 서비스 완성 검토 페이지: 완성 조건 진행도와 회고
+  approve: {packet: done, requires: [service_complete]}   # 완성 조건을 모두 채우고 열린 버그가 없을 때만 기다림. 승인하면 서비스 완성
 
 N2D:
   name: 진행 요약

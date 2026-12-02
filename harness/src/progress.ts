@@ -84,6 +84,7 @@ const CAUSE_WORD: Record<string, string> = {
 function reviewWhat(root: string, nodes: NodeSet, state: State, node: string): string {
   const packet = nodes.nodes[node]?.approve?.packet;
   if (packet === "product") return "제품 목표와 완성 조건";
+  if (packet === "done") return "서비스 완성";
   const feature = state.planning ?? state.feature;
   if (packet === "1-2") return `${state.sprint ?? (feature ? featureTitle(root, feature) : "")} 스프린트 계획`.trim();
   return feature ? `「${featureTitle(root, feature)}」의 요구사항과 시나리오` : "스펙과 시나리오";
@@ -141,7 +142,9 @@ export function buildProgress(root: string, nodes: NodeSet, opts: { now?: Date; 
     ? w.reason === "review"
       ? "PO가 검토 페이지에 답하면 이어 갑니다"
       : "사람이 확인하면 이어 갑니다"
-    : state.status === "stopped"
+    : state.project_done
+      ? "서비스를 완성했습니다. 새로 바라는 것은 제품 목표부터 다시 정합니다"
+      : state.status === "stopped"
       ? "개발자가 원인을 고친 뒤 이어 갑니다"
       : state.task
         ? `「${current?.title ?? state.task}」 작업을 이어 갑니다`

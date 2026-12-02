@@ -18,6 +18,7 @@
 //     다시 연 기능(화면 수정·버그)의 Stage 0은 그 분류 뒤의 기록만 본다 (앞서 끝낸 N04 승인을 다시 쓰지 않음).
 
 import { reopenIndex } from "./feedback.ts";
+import { serviceComplete } from "./sprintreview.ts";
 import type { LedgerEvent } from "./ledger.ts";
 import { approvalNode, failRoute, getNode, goesBack, isProductNode, nextNode, onceDone, stageRoute, type Cause, type NodeSet, type WorkType } from "./nodes.ts";
 import type { State } from "./state.ts";
@@ -31,7 +32,9 @@ export type Step =
   /** feature: 스프린트의 Stage 1에서 기능마다 도는 노드의 기능 (조각 4) */
   | { kind: "node"; node: string; feature?: string }
   /** reason: 실패 원인, review(검토 승인을 기다림), story(스토리를 기다림), not_ready(N12), stopped */
-  | { kind: "human"; node: string; reason: string };
+  | { kind: "human"; node: string; reason: string }
+  /** 서비스 완성 (조각 4): N44에서 PO가 승인했고 스프린트를 닫음. 더 돌지 않는다 */
+  | { kind: "complete" };
 
 type NodeEnd = Extract<LedgerEvent, { type: "node_end" }>;
 type Human = Extract<LedgerEvent, { type: "human" }>;
@@ -186,9 +189,10 @@ export function firstReviewNode(nodes: NodeSet, hold: (node: string) => boolean 
 }
 
 /**
- * 스프린트 리뷰 (조각 4). Stage 3 노드를 파일 순서대로 한 번씩. 작업 노드라 실패하면 같은 노드를 다시 하고(횟수 제한은 지휘 프로그램),
+ * 스프린트 리뷰와 회고 (조각 4). Stage 3·4 노드를 파일 순서대로 한 번씩. 작업 노드라 실패하면 같은 노드를 다시 하고(횟수 제한은 지휘 프로그램),
  * 사람이 확인하거나 힌트를 주면 다시 한다. 사람의 답을 먼저 받는 노드(N33)는 기다린 뒤 PO의 답(feedback)이 오면 다시 돈다(분류 세션).
- * 마지막 노드를 통과하면 스프린트를 닫는다 (회고 Stage 4는 6단계)
+ * 사람 승인이 있는 마지막 노드(N44)는 통과하면, 그 스프린트의 진행도가 완성 조건을 모두 채웠고 열린 버그가 없을 때만 서비스 완성 승인을 기다린다.
+ * 아니면 스프린트를 닫고 다음 스프린트로 간다. 승인하면 스프린트를 닫고 서비스 완성, 되돌리면 스프린트를 닫고 다음 스프린트의 스토리를 기다린다
  */
 function decideReview(events: LedgerEvent[], nodes: NodeSet, state: State, hold: (node: string) => boolean): Step {
   const order = reviewNodes(nodes);
@@ -196,13 +200,26 @@ function decideReview(events: LedgerEvent[], nodes: NodeSet, state: State, hold:
   const ends = events.filter((e): e is NodeEnd => e.type === "node_end" && e.task === null && e.sprint === state.sprint && (nodes.nodes[e.node]?.stage ?? 0) >= 3);
   const end = ends.at(-1)!;
   const since = events.slice(events.lastIndexOf(end) + 1);
-  const human = since.some((e) => e.type === "human" && e.task === null && e.sprint === state.sprint);
+  const humans = since.filter((e): e is Human => e.type === "human" && e.task === null && e.sprint === state.sprint);
+  const human = humans.length > 0;
+  const def = nodes.nodes[end.node];
+  // 서비스 완성 검토 (N44): PO가 승인하면 서비스 완성, 되돌리면 다음 스프린트로
+  const verdict = humans.filter((h) => !!h.review && (h.kind === "approve" || h.kind === "reject")).at(-1);
+  if (def?.approve && end.result === "pass" && verdict) {
+    return verdict.kind === "approve"
+      ? { kind: "end_sprint", reason: "서비스 완성 (PO 승인)" }
+      : { kind: "end_sprint", reason: "PO가 서비스 완성을 미룸: 다음 스프린트의 스토리를 기다림" };
+  }
   const answered = !!nodes.nodes[end.node]?.answer && since.some((e) => e.type === "feedback" && e.sprint === state.sprint && e.by !== "stakeholder");
   if (human || (end.result === "wait" && answered)) return { kind: "node", node: end.node };
   if (end.result === "wait") return { kind: "human", node: end.node, reason: nodes.nodes[end.node]?.answer ? "review" : (end.cause ?? "env") };
   if (end.result === "pass") {
+    if (def?.approve) {
+      if (serviceComplete(events, state.sprint!)) return { kind: "human", node: end.node, reason: "review" };
+      return { kind: "end_sprint", reason: "회고를 마침: 완성 조건이 남았거나 열린 버그가 있어 다음 스프린트로" };
+    }
     const n = after(end.node);
-    return n ? { kind: "node", node: n } : { kind: "end_sprint", reason: "스프린트 리뷰를 마침 (시연, 검증, 완성 조건 진행도, 피드백 분류)" };
+    return n ? { kind: "node", node: n } : { kind: "end_sprint", reason: "스프린트 리뷰와 회고를 마침" };
   }
   return getNode(nodes, end.node).kind === "work" ? { kind: "node", node: end.node } : { kind: "human", node: end.node, reason: end.cause ?? "env" };
 }
@@ -305,6 +322,8 @@ export function decideNext(events: LedgerEvent[], nodes: NodeSet, workType: Work
   if (productTurn(state)) return decideProduct(events, nodes);
   if (sprintPlanning(state)) return decideSprint(events, nodes, state, next);
   if (sprintReviewing(state, events, nodes)) return decideReview(events, nodes, state, hold);
+  // 서비스 완성 뒤에는 돌지 않는다 (PO가 제품 목표를 다시 말하면 productTurn으로 다시 연다)
+  if (state.project_done) return { kind: "complete" };
   if (!state.task && !state.planning) return !state.sprint && state.approved.length ? { kind: "sprint" } : { kind: "pick" };
 
   // 다시 연 기능(스프린트 리뷰의 화면 수정·버그)의 Stage 0은 다시 연 뒤의 기록만 본다: 스펙(N02)부터 다시 돌고 N04 승인을 새로 받는다

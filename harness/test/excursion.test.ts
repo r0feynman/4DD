@@ -8,12 +8,13 @@ import { humanAction } from "../src/human.ts";
 import { fixtureDir, initProject } from "../src/init.ts";
 import { seedProduct } from "./product-seed.ts";
 import { classifyAll, verifyAll } from "./verify-helper.ts";
-import { answerSprintReview } from "./review-helper.ts";
+import { answerSprintReview, approveService } from "./review-helper.ts";
 import { appendEvent, nextId, readEvents } from "../src/ledger.ts";
 import { loadNodes } from "../src/nodes.ts";
 import { approveReview, buildReview, tellStory } from "../src/po.ts";
 import { runLoop } from "../src/run.ts";
 import { loadState } from "../src/state.ts";
+import { writeRetroTurn } from "./retro-helper.ts";
 
 const nodes = loadNodes();
 const F = "password-reset";
@@ -54,6 +55,7 @@ function agentWithSpecGap(): Adapter & { calls: string[] } {
         if (node === "N33") return done({ structured: classifyAll(req.prompt) });
         return done({ structured: { pass: true, cause: null, fix_in: null, findings: [] } });
       }
+      if (writeRetroTurn(req)) return done();
       // Stage 2에서 돌아온 N02는 PO의 답을 반영해 R4의 문장만 고친다
       if (node === "N02") put(`specs/${F}/spec.md`, SPEC(task ? " 링크는 한 번만 쓸 수 있다." : ""));
       if (node === "N03") put(`specs/${F}/${F}.feature`, FEATURE);
@@ -116,6 +118,9 @@ describe("Stage 2에서 스펙으로 돌아갔다 오기", () => {
     expect(r.reason, r.message).toBe("wait_human");
     answerSprintReview(root);
     r = runLoop({ root, adapter: agent });
+    expect(r.reason, r.message).toBe("wait_human");
+    approveService(root);
+    r = runLoop({ root, adapter: agent });
     expect(r.reason, r.message).toBe("done");
     const t4 = readEvents(root).events.filter((e) => e.type === "node_end" && e.task === "T4").map((e) => (e.type === "node_end" ? e.node : ""));
     const back = t4.lastIndexOf("N04");
@@ -124,6 +129,6 @@ describe("Stage 2에서 스펙으로 돌아갔다 오기", () => {
     // 돌아온 N02는 PO의 답을 맥락으로 받았다
     expect(agent.calls.filter((c) => c === "N02/T4")).toHaveLength(1);
     const packets = readEvents(root).events.filter((e) => e.type === "packet").map((e) => (e.type === "packet" ? e.boundary : ""));
-    expect(packets).toEqual(["product", "0-1", "1-2", "0-1"]);
+    expect(packets).toEqual(["product", "0-1", "1-2", "0-1", "done"]);
   });
 });

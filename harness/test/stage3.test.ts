@@ -19,7 +19,8 @@ import { lastRegression, parseVerdicts, runSideNode } from "../src/stage3.ts";
 import { loadState } from "../src/state.ts";
 import { seedProduct } from "./product-seed.ts";
 import { classifyAll, verifyAll } from "./verify-helper.ts";
-import { answerSprintReview } from "./review-helper.ts";
+import { answerSprintReview, approveService } from "./review-helper.ts";
+import { writeRetroTurn } from "./retro-helper.ts";
 
 const nodes = loadNodes();
 const H = nodes.version;
@@ -34,6 +35,7 @@ function reviewer(fails: (string[] | null)[]): Adapter & { prompts: string[] } {
       prompts.push(req.prompt);
       const { events } = readEvents(req.root);
       appendEvent(req.root, H, { type: "hook_run", id: nextId(events, "HR"), hook: "claude.session_start", check: "session", run: req.env.FOURDD_NODE_RUN, result: "allowed" });
+      if (writeRetroTurn(req)) return { ok: true, sessionId: req.sessionId ?? `retro-${prompts.length}`, text: "끝", tokens: { input: 10, output: 5 }, costUsd: 0.01, minutes: 0.1, turns: 1, timedOut: false };
       if (req.env.FOURDD_NODE === "N33") return { ok: true, sessionId: `classify-${prompts.length}`, text: "끝", structured: classifyAll(req.prompt), tokens: { input: 10, output: 5 }, costUsd: 0.01, minutes: 0.1, turns: 1, timedOut: false };
       const f = fails[prompts.filter((p) => p.includes("· N32 ")).length - 1] ?? [];
       return { ok: true, sessionId: `review-${prompts.length}`, text: "끝", structured: verifyAll(req.prompt, f), tokens: { input: 10, output: 5 }, costUsd: 0.02, minutes: 0.1, turns: 1, timedOut: false };
@@ -123,7 +125,7 @@ describe("스프린트 리뷰 (조각 4 4단계)", () => {
     // N33 분류 뒤에 다시 셈 (「의견 없음」이라 바뀐 것 없음)
     expect(progress[1]).toEqual(expect.objectContaining({ sprint: "SP1", filled: ["P1"], total: 2, open_bugs: 0, verified: [], failed: [] }));
     const end = readEvents(root).events.filter((e) => e.type === "sprint").at(-1);
-    expect(end).toMatchObject({ id: "SP1", action: "end", reason: expect.stringContaining("스프린트 리뷰를 마침") });
+    expect(end).toMatchObject({ id: "SP1", action: "end", reason: expect.stringContaining("회고를 마침") });
     expect(loadState(root).state.sprint).toBeNull();
     // 증거 파일은 git에 올리지 않는다
     expect(git(root, ["status", "--porcelain"]).split("\n").filter((l) => l.trim() && !l.endsWith("events.jsonl"))).toEqual([]);
@@ -158,6 +160,10 @@ describe("스프린트 리뷰 (조각 4 4단계)", () => {
     let r = runLoop({ root, adapter: agent });
     expect(r.reason, r.message).toBe("wait_human");
     answerSprintReview(root);
+    // 완성 조건을 모두 채웠으니 회고 뒤 서비스 완성 승인을 기다린다 (6단계)
+    r = runLoop({ root, adapter: agent });
+    expect(r.reason, r.message).toBe("wait_human");
+    approveService(root);
     r = runLoop({ root, adapter: agent });
     expect(r.reason, r.message).toBe("done");
     expect(stage3Ends(root, "SP2")).toEqual(["N31:pass", "N32:pass", "N33:wait", "N33:pass"]);

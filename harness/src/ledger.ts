@@ -249,6 +249,11 @@ export const EventSchema = z.discriminatedUnion("type", [
     fills: z.array(z.string().regex(/^P\d+$/)).optional(),
     channel: z.enum(["chat", "terminal"]),
   }),
+  /**
+   * 서비스 완성 (조각 4). 완성 조건을 모두 채우고 열린 버그가 없는 스프린트의 회고(N44) 뒤 PO가 승인함.
+   * 그 뒤 4dd run은 「서비스 완성」이라 답하고 돌지 않는다. PO가 제품 목표를 다시 말하면(4dd product) 다시 연다
+   */
+  z.strictObject({ type: z.literal("project_done"), ...Common, sprint: Sprint, filled: z.array(z.string().regex(/^P\d+$/)).min(1), review: Id("RV") }),
   z.strictObject({ type: z.literal("commit"), ...Common, sha: z.string().regex(/^[0-9a-f]{7,40}$/), node: Node, task: Task.nullable() }),
   /** paused: 작업 수 한도로 잠시 멈춤 (그대로 다시 돌리면 됨) · stopped: 사람이 고치고 승인해야 다시 감 · error: 하네스 오류 */
   z.strictObject({ type: z.literal("run_end"), ...Common, run: Id("RUN"), reason: z.enum(["done", "wait_human", "paused", "error", "stopped"]) }),

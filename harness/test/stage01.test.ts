@@ -8,13 +8,14 @@ import { git } from "../src/git.ts";
 import { fixtureDir, initProject } from "../src/init.ts";
 import { seedProduct } from "./product-seed.ts";
 import { classifyAll, verifyAll } from "./verify-helper.ts";
-import { answerSprintReview } from "./review-helper.ts";
+import { answerSprintReview, approveService } from "./review-helper.ts";
 import { appendEvent, nextId, readEvents } from "../src/ledger.ts";
 import { loadNodes } from "../src/nodes.ts";
 import { approveReview, buildReview, rejectReview, tellStory } from "../src/po.ts";
 import { runLoop } from "../src/run.ts";
 import { buildReport, renderReport } from "../src/report.ts";
 import { loadState } from "../src/state.ts";
+import { writeRetroTurn } from "./retro-helper.ts";
 
 const nodes = loadNodes();
 const F = "password-reset";
@@ -53,6 +54,7 @@ function planningAgent(): Adapter & { calls: { node: string; unit: string; sessi
       }
       const done = (extra: Partial<TurnResult> = {}): TurnResult => ({ ok: true, sessionId: req.sessionId ?? `sess-${unit}`, text: "끝", tokens: { input: 10, output: 5 }, costUsd: 0.01, minutes: 0.1, turns: 2, timedOut: false, ...extra });
       if (req.readOnly) return done({ sessionId: `review-${calls.length}`, structured: node === "N32" ? verifyAll(req.prompt) : node === "N33" ? classifyAll(req.prompt) : { pass: true, cause: null, fix_in: null, findings: [] } });
+      if (writeRetroTurn(req)) return done();
       if (node === "N02") put(`specs/${F}/spec.md`, SPEC(req.prompt.includes("### PO의 말") ? "- 없음" : "- 메일을 실제로 보내나요?"));
       if (node === "N03") put(`specs/${F}/${F}.feature`, FEATURE);
       if (node === "N11") put("specs/sprint.md", SPRINT(""));
@@ -135,12 +137,18 @@ describe("각본 PO로 스토리부터 Stage 2 끝까지 (로그인에 두 번�
     expect(r.reason, r.message).toBe("wait_human");
     expect(loadState(root).state.waiting).toMatchObject({ node: "N33", reason: "review" });
     answerSprintReview(root);
+    // 회고(N41~N44) 뒤 완성 조건을 모두 채웠으면 서비스 완성 승인을 기다린다 (조각 4 6단계)
+    r = runLoop({ root, adapter: agent });
+    expect(r.reason, r.message).toBe("wait_human");
+    expect(loadState(root).state.waiting).toMatchObject({ node: "N44", reason: "review" });
+    approveService(root);
     r = runLoop({ root, adapter: agent });
     expect(r.reason, r.message).toBe("done");
+    expect(r.message).toContain("서비스 완성");
     expect(loadState(root).state.done_tasks).toEqual(["T4", "T5"]);
     expect(readFileSync(join(root, `specs/${F}/tasks.md`), "utf8")).toMatch(/- \[x\] T4[\s\S]*- \[x\] T5/);
     const packets = readEvents(root).events.filter((e) => e.type === "packet").map((e) => (e.type === "packet" ? e.boundary : ""));
-    expect(packets).toEqual(["product", "0-1", "1-2"]); // product: 시험 도우미가 넣은 제품 목표
+    expect(packets).toEqual(["product", "0-1", "1-2", "done"]); // product: 시험 도우미가 넣은 제품 목표 · done: 서비스 완성 (조각 4 6단계)
     // 각본 PO의 개입은 사람 개입 수에 넣지 않도록 by: script로 남는다
     const humans = readEvents(root).events.filter((e) => e.type === "human" && e.feature === F);
     expect(humans.every((e) => e.type === "human" && e.by === "script")).toBe(true);
@@ -151,10 +159,10 @@ describe("각본 PO로 스토리부터 Stage 2 끝까지 (로그인에 두 번�
     const r = buildReport(readEvents(root).events, nodes);
     const f = r.features.find((x) => x.feature === F)!;
     expect(f.humansTotal).toBe(0);
-    expect(f.scripted).toBe(4); // 스토리, N04 되돌림, N04 승인, N15 승인
+    expect(f.scripted).toBe(5); // 스토리, N04 되돌림, N04 승인, N15 승인, N44 서비스 완성 승인
     expect(f.n04Rejects).toEqual({ spec_ambiguous: 1 });
-    expect(f.waits.map((w) => `${w.review}:${w.node}`)).toEqual(["RV1:N04", "RV2:N04", "RV3:N15"]);
-    expect(f.stages.map((s) => s.stage)).toEqual([0, 1, 2, 3]); // 3: 스프린트 리뷰의 N32 (조각 4)
+    expect(f.waits.map((w) => `${w.review}:${w.node}`)).toEqual(["RV1:N04", "RV2:N04", "RV3:N15", "RV5:N44"]); // RV4는 스프린트 리뷰(N33, 피드백으로 답함)
+    expect(f.stages.map((s) => s.stage)).toEqual([0, 1, 2, 3, 4]); // 3: 스프린트 리뷰의 N32, 4: 회고 (조각 4)
     expect(f.stages.every((s) => s.tokens > 0 || s.stage === 0)).toBe(true);
     expect(r.totals.humansPerTask).toBe(0);
     expect(renderReport(r)).toContain("## 기능별 (Stage 0·1, 조각 2)");

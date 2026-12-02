@@ -20,6 +20,8 @@ import { DeviceError, deviceDown, deviceSettings, deviceUp } from "./device.ts";
 import { decideNext, firstReviewNode, productTurn, sprintPlanning, sprintTag } from "./route.ts";
 import { demoLivePlatforms, runDemoNode, runFeedbackNode, runSideNode, runVerifyNode, type Stage3Outcome } from "./stage3.ts";
 import { poAnswered } from "./feedback.ts";
+import { appendLearnings, completionLeft, IMPROVEMENTS, parseImprovements, readRetro, writeRetroPacket } from "./retro.ts";
+import { readProduct } from "./product.ts";
 import { loadState, type State } from "./state.ts";
 import { localDay, progressDay, writeProgress, PROGRESS_FILE } from "./progress.ts";
 import { checkProject, type FeatureTrace, type Task } from "./trace.ts";
@@ -56,6 +58,16 @@ export function waitingMessage(s: State): string {
       "  4dd review                                   스프린트 리뷰 페이지를 만들고 아티팩트로 게시한 뒤 4dd review --url <주소>",
       '  4dd feedback --review <RV…> --quote "<PO의 말>" [--fill P3]          PO의 답 (「의견 없음」도 답). 고칠 점이 여럿이면 하나씩',
       '  4dd feedback --review <RV…> --by stakeholder --who <이름> --quote "<말>"   이해관계자의 말 (기다림을 풀지 않음)',
+    ].join("\n");
+  }
+  if (w?.reason === "review" && loadNodes().nodes[w.node]?.approve?.packet === "done") {
+    // 서비스 완성 (조각 4 N44): 완성 조건을 모두 채웠고 열린 버그가 없다. PO가 승인하면 서비스 완성
+    return [
+      `서비스 완성 승인을 기다립니다: ${where} (완성 조건을 모두 채웠고 열린 버그가 없습니다)`,
+      "PO 창구가 할 것:",
+      "  4dd review                                   서비스 완성 검토 페이지를 만들고 아티팩트로 게시한 뒤 4dd review --url <주소>",
+      '  4dd human approve --review <RV…> --quote "<PO의 말>"   서비스 완성',
+      '  4dd human reject --review <RV…> --quote "<PO의 말>"    아직 아님: 스프린트를 닫고 다음 스프린트의 스토리를 기다림',
     ].join("\n");
   }
   if (w?.reason === "review") {
@@ -201,6 +213,25 @@ export function unapprovedDrift(root: string, config: Config, nodes: NodeSet, no
   return [...d.changed, ...d.added, ...d.removed].filter((f) => !matchesAny(f, writes));
 }
 
+/** 서비스 완성 뒤의 답 (조각 4) */
+function doneMessage(root: string): string {
+  const { events } = readEvents(root);
+  const done = events.filter((e): e is Extract<LedgerEvent, { type: "project_done" }> => e.type === "project_done").at(-1);
+  const goal = readProduct(root)?.goal;
+  return `서비스 완성: ${done ? `${done.sprint} 스프린트에서 완성 조건 ${done.filled.join(", ")}를 모두 채웠고 PO가 승인했습니다 (${done.review})` : "PO가 승인했습니다"}${goal ? `. 제품 목표: ${goal.replace(/[.。]\s*$/, "")}` : ""}. 더 돌지 않습니다. 새로 바라는 것은 4dd product로 제품 목표와 완성 조건부터 다시 정합니다`;
+}
+
+/** 할 일이 없을 때의 답. 제품 목표가 있으면 서비스 완성까지 남은 것과 PO가 할 일을 함께 (조각 4) */
+function noWorkMessage(root: string, state: State, events: LedgerEvent[]): string {
+  const base = "남은 작업이 없습니다. Stage 2 끝 (새 스토리는 4dd story로 받습니다)";
+  const queued = [...state.stories, ...state.approved, ...state.sprint_features];
+  const left = completionLeft(root, events, queued);
+  const lastEnd = events.filter((e): e is Extract<LedgerEvent, { type: "sprint" }> => e.type === "sprint" && e.action === "end").at(-1);
+  const deferred = lastEnd?.reason?.startsWith("PO가 서비스 완성을 미룸") ? ["PO가 서비스 완성을 미뤘습니다. 바라는 것을 4dd story로 넘기면 다음 스프린트로 이어 갑니다"] : [];
+  if (!left.length && !deferred.length) return base;
+  return [`${base}. 서비스 완성 전입니다:`, ...[...left, ...deferred].map((x) => `- ${x}`), ...(left.length ? ["다음 스프린트에 할 스토리가 없습니다. PO가 바라는 것을 4dd story로 넘기면 이어 갑니다"] : [])].join("\n");
+}
+
 /** 던지는 대신 Error를 돌려준다 (루프가 멈출 이유로 쓴다) */
 function attempt<T>(fn: () => T): T | Error {
   try {
@@ -222,6 +253,7 @@ export function runLoop(opts: RunOptions): RunOutcome {
   const maxSteps = opts.maxSteps ?? 200;
 
   let state = loadState(root).state;
+  if (state.project_done && state.product !== "asked" && !state.sprint) return { reason: "done", message: doneMessage(root), run: null };
   if (state.status === "waiting_human") return { reason: "wait_human", message: waitingMessage(state), run: null };
   if (state.status === "stopped") return { reason: "stopped", message: "중단된 상태입니다. 원인을 고친 뒤 4dd human approve로 다시 시작합니다", run: null };
 
@@ -307,6 +339,7 @@ export function runLoop(opts: RunOptions): RunOutcome {
       log(`${id} 스프린트를 열었습니다: ${state.approved.join(", ")}`);
       continue;
     }
+    if (step.kind === "complete") return finish("done", doneMessage(root));
     if (step.kind === "end_sprint") {
       if (state.sprint) appendEvent(root, H, { type: "sprint", id: state.sprint, action: "end", reason: step.reason });
       log(`${state.sprint} 스프린트를 닫았습니다: ${step.reason}`);
@@ -323,7 +356,7 @@ export function runLoop(opts: RunOptions): RunOutcome {
       }
       // 스프린트의 백로그를 모두 끝냈다: 스프린트 리뷰(Stage 3)를 시작한다. 리뷰 노드가 없으면 스프린트를 닫고,
       // 줄에 선 스토리가 있으면 그 Stage 0으로 이어 간다 (조각 4)
-      if (!state.sprint || !state.sprint_planned) return finish("done", "남은 작업이 없습니다. Stage 2 끝 (새 스토리는 4dd story로 받습니다)");
+      if (!state.sprint || !state.sprint_planned) return finish("done", noWorkMessage(root, state, events));
       const first = firstReviewNode(nodes, hold);
       if (!first) {
         appendEvent(root, H, { type: "sprint", id: state.sprint, action: "end", reason: "백로그를 모두 끝냄" });
@@ -383,7 +416,7 @@ export function runLoop(opts: RunOptions): RunOutcome {
     let cause: Cause | undefined;
     let stop: string | undefined;
     let summary: string;
-    if (!task && node.stage >= 3) {
+    if (!task && node.stage >= 3 && node.actor !== "worker") {
       // 스프린트 리뷰 (조각 4): N31 시연, N31F 나란히 비교, N32 검증과 진행도, N33 스프린트 리뷰 페이지와 피드백 분류
       let r: Stage3Outcome;
       if (node.answer === "feedback") {
@@ -416,6 +449,8 @@ export function runLoop(opts: RunOptions): RunOutcome {
       ({ runId, passed, cause, stop, summary } = r);
       log(`${nodeId} ${unit} ${passed ? "통과" : stop ? "멈춤" : `실패${cause ? ` (${cause})` : ""}`}${r.turn ? ` · ${r.turn.minutes}분${r.turn.costUsd !== undefined ? ` · $${r.turn.costUsd.toFixed(3)}` : ""}` : ""}`);
     } else if (node.actor === "worker") {
+      // 회고 (조각 4 Stage 4): 회고 세션이 읽을 회고 패킷을 원장으로 먼저 만든다 (이미 있으면 그대로)
+      if (!task && node.stage === 4 && state.sprint) writeRetroPacket(root, events, nodes, state.sprint);
       const r = runSessionNode({ root, config, nodes, nodeId, task, feature: nodeFeature, adapter });
       ({ runId, passed, cause, stop, summary } = r);
       const t = r.turn;
@@ -436,6 +471,11 @@ export function runLoop(opts: RunOptions): RunOutcome {
     if (stop) {
       needHuman(root, nodes, runId, nodeId, "env");
       return finish("wait_human", `${summary}\n${waitingMessage(loadState(root).state)}`);
+    }
+    if (passed && !task && state.sprint && node.gate?.checks?.includes("learnings_append_only")) {
+      // N44 (조각 4): 관문을 통과한 개선 항목을 학습 후보로만 더한다 (세션은 .4dd/를 쓰지 못함). 노드 커밋에 함께 들어간다
+      const added = appendLearnings(root, H, state.sprint, parseImprovements(readRetro(root, state.sprint)?.get(IMPROVEMENTS)).items);
+      if (added.length) log(`${nodeId} 개선 항목을 학습 후보로 더했습니다: ${added.join(", ")} (.4dd/learnings.yaml)`);
     }
     if (passed) {
       // 커밋이 막히면(pre-commit이 잠금 위반을 찾음) 하네스가 모르는 변경이 섞인 것이다. 멈추고 사람에게 알린다.

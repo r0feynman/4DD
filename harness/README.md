@@ -50,7 +50,7 @@
 
 ### 조각 4 ([명세](../docs/harness-slice4.md))
 
-명세 승인 (2026-11-30). 5단계까지 마쳤습니다.
+명세 승인 (2026-11-30). 6단계까지 마쳤습니다.
 
 | 단계 | 내용 | 상태 |
 |---|---|---|
@@ -59,7 +59,7 @@
 | 3 | N2D 진행 요약 | 끝 (반복 노드 `repeat`, `.4dd/progress.md`와 `4dd progress`, 실행이 멈출 때마다와 그날 처음 끝난 작업 뒤, 맨 위 「PO에게 전할 말」 세 줄, 창구 스킬) |
 | 4 | Stage 3: N31 시연, N31F, N32 리뷰 세션과 진행도 | 끝 (스프린트 백로그를 끝내면 Stage 3, N31 시연과 마지막 N28 재사용, N31F 나란히 비교 이미지, N32 리뷰 세션 판정과 관문 `verify_complete`, 원장 `progress`, `.4dd/sprint/<SP>/`) |
 | 5 | N33 스프린트 리뷰 페이지, `4dd feedback`, 피드백 분류, 다음 스프린트의 스토리 | 끝 (`answer: feedback`, 스프린트 리뷰 페이지, `4dd feedback`과 `--fill`, 원장 `feedback`과 넓힌 `classify`, 분류 세션과 관문 `feedback_classified`, 새 요구는 새 기능·화면 수정과 버그는 다시 연 기능, `specs/backlog.md`, 관문 `bug_scenario`와 다시 연 기능의 `requirements_kept`, N33 뒤 진행도) |
-| 6 | Stage 4: 회고 패킷, 회고 세션, 학습 후보, 서비스 완성 | 계획 |
+| 6 | Stage 4: 회고 패킷, 회고 세션, 학습 후보, 서비스 완성 | 끝 (N41~N44 회고 세션 `session: stage`, 회고 패킷 `.4dd/sprint/<SP>/retro-packet.md`, 관문 `retro_evidence`·`learnings_append_only`, 학습 후보는 하네스가 더함, 서비스 완성 검토 페이지와 패킷 `done`·원장 `project_done`, `4dd report --sprint`·`4dd sprint`, 보류한 버그는 `4dd story`로 다시 받음) |
 | 7 | 검토 페이지의 승인 버튼과 댓글, `po` 설정 | 계획 |
 | 8 | 시험 세트와 `4dd replay` | 계획 |
 | 9 | Claude 실제 실행 (스프린트 두 바퀴) | 계획 |
@@ -101,6 +101,7 @@ src/figma.ts                Figma 연결 확인 (4dd figma check --agent, 조각
 src/visual.ts               화면 비교: 찍은 화면과 고정한 프레임 이미지 (N26F, 조각 3)
 src/review.ts               검토 페이지 HTML (N04 스펙·시나리오, N15 목표·백로그·설계, N00 제품 목표, N33 스프린트 리뷰)
 src/feedback.ts             스프린트 리뷰 피드백: 분류 형식과 관문, 다음 스프린트의 스토리, 다시 연 기능 (N33, 조각 4)
+src/retro.ts                회고: 스프린트의 기록과 지표, 회고 패킷, 회고·개선 항목 관문, 학습 후보, 서비스 완성까지 남은 것 (N41~N44, 조각 4)
 nodes/nodes.yaml            노드 정의의 원본 (Stage 2)
 nodes/instructions/         작업 세션과 리뷰 세션이 받는 노드 지시문
 skills/4dd-po/              PO 창구 스킬 원본 (4dd init이 프로젝트의 .claude/skills/로 넣음)

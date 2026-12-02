@@ -42,6 +42,8 @@ export const CONTEXT_ITEMS = [
   "demo",
   // 조각 4: 스프린트 리뷰 피드백 (N33 분류 세션이 나눌 PO·이해관계자의 말과 프로젝트의 기능 목록)
   "feedback",
+  // 조각 4: 회고 (N41~N44). 하네스가 원장으로 뽑은 회고 패킷과 지금까지 쓴 회고
+  "retro_packet", "retro",
 ] as const;
 export const GATE_CHECKS = [
   "scenario_files_exist", "new_tests", "test_count_kept", "tdd_order", "no_new_skips", "locked_unchanged",
@@ -55,11 +57,13 @@ export const GATE_CHECKS = [
   "demo_complete", "verify_complete",
   // 조각 4 (N33: 피드백마다 분류가 있나 · 버그로 다시 연 기능의 N03이 그 잘못을 잡는 시나리오를 더했나)
   "feedback_classified", "bug_scenario",
+  // 조각 4 (Stage 4 회고: 줄마다 근거 ID가 원장에 있나 · 개선 항목이 후보로만 더해지고 이미 있는 학습 항목을 고치지 않았나)
+  "retro_evidence", "learnings_append_only",
 ] as const;
 /** 검토 페이지에 넣을 수 있는 것 (조각 2) */
-export const REVIEW_ITEMS = ["story", "spec", "scenarios", "sprint", "design", "tasks", "review_results", "states", "frames", "design_system", "product"] as const;
-/** 스테이지 패킷의 경계. product: 제품 목표와 완성 조건 (N00, 조각 4) */
-export const PACKETS = ["0-1", "1-2", "product"] as const;
+export const REVIEW_ITEMS = ["story", "spec", "scenarios", "sprint", "design", "tasks", "review_results", "states", "frames", "design_system", "product", "retro"] as const;
+/** 스테이지 패킷의 경계. product: 제품 목표와 완성 조건 (N00, 조각 4) · done: 서비스 완성 (N44, 조각 4) */
+export const PACKETS = ["0-1", "1-2", "product", "done"] as const;
 export type Packet = (typeof PACKETS)[number];
 
 const NodeId = z.string().regex(NODE_ID, "노드 ID 꼴(N21, N26F …)이 아닙니다");
@@ -102,6 +106,8 @@ const GateSchema = z
     platforms: z.array(z.enum(["android", "web"])).min(1).optional(),
     /** 기계 검사를 통과한 뒤 리뷰 세션(L1)이 판정한다. 값은 리뷰 지시문 경로 (조각 2: N13, N14) */
     review: z.string().min(1).optional(),
+    /** retro_evidence가 볼 회고 칸 (조각 4: N41은 잘된 점·아쉬운 점, N42는 스펙과 화면 품질까지 …) */
+    sections: z.array(z.string().min(1)).min(1).optional(),
   })
   .refine((g) => !g.run || g.expect, { message: "명령(run)이 있으면 expect(pass·fail)도 있어야 합니다" })
   .refine((g) => g.run || g.checks?.length || g.review, { message: "관문에는 명령, 검사, 리뷰 가운데 하나는 있어야 합니다" });
@@ -109,8 +115,11 @@ const GateSchema = z
 const ApproveSchema = z.strictObject({
   /** 승인되면 남기는 스테이지 패킷의 경계 */
   packet: z.enum(PACKETS),
-  /** 승인하기 전에 채워야 하는 것 */
-  requires: z.array(z.enum(["no_open_questions"])).default([]),
+  /**
+   * 승인하기 전에 채워야 하는 것. no_open_questions: 물을 것이 남지 않음 ·
+   * service_complete: 그 스프린트의 마지막 진행도가 완성 조건을 모두 채웠고 열린 버그가 없음 (N44, 조각 4)
+   */
+  requires: z.array(z.enum(["no_open_questions", "service_complete"])).default([]),
 });
 
 const NodeSchema = z.strictObject({
@@ -272,6 +281,8 @@ export function parseNodes(text: string, dir: string): NodeSet {
     }
     if (n.next && !exists(n.next)) problems.push(`${id}: next ${n.next}는 정의되지 않은 노드입니다`);
     if (n.gate?.already_met && !exists(n.gate.already_met)) problems.push(`${id}: already_met ${n.gate.already_met}는 정의되지 않은 노드입니다`);
+    if (n.gate?.checks?.includes("retro_evidence") && !n.gate.sections?.length) problems.push(`${id}: retro_evidence 검사에는 볼 회고 칸(sections)이 있어야 합니다`);
+    if (n.gate?.sections && !n.gate.checks?.includes("retro_evidence")) problems.push(`${id}: sections는 retro_evidence 검사에만 씁니다`);
 
     const seen = new Set<string>();
     for (const r of n.on_fail) {

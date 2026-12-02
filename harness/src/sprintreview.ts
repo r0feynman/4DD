@@ -269,6 +269,20 @@ export function countProgress(root: string, events: LedgerEvent[], verdicts: Ver
   };
 }
 
+/** 이 스프린트의 마지막 진행도 (N32 뒤, N33 분류 뒤에 다시 셈) */
+export function sprintProgress(events: LedgerEvent[], sprint: string): Extract<LedgerEvent, { type: "progress" }> | undefined {
+  return events.filter((e): e is Extract<LedgerEvent, { type: "progress" }> => e.type === "progress" && e.sprint === sprint).at(-1);
+}
+
+/**
+ * 서비스 완성을 PO에게 물을 수 있나 (조각 4, N44): 이 스프린트의 마지막 진행도가 완성 조건을 모두 채웠고 열린 버그가 없음.
+ * 완성 조건이 하나도 없으면(제품 목표 없음) 묻지 않는다
+ */
+export function serviceComplete(events: LedgerEvent[], sprint: string): boolean {
+  const p = sprintProgress(events, sprint);
+  return !!p && p.total > 0 && p.filled.length >= p.total && p.open_bugs === 0;
+}
+
 /** 마지막 진행도 (원장) */
 export function lastProgress(events: LedgerEvent[]): Extract<LedgerEvent, { type: "progress" }> | undefined {
   return events.filter((e): e is Extract<LedgerEvent, { type: "progress" }> => e.type === "progress").at(-1);

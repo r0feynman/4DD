@@ -9,7 +9,7 @@ import { DIR, readEvents, type LedgerEvent } from "./ledger.ts";
 
 export const STATE_FILE = "state.json";
 /** 접는 규칙이 바뀌면 올린다. 그러면 저장된 state.json을 버리고 원장에서 다시 만든다 (3: 리뷰 세션을 작업 세션으로 쓰지 않음, 4: 스프린트, 5: 제품 목표, 6: 스프린트 리뷰 피드백) */
-export const STATE_SCHEMA_VERSION = 6;
+export const STATE_SCHEMA_VERSION = 7;
 export const statePath = (root: string) => join(root, DIR, STATE_FILE);
 
 export type Status = "idle" | "running" | "waiting_human" | "done" | "stopped";
@@ -49,6 +49,8 @@ export interface State {
    * (스토리의 Stage 0보다 먼저 N00을 돈다) · approved: N00 승인(패킷 product)을 받음
    */
   product: "none" | "asked" | "approved";
+  /** 서비스 완성 (조각 4): N44에서 PO가 승인함. PO가 제품 목표를 다시 말하면(4dd product) 풀린다 */
+  project_done: boolean;
   /** 지금 작업에서 노드별 연속 실패 수. 통과하면 0 */
   fails: Record<string, number>;
   /** 지금 작업의 되돌림 총합 */
@@ -83,6 +85,7 @@ export function initialState(): State {
     sprint_features: [],
     sprint_planned: false,
     product: "none",
+    project_done: false,
     fails: {},
     task_backtracks: 0,
     waiting: null,
@@ -259,6 +262,7 @@ export function reduce(prev: State, e: LedgerEvent): State {
         // 제품 목표를 받음 (조각 4): 지금 하던 작업·스프린트가 끝나면 스토리의 Stage 0보다 먼저 N00을 돈다.
         // N00이 검토를 기다리던 중에 새로 말하면 그 대기를 풀고 새 말로 다시 쓴다
         s.product = "asked";
+        s.project_done = false;
         if (s.waiting?.node === e.node) {
           s.waiting = null;
           s.status = "idle";
@@ -315,6 +319,9 @@ export function reduce(prev: State, e: LedgerEvent): State {
       else if (e.reason === "wait_human") s.status = "waiting_human";
       else if (e.reason === "paused") s.status = "idle";
       else s.status = "stopped";
+      break;
+    case "project_done":
+      s.project_done = true;
       break;
     case "hook_run":
     case "commit":

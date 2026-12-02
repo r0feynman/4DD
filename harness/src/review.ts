@@ -13,7 +13,8 @@ import type { NodeDef } from "./nodes.ts";
 import { DESIGN_SECTIONS, featureFiles, featurePath, listItems, openQuestions, readSprint, readText, sections, type FileHash } from "./plan.ts";
 import { checkFeatureDir, parseSpec, parseTasks, scenariosForTask } from "./trace.ts";
 import { allRequirements, conditionLinks, hasProduct, NO_CONDITION, readProduct, requirementTags, stripTags } from "./product.ts";
-import { latestVerdicts, poFills, readDemo, readSide, readVerify, type DemoItem } from "./sprintreview.ts";
+import { latestVerdicts, poFills, readDemo, readSide, readVerify, sprintProgress, type DemoItem } from "./sprintreview.ts";
+import { IMPROVEMENTS, parseImprovements, readRetro, RETRO_SECTIONS, sprintOrder } from "./retro.ts";
 
 export interface ReviewPageInput {
   root: string;
@@ -407,6 +408,56 @@ ${poWaiting.length ? `<section class="ask"><h2>PO가 확인할 완성 조건 ${p
 <section class="how"><h2>답하는 법</h2><p>채팅에 고칠 점, 새로 바라는 것, 잘못 동작하는 것을 그대로 적어 주세요. 여럿이면 한 번에 적어도 됩니다. 할 말이 없으면 <b>「의견 없음」</b>이라고 적어 주세요. 다른 분의 의견을 전하실 때는 누구의 말인지 함께 적어 주세요.</p><p>적어 주신 말은 에이전트가 새 요구, 화면 수정, 버그, 의견으로 나눠 다음 스프린트의 스토리로 만듭니다. 다시 적으실 필요는 없고, 다음 스프린트의 검토 페이지에서 승인하거나 보류하시면 됩니다.</p></section>`;
 }
 
+/**
+ * 서비스 완성 검토 페이지 (N44, 조각 4): 완성 조건을 모두 채웠고 열린 버그가 없을 때만 만든다.
+ * 제품 목표, 완성 조건마다 채운 근거, 지나온 스프린트, 이번 회고와 개선 후보. PO가 승인하면 개발을 멈춘다
+ */
+function doneBody(root: string, sprint: string, events: LedgerEvent[]): string {
+  const product = readProduct(root);
+  const conds = product?.conditions ?? [];
+  const p = sprintProgress(events, sprint);
+  const latest = latestVerdicts(events);
+  const links = conditionLinks(root);
+  const fills = new Set(poFills(events));
+  const sprints = sprintOrder(events);
+  const filled = new Set(p?.filled ?? []);
+  const reqChip = (r: string) => `<span class="id id-R ${latest.get(r) === true ? "v-ok" : latest.get(r) === false ? "v-no" : "v-none"}">${esc(r)}${latest.get(r) === true ? " ✓" : latest.get(r) === false ? " ✗" : ""}</span>`;
+  const condCards = conds
+    .map((c) => {
+      const rs = [...links].filter(([, ps]) => ps.includes(c.id)).map(([r]) => r).sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)));
+      const ok = filled.has(c.id);
+      const foot = c.method === "PO" ? (fills.has(c.id) ? "PO가 스프린트 리뷰에서 「채움」이라고 했습니다" : "PO 확인을 기다림") : `이어진 요구사항 ${rs.map(reqChip).join("")}`;
+      return `<article class="card cond ${c.method === "PO" ? "by-po" : "by-req"} st-${ok ? "ok" : "no"}" data-card="${esc(c.id)}"><header>${idChip(c.id)}<span class="method">${c.method === "PO" ? "PO가 확인" : "요구사항으로 확인"}</span><span class="state">${ok ? "채움" : "못 채움"}</span></header><p>${esc(c.text)}</p><footer>${foot}</footer></article>`;
+    })
+    .join("");
+  const dots = conds.map((c) => `<i class="${filled.has(c.id) ? "on" : ""}" title="${esc(c.id)}"></i>`).join("");
+  const lane = sprints
+    .map((id, i) => {
+      const sp = sprintProgress(events, id);
+      return `${i ? '<span class="arrow" aria-hidden="true">→</span>' : ""}<article class="card"><header><b>${esc(id)}</b></header><p>${sp ? `완성 조건 ${sp.filled.length} / ${sp.total}` : "진행도 없음"}</p></article>`;
+    })
+    .join("");
+  const retro = readRetro(root, sprint);
+  const evid = (s: string) => esc(s).replace(/\b((?:NR|GR|HR|HU|FB|RV|PK)\d+)\b/g, '<span class="id id-none">$1</span>').replace(/\b([RSTP])(\d+)\b/g, '<span class="id id-$1">$1$2</span>');
+  const retroBlocks = RETRO_SECTIONS.filter((x) => x !== IMPROVEMENTS)
+    .map((name) => {
+      const items = listItems(retro?.get(name));
+      return `<div class="card"><h3>${esc(name)}</h3><ul class="reqs">${items.map((l) => `<li>${evid(l)}</li>`).join("") || '<li class="muted">없음</li>'}</ul></div>`;
+    })
+    .join("");
+  const imp = parseImprovements(retro?.get(IMPROVEMENTS));
+  const impCards = imp.items.map((i) => `<article class="card"><header><span class="chip">${esc(i.kind)}</span><span class="chip">지표 ${esc(i.metric)}</span></header><p>${esc(i.change)}</p><footer>근거 ${i.evidence.map((x) => `<span class="id id-none">${esc(x)}</span>`).join("")}</footer></article>`).join("");
+  return `
+<section class="goal"><span class="k">제품 목표</span><p>${esc(product?.goal ?? "")}</p></section>
+<section class="stats"><div><b>${filled.size} / ${conds.length}</b><span>완성 조건을 채움</span><span class="dots">${dots}</span></div><div><b>${p?.open_bugs ?? 0}</b><span>열린 버그</span></div><div><b>${sprints.length}</b><span>스프린트</span></div></section>
+<section class="ask"><h2>서비스를 완성할까요?</h2><p>완성 조건을 모두 채웠고 열린 버그가 없습니다. 승인하시면 개발을 멈추고 서비스 완성으로 남깁니다. 아직이라고 보시면 무엇이 남았는지 적어 주세요. 다음 스프린트의 스토리로 이어 갑니다.</p></section>
+<section><h2>완성 조건 ${conds.length}개</h2><div class="grid">${condCards}</div></section>
+<section><h2>지나온 스프린트</h2><div class="lane">${lane}</div></section>
+<section><h2>${esc(sprint)} 회고</h2><p class="muted">회고 세션이 하네스가 뽑은 기록(회고 패킷)으로 쓴 것입니다. 회색 칩은 근거 기록의 ID입니다.</p><div class="two">${retroBlocks}</div></section>
+<section><h2>개선 후보 ${imp.items.length}개</h2><p class="muted">하네스를 고칠 후보로만 쌓였습니다. 시험을 거친 뒤에만 규칙이 됩니다 (개발 세션은 읽지 않음).</p><div class="grid">${impCards || '<p class="muted">이번 회고의 개선 후보가 없습니다.</p>'}</div></section>
+<section class="how"><h2>답하는 법</h2><p>채팅에 <b>「승인」</b>이라고 적어 주시면 서비스 완성입니다. 아직이면 남은 것을 그대로 적어 주세요.</p></section>`;
+}
+
 const CSS = `
 :root { --bg:#f6f7f9; --surface:#fff; --fg:#17202b; --muted:#5b6675; --line:#dde2e8; --accent:#2f5fb3; --human:#9a5b00; --human-bg:#fbefdc; --ok:#1f7a4d; --warn:#b3261e; --R:#2f5fb3; --S:#1f7a4d; --T:#b35c00; --P:#6b47b8; color-scheme: light dark; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --bg:#11161d; --surface:#19212b; --fg:#e7edf4; --muted:#9aa7b6; --line:#2c3846; --accent:#7ea6f0; --human:#f2b55c; --human-bg:#3a2a12; --ok:#5fc795; --warn:#ff8a80; --R:#7ea6f0; --S:#5fc795; --T:#f0a35c; --P:#b79cf2; } }
@@ -472,11 +523,15 @@ export function renderReviewPage(input: ReviewPageInput): string {
   const { root, node, feature, id, hash, files, events } = input;
   // 스프린트 리뷰 페이지 (N33, 조각 4): 승인이 아니라 PO의 답을 받는 페이지
   const isSprintReview = !!node.answer && !!input.sprint;
-  const isProduct = !isSprintReview && (node.approve?.packet === "product" || feature === null);
-  const name = input.sprint ? `${input.sprint} 스프린트` : feature === null ? "제품 목표" : featureTitle(root, feature);
+  // 서비스 완성 검토 (N44, 조각 4)
+  const isDone = node.approve?.packet === "done" && !!input.sprint;
+  const isProduct = !isSprintReview && !isDone && (node.approve?.packet === "product" || feature === null);
+  const name = isDone ? "서비스 완성" : input.sprint ? `${input.sprint} 스프린트` : feature === null ? "제품 목표" : featureTitle(root, feature);
   const title = `${name} ${isSprintReview ? "리뷰" : "검토"}`;
   const isPlan = node.approve?.packet === "1-2";
-  const body = isSprintReview
+  const body = isDone
+    ? doneBody(root, input.sprint!, events)
+    : isSprintReview
     ? sprintReviewBody(root, input.sprint!, input.features ?? [], events)
     : isProduct
       ? productBody(root, events)
@@ -498,7 +553,7 @@ export function renderReviewPage(input: ReviewPageInput): string {
 </head>
 <body>
 <div class="wrap">
-<div class="meta"><span>${isSprintReview ? "Stage 3 · N33 스프린트 리뷰 (피드백)" : isProduct ? "Stage 0 · N00 제품 목표와 완성 조건 승인" : isPlan ? "Stage 1 · N15 목표와 백로그 승인" : "Stage 0 · N04 스펙과 시나리오 승인"}</span><span>검토 ${esc(id)}</span><span>해시 ${esc(hash.slice(0, 8))}</span></div>
+<div class="meta"><span>${isDone ? `Stage 4 · N44 서비스 완성 승인 (${esc(input.sprint!)} 회고 뒤)` : isSprintReview ? "Stage 3 · N33 스프린트 리뷰 (피드백)" : isProduct ? "Stage 0 · N00 제품 목표와 완성 조건 승인" : isPlan ? "Stage 1 · N15 목표와 백로그 승인" : "Stage 0 · N04 스펙과 시나리오 승인"}</span><span>검토 ${esc(id)}</span><span>해시 ${esc(hash.slice(0, 8))}</span></div>
 <h1>${esc(isSprintReview ? `${name} 리뷰` : name)}</h1>
 ${body}
 ${sources}

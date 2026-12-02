@@ -20,7 +20,9 @@ import { allowedCauses, approvalNode, getNode, isProductNode, loadNodes, type Ca
 import { combinedHash, featureIds, featureOfTask, featurePath, hashFiles, openQuestions, readText, reviewFilesFor, sha256, SPRINT_FILE, type StoryType } from "./plan.ts";
 import { featureTitle, renderReviewPage } from "./review.ts";
 import { PRODUCT_FILE, hasProduct, readProduct } from "./product.ts";
-import { demoFile, sideFile, verifyFile } from "./sprintreview.ts";
+import { demoFile, openBugs, serviceComplete, sideFile, sprintProgress, verifyFile } from "./sprintreview.ts";
+import { retroFile } from "./retro.ts";
+import { reopening } from "./feedback.ts";
 import { sprintTag } from "./route.ts";
 import { loadState, type State } from "./state.ts";
 import { parseTasks } from "./trace.ts";
@@ -125,10 +127,16 @@ export function tellStory(root: string, feature: string, text: string, who: Spea
   const { state } = loadState(root);
   // 조각 4: 제품 목표가 없으면 먼저 받는다 (4dd product가 N00을 시작함)
   if (state.product === "none" && !hasProduct(root)) throw new PoError(`제품 목표가 아직 없습니다 (${PRODUCT_FILE}). 먼저 PO가 만들 서비스를 4dd product "<PO의 말>"로 넘깁니다`);
+  // 조각 4: 서비스 완성 뒤에는 스토리를 받지 않는다. 새로 바라는 것은 제품 목표와 완성 조건부터 다시 정한다
+  if (state.project_done) throw new PoError(`서비스를 완성했습니다. 새로 바라는 것은 4dd product "<PO의 말>"로 제품 목표와 완성 조건부터 다시 정합니다`);
   // 다시 받는 스토리: N01이 기다리는 Stage 0의 기능, 또는 스프린트의 N12가 준비 안 됨으로 멈춘 기능
   const waitingN12 = state.status === "waiting_human" && state.waiting?.node === "N12" && state.sprint_features.includes(feature);
   const retell = (state.status === "waiting_human" && state.waiting?.node === "N01" && state.planning === feature) || waitingN12;
-  if (!retell) {
+  // 조각 4: 스프린트 리뷰가 다시 연 기능(화면 수정·버그)을 PO가 N04에서 보류했으면, 같은 기능 이름의 스토리로 다시 받는다 (열린 버그가 완성을 막지 않게)
+  const { events: before } = readEvents(root);
+  const queued = state.stories.includes(feature) || state.approved.includes(feature) || state.sprint_features.includes(feature);
+  const retake = !retell && !queued && !!reopening(before, feature);
+  if (!retell && !retake) {
     // 조각 4: 스토리는 여러 개를 줄 세워 받는다. 지금 도는 일(다른 기능의 Stage 0, 스프린트)을 건드리지 않고, 차례가 오면 Stage 0을 돈다
     if (state.stories.includes(feature) || state.approved.includes(feature) || state.sprint_features.includes(feature)) throw new PoError(`이미 받은 스토리입니다: ${feature}`);
     if (readText(root, featurePath(feature, "spec.md")) !== null) throw new PoError(`이미 있는 기능입니다: specs/${feature}/. 새 기능 이름을 정합니다`);
@@ -141,7 +149,11 @@ export function tellStory(root: string, feature: string, text: string, who: Spea
   if (who.type && projectType !== "feature" && who.type !== projectType) throw new PoError(`이 프로젝트의 작업 유형은 ${projectType}입니다. 기능마다 유형을 정하려면 4dd.config.yaml의 work_type이 feature여야 합니다`);
   const typeLine = projectType === "feature" ? `작업 유형: ${who.type ?? "backend"}\n\n` : "";
   mkdirSync(join(root, "specs", feature), { recursive: true });
-  writeFileSync(join(root, featurePath(feature, "story.md")), `# 스토리: ${feature} (${id})\n\n${typeLine}${text.trim()}\n`);
+  if (retake) {
+    // 다시 받은 스토리: 다시 연 스토리 아래에 덧붙인다 (기능 폴더와 작업 유형은 그대로)
+    const prev = readText(root, featurePath(feature, "story.md")) ?? `# 스토리: ${feature}\n`;
+    writeFileSync(join(root, featurePath(feature, "story.md")), `${prev.trimEnd()}\n\n## 다시 받은 스토리 (${id})\n${text.trim()}\n`);
+  } else writeFileSync(join(root, featurePath(feature, "story.md")), `# 스토리: ${feature} (${id})\n\n${typeLine}${text.trim()}\n`);
   const hash = saveText(root, id, text);
   appendEvent(root, H, { type: "node_start", id: runId, node: "N01", task: null, feature, session: null });
   appendEvent(root, H, { type: "node_end", id: runId, node: "N01", task: null, feature, result: "pass", minutes: 0 });
@@ -181,7 +193,12 @@ export function buildReview(root: string, env: NodeJS.ProcessEnv = process.env):
   const id = nextId(events, "RV");
   const features = w.features ?? (w.feature ? [w.feature] : []);
   // 제품 목표의 검토(N00)는 product.md 하나를 보여 주고 고정한다 (조각 4). 스프린트 리뷰(N33)는 완성 조건, 기능의 스펙, 시연·판정 결과
-  const review = node.answer && w.sprint ? [PRODUCT_FILE, ...features.map((f) => featurePath(f, "spec.md")), demoFile(w.sprint), verifyFile(w.sprint), ...(existsSync(join(root, sideFile(w.sprint))) ? [sideFile(w.sprint)] : [])] : null;
+  const done = node.approve?.packet === "done" && !!w.sprint;
+  const review = node.answer && w.sprint
+    ? [PRODUCT_FILE, ...features.map((f) => featurePath(f, "spec.md")), demoFile(w.sprint), verifyFile(w.sprint), ...(existsSync(join(root, sideFile(w.sprint))) ? [sideFile(w.sprint)] : [])]
+    : done
+      ? [PRODUCT_FILE, retroFile(w.sprint!)]
+      : null;
   const files = hashFiles(root, review ?? (w.feature === null ? [PRODUCT_FILE] : features.flatMap((f) => reviewFilesFor(root, f, node.review ?? []))));
   const hash = combinedHash(files);
   const html = renderReviewPage({ root, node, feature: w.feature, features, sprint: w.sprint, id, hash, files, events });
@@ -189,7 +206,7 @@ export function buildReview(root: string, env: NodeJS.ProcessEnv = process.env):
   const file = `${REVIEW_DIR}/${id}.html`;
   writeFileSync(join(root, file), html, "utf8");
   appendEvent(root, nodes.version, { type: "review", id, action: "built", node: w.node, task: w.task, ...(w.feature ? { feature: w.feature } : {}), ...(w.sprint ? { sprint: w.sprint, features } : {}), files, hash });
-  const title = node.answer && w.sprint ? `${w.sprint} 스프린트 리뷰` : w.sprint ? `${w.sprint} 스프린트 검토` : w.feature ? `${featureTitle(root, w.feature)} 검토` : "제품 목표 검토";
+  const title = node.answer && w.sprint ? `${w.sprint} 스프린트 리뷰` : done ? "서비스 완성 검토" : w.sprint ? `${w.sprint} 스프린트 검토` : w.feature ? `${featureTitle(root, w.feature)} 검토` : "제품 목표 검토";
   return { id, node: w.node, feature: w.feature, file, title, hash };
 }
 
@@ -249,6 +266,20 @@ export function approveReview(root: string, reviewId: string, quote: string, who
   }
   const { events } = readEvents(root);
   const id = nextId(events, "HU");
+  if (def.approve?.packet === "done" && sprint) {
+    // 서비스 완성 (조각 4 N44): 그 스프린트의 진행도가 완성 조건을 모두 채웠고 열린 버그가 없어야 한다
+    if (!serviceComplete(events, sprint) || openBugs(events).length) throw new PoError(`${sprint} 스프린트는 완성 조건을 모두 채우지 못했거나 열린 버그가 있어 서비스 완성을 승인할 수 없습니다`);
+    const filled = sprintProgress(events, sprint)!.filled;
+    const hash = saveText(root, id, quote);
+    appendEvent(root, H, { type: "human", id, node, task: null, kind: "approve", sprint, review: reviewId, by: who.by ?? "po", channel: who.channel ?? "chat", text_hash: hash });
+    const pk = nextId(readEvents(root).events, "PK");
+    appendEvent(root, H, { type: "packet", id: pk, boundary: "done", sprint, files: review.files, refs: filled, review: reviewId });
+    appendEvent(root, H, { type: "project_done", sprint, filled, review: reviewId });
+    const sha = commit(root, node, null, `${node}: 서비스 완성 (${sprint}, ${reviewId})`, [`4DD-Human: ${id}`, `4DD-Review: ${reviewId}`, `4DD-Packet: ${pk}`]);
+    appendEvent(root, H, { type: "commit", sha, node, task: null });
+    loadState(root);
+    return `${id} 서비스 완성을 남겼습니다 (${reviewId}, 패킷 done ${pk}, 완성 조건 ${filled.join(", ")}). 4dd run은 스프린트를 닫고 「서비스 완성」으로 멈춥니다`;
+  }
   const hash = saveText(root, id, quote);
   if (feature === null) {
     // 제품 목표 (조각 4): 패킷 product 하나가 product.md와 완성 조건 ID를 고정한다
@@ -294,6 +325,17 @@ export function rejectReview(root: string, reviewId: string, quote: string, opts
   const H = nodes.version;
   const { node, feature, task, sprint, features } = checkReview(root, nodes, reviewId);
   const def = getNode(nodes, node);
+  if (def.approve?.packet === "done" && sprint) {
+    // 서비스 완성을 미룸 (조각 4 N44): 스프린트를 닫고 다음 스프린트의 스토리를 기다린다. PO의 말은 그대로 남긴다
+    const { events } = readEvents(root);
+    const id = nextId(events, "HU");
+    const hash = saveText(root, id, quote);
+    appendEvent(root, H, { type: "human", id, node, task: null, kind: "reject", sprint, review: reviewId, by: opts.by ?? "po", channel: opts.channel ?? "chat", text_hash: hash });
+    const sha = commit(root, node, null, `${node}: 서비스 완성을 미룸 (${sprint}, ${reviewId})`, [`4DD-Human: ${id}`, `4DD-Review: ${reviewId}`]);
+    appendEvent(root, H, { type: "commit", sha, node, task: null });
+    loadState(root);
+    return `${id} 서비스 완성을 미뤘습니다 (${reviewId}). 4dd run이 스프린트를 닫습니다. 바라는 것을 4dd story로 넘기면 다음 스프린트로 이어 갑니다`;
+  }
   if (def.answer) throw new PoError(`${reviewId}는 스프린트 리뷰 페이지입니다. 되돌리지 않고 고칠 점을 4dd feedback --review ${reviewId} --quote "<PO의 말>"로 남기면 다음 스프린트의 스토리가 됩니다`);
   // 스프린트의 검토를 기능마다 도는 노드로 되돌리면 어느 기능인지 정한다
   const perFeature = !!sprint && !!opts.to && nodes.nodes[opts.to]?.unit !== "sprint";

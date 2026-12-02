@@ -19,6 +19,7 @@ import { runLoop, waitingMessage } from "../src/run.ts";
 import { openBugs, poFills } from "../src/sprintreview.ts";
 import { loadState } from "../src/state.ts";
 import { classifyAll, verifyAll, type ScriptItem } from "./verify-helper.ts";
+import { writeRetroTurn } from "./retro-helper.ts";
 
 const nodes = loadNodes();
 const H = nodes.version;
@@ -117,6 +118,7 @@ function scriptedAgent(plans: Record<string, Partial<ScriptItem>[]>[]): Adapter 
         if (node === "N33") return done({ sessionId: `classify-${calls.length}`, structured: classifyAll(req.prompt, plans[n33++] ?? {}) });
         return done({ sessionId: `review-${calls.length}`, structured: { pass: true, cause: null, fix_in: null, findings: [] } });
       }
+      if (writeRetroTurn(req)) return done();
       const k = `${node}/${f}`;
       const n = (tries[k] = (tries[k] ?? 0) + 1);
       if (f === "login-history" && node === "N02") put("specs/login-history/spec.md", HISTORY_SPEC);
@@ -131,7 +133,7 @@ function scriptedAgent(plans: Record<string, Partial<ScriptItem>[]>[]): Adapter 
 
 const stage3 = () =>
   readEvents(root)
-    .events.filter((e) => e.type === "node_end" && e.sprint === "SP1" && (nodes.nodes[e.node]?.stage ?? 0) >= 3)
+    .events.filter((e) => e.type === "node_end" && e.sprint === "SP1" && nodes.nodes[e.node]?.stage === 3)
     .map((e) => (e.type === "node_end" ? `${e.node}:${e.result}` : ""));
 
 describe("스프린트 리뷰 페이지와 피드백 (조각 4 5단계)", () => {
@@ -233,7 +235,7 @@ describe("스프린트 리뷰 페이지와 피드백 (조각 4 5단계)", () => 
     expect(progress.map((e) => (e.type === "progress" ? `${e.filled.join(",")}|${e.failed.join(",")}|${e.open_bugs}` : ""))).toEqual(["P1,P2||0", "P1,P3|R3|1"]);
     // 스프린트를 닫고, 줄에 선 첫 스토리(새 기능)의 스펙부터 돈다
     const sp = readEvents(root).events.filter((e) => e.type === "sprint");
-    expect(sp.at(-1)).toMatchObject({ id: "SP1", action: "end", reason: expect.stringContaining("피드백 분류") });
+    expect(sp.at(-1)).toMatchObject({ id: "SP1", action: "end", reason: expect.stringContaining("회고를 마침") });
     const { state } = loadState(root);
     expect(state).toMatchObject({ sprint: null, planning: "login-history", stories: ["login-history", "login"] });
     expect(state.waiting).toMatchObject({ node: "N04", reason: "review" });

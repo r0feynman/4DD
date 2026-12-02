@@ -8,13 +8,14 @@ import { git } from "../src/git.ts";
 import { fixtureDir, initProject } from "../src/init.ts";
 import { seedProduct } from "./product-seed.ts";
 import { classifyAll, verifyAll } from "./verify-helper.ts";
-import { answerSprintReview } from "./review-helper.ts";
+import { answerSprintReview, approveService } from "./review-helper.ts";
 import { appendEvent, nextId, readEvents } from "../src/ledger.ts";
 import { loadNodes } from "../src/nodes.ts";
 import { approveReview, buildReview, rejectReview, tellStory } from "../src/po.ts";
 import { runLoop } from "../src/run.ts";
 import { buildReport } from "../src/report.ts";
 import { loadState } from "../src/state.ts";
+import { writeRetroTurn } from "./retro-helper.ts";
 
 const nodes = loadNodes();
 const A = "password-reset";
@@ -66,6 +67,7 @@ function sprintAgent(): Adapter & { calls: Call[] } {
       }
       const done = (extra: Partial<TurnResult> = {}): TurnResult => ({ ok: true, sessionId: req.sessionId ?? `sess-${unit}`, text: "끝", tokens: { input: 10, output: 5 }, costUsd: 0.01, minutes: 0.1, turns: 2, timedOut: false, ...extra });
       if (req.readOnly) return done({ sessionId: `review-${calls.length}`, structured: node === "N32" ? verifyAll(req.prompt) : node === "N33" ? classifyAll(req.prompt) : { pass: true, cause: null, fix_in: null, findings: [] } });
+      if (writeRetroTurn(req)) return done();
       if (f && node === "N02") put(`specs/${f}/spec.md`, DOCS[f].spec);
       if (f && node === "N03") put(`specs/${f}/${f}.feature`, DOCS[f].feature);
       if (f && node === "N13") put(`specs/${f}/design.md`, DOCS[f].design);
@@ -173,8 +175,14 @@ describe("스토리 둘을 한 스프린트로 (조각 4 1단계)", () => {
     expect(r.reason, r.message).toBe("wait_human");
     expect(readFileSync(join(root, ".4dd/progress.md"), "utf8")).toContain("- SP1 스프린트 리뷰 페이지에서 PO의 답(고칠 점, 새로 바라는 것, 「의견 없음」)을 기다립니다.");
     answerSprintReview(root);
+    // 회고(N41~N44) 뒤 완성 조건을 모두 채웠으니 서비스 완성 승인을 기다리고, 각본 PO가 승인하면 「서비스 완성」으로 멈춘다 (6단계)
+    r = runLoop({ root, adapter: agent, log: (l) => lines.push(l) });
+    expect(r.reason, r.message).toBe("wait_human");
+    expect(loadState(root).state.waiting).toMatchObject({ node: "N44", reason: "review" });
+    approveService(root);
     r = runLoop({ root, adapter: agent, log: (l) => lines.push(l) });
     expect(r.reason, r.message).toBe("done");
+    expect(r.message).toContain("서비스 완성: SP1 스프린트에서 완성 조건 P1, P2를 모두 채웠고 PO가 승인했습니다");
     expect(lines.filter((l) => l.startsWith("N2D 진행 요약을 썼습니다 (오늘 처음 끝난 작업 뒤)"))).toHaveLength(1);
     expect(lines.findIndex((l) => l.startsWith("N2D"))).toBe(lines.findIndex((l) => l === "N29 T4 완료") + 1);
     expect(r.message).toContain("진행 요약: .4dd/progress.md");
@@ -194,7 +202,7 @@ describe("스토리 둘을 한 스프린트로 (조각 4 1단계)", () => {
       expect.objectContaining({ sprint: "SP1", filled: ["P1", "P2"], total: 2, failed: [], open_bugs: 0 }),
     ]);
     expect(progress).toContain("- 막힌 곳은 없습니다.");
-    expect(progress).toContain("- 다음: 남은 작업이 없습니다. 새 스토리를 기다립니다.");
+    expect(progress).toContain("- 다음: 서비스를 완성했습니다. 새로 바라는 것은 제품 목표부터 다시 정합니다.");
     expect(progress).toMatch(/\| 통과한 시나리오 \| \d+개 \(S\d+/);
     expect(loadState(root).state).toMatchObject({ done_tasks: ["T4", "T6", "T5"], sprint: null });
     expect(readEvents(root).events.filter((e) => e.type === "sprint").map((e) => (e.type === "sprint" ? e.action : ""))).toEqual(["start", "end"]);
@@ -205,9 +213,9 @@ describe("스토리 둘을 한 스프린트로 (조각 4 1단계)", () => {
     const r = buildReport(readEvents(root).events, nodes);
     const a = r.features.find((x) => x.feature === A)!;
     const b = r.features.find((x) => x.feature === B)!;
-    // A: 스토리, N04 승인, N15 승인 · B: 그리고 B를 골라 되돌린 N15 되돌림
-    expect(a.scripted).toBe(3);
-    expect(b.scripted).toBe(4);
+    // A: 스토리, N04 승인, N15 승인, N44 서비스 완성 승인 · B: 그리고 B를 골라 되돌린 N15 되돌림
+    expect(a.scripted).toBe(4);
+    expect(b.scripted).toBe(5);
     expect(a.stages.find((x) => x.stage === 1)?.tokens).toBeGreaterThan(0);
   });
 });
