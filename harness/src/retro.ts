@@ -80,7 +80,7 @@ export function sprintScope(events: LedgerEvent[], nodes: NodeSet, sprint: strin
   const startIdx = events.findIndex((e) => e.type === "sprint" && e.action === "start" && e.id === sprint);
   if (startIdx < 0) return null;
   const features = [...(events[startIdx] as SprintEv).features];
-  const tasks = new Set(events.flatMap((e) => (e.type === "packet" && e.boundary === "1-2" && e.sprint === sprint ? e.refs.filter((r) => /^T\d+$/.test(r)) : [])));
+  const packetTasks = new Set(events.flatMap((e) => (e.type === "packet" && e.boundary === "1-2" && e.sprint === sprint ? e.refs.filter((r) => /^T\d+$/.test(r)) : [])));
   const before = events.slice(0, startIdx);
   const entered = new Map(
     features.map((f) => [
@@ -94,6 +94,11 @@ export function sprintScope(events: LedgerEvent[], nodes: NodeSet, sprint: strin
   const retroStart = opts.beforeRetro ? events.findIndex((e) => e.type === "node_start" && e.sprint === sprint && nodes.nodes[e.node]?.stage === 4) : -1;
   const endAt = events.findIndex((e) => e.type === "sprint" && e.action === "end" && e.id === sprint);
   const end = retroStart >= 0 ? retroStart : endAt >= 0 ? endAt + 1 : events.length;
+  // 1→2 패킷의 refs에는 다시 연 기능의 지난 작업(앞 스프린트나 하네스 전에 끝난 것)도 들어 있다. 이 스프린트 동안 노드가 돈 작업만
+  // 이 스프린트의 작업으로 센다 (조각 4 9단계: SP2의 작업 4개가 다시 연 세 기능의 작업 17개로 세어져 작업당 지표가 작아졌음)
+  const tasks = new Set(
+    [...packetTasks].filter((t) => events.some((e, i) => i > startIdx && i < end && (e.type === "node_start" || e.type === "node_end") && e.task === t)),
+  );
   const fbIds = new Set(events.filter((e): e is Feedback => e.type === "feedback" && e.sprint === sprint).map((e) => e.id));
   const runs = new Set<string>();
   const early = (i: number, f?: string) => !!f && features.includes(f) && i >= (entered.get(f) ?? 0) && i < startIdx;

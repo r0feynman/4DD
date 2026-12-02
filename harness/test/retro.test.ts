@@ -317,3 +317,18 @@ describe("보류한 버그 (열린 버그가 완성을 막는 막힘을 풀기)"
     expect(existsSync(join(root, "specs/login/spec.md"))).toBe(true);
   }, 180_000);
 });
+
+describe("다시 연 기능의 스프린트 작업 수 (9단계 실제 실행에서 찾음)", () => {
+  it("1→2 패킷에 든 지난 작업은 빼고, 이 스프린트 동안 노드가 돈 작업만 센다", () => {
+    const ts = "2026-12-02T00:00:00.000Z";
+    const base = { ts, schema_version: 1, harness: nodes.version };
+    const events = [
+      { ...base, type: "sprint", id: "SP2", action: "start", features: ["login"] },
+      { ...base, type: "packet", id: "PK9", boundary: "1-2", feature: "login", sprint: "SP2", files: [], refs: ["R2", "S40", "T1", "T2", "T3", "T18"], review: "RV14" },
+      { ...base, type: "node_start", id: "NR1", node: "N21", task: null, session: null },
+      { ...base, type: "node_end", id: "NR1", node: "N21", task: "T18", result: "pass", minutes: 0 },
+      { ...base, type: "node_end", id: "NR2", node: "N29", task: "T18", result: "pass", task_done: true, minutes: 0 },
+    ] as unknown as LedgerEvent[];
+    expect(sprintScope(events, nodes, "SP2")!.tasks).toEqual(["T18"]);
+  });
+});
