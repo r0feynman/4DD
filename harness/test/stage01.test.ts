@@ -7,6 +7,7 @@ import type { Adapter, TurnRequest, TurnResult } from "../src/adapters.ts";
 import { git } from "../src/git.ts";
 import { fixtureDir, initProject } from "../src/init.ts";
 import { seedProduct } from "./product-seed.ts";
+import { verifyAll } from "./verify-helper.ts";
 import { appendEvent, nextId, readEvents } from "../src/ledger.ts";
 import { loadNodes } from "../src/nodes.ts";
 import { approveReview, buildReview, rejectReview, tellStory } from "../src/po.ts";
@@ -50,7 +51,7 @@ function planningAgent(): Adapter & { calls: { node: string; unit: string; sessi
         appendEvent(req.root, nodes.version, { type: "hook_run", id: nextId(events, "HR"), hook: "claude.session_start", check: "session", run: req.env.FOURDD_NODE_RUN, result: "allowed" });
       }
       const done = (extra: Partial<TurnResult> = {}): TurnResult => ({ ok: true, sessionId: req.sessionId ?? `sess-${unit}`, text: "끝", tokens: { input: 10, output: 5 }, costUsd: 0.01, minutes: 0.1, turns: 2, timedOut: false, ...extra });
-      if (req.readOnly) return done({ sessionId: `review-${calls.length}`, structured: { pass: true, cause: null, fix_in: null, findings: [] } });
+      if (req.readOnly) return done({ sessionId: `review-${calls.length}`, structured: node === "N32" ? verifyAll(req.prompt) : { pass: true, cause: null, fix_in: null, findings: [] } });
       if (node === "N02") put(`specs/${F}/spec.md`, SPEC(req.prompt.includes("### PO의 말") ? "- 없음" : "- 메일을 실제로 보내나요?"));
       if (node === "N03") put(`specs/${F}/${F}.feature`, FEATURE);
       if (node === "N11") put("specs/sprint.md", SPRINT(""));
@@ -147,7 +148,7 @@ describe("각본 PO로 스토리부터 Stage 2 끝까지 (로그인에 두 번�
     expect(f.scripted).toBe(4); // 스토리, N04 되돌림, N04 승인, N15 승인
     expect(f.n04Rejects).toEqual({ spec_ambiguous: 1 });
     expect(f.waits.map((w) => `${w.review}:${w.node}`)).toEqual(["RV1:N04", "RV2:N04", "RV3:N15"]);
-    expect(f.stages.map((s) => s.stage)).toEqual([0, 1, 2]);
+    expect(f.stages.map((s) => s.stage)).toEqual([0, 1, 2, 3]); // 3: 스프린트 리뷰의 N32 (조각 4)
     expect(f.stages.every((s) => s.tokens > 0 || s.stage === 0)).toBe(true);
     expect(r.totals.humansPerTask).toBe(0);
     expect(renderReport(r)).toContain("## 기능별 (Stage 0·1, 조각 2)");

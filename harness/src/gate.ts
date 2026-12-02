@@ -18,6 +18,7 @@ import { countAtRef, countSource, countWorktree } from "./testscan.ts";
 import { checkProject, parseSpec, scenariosForTask, type TraceMode } from "./trace.ts";
 import { loadState } from "./state.ts";
 import { checkProductLinks, checkProductSections } from "./product.ts";
+import { checkDemo, checkVerify } from "./sprintreview.ts";
 
 export const GATE_DIR = `${DIR}/gates`;
 /** 통과한 리뷰 세션이 남긴 참고 지적의 머리말 (검토 페이지가 찾음) */
@@ -150,7 +151,7 @@ function gnuTimeout(): boolean {
   return hasTimeout;
 }
 
-function runCommand(root: string, command: string, timeoutMs: number): { exit: number; output: string; timedOut: boolean; seconds: number } {
+export function runCommand(root: string, command: string, timeoutMs: number): { exit: number; output: string; timedOut: boolean; seconds: number } {
   const started = Date.now();
   // 시간 제한에 걸리면 명령의 자식까지 함께 끈다. spawnSync의 시간 제한은 바깥 sh만 끄므로, 그 안의 npm·node(플로우 스크립트)가
   // 남아 가상 기기를 계속 쓰고 시험 서버를 남겼다 (2026-11-27 실제 실행). GNU timeout은 자기 프로세스 묶음 전체를 끈다
@@ -170,7 +171,7 @@ function runCommand(root: string, command: string, timeoutMs: number): { exit: n
 }
 
 /** gate_run에 더 남길 것 (조각 3) */
-interface RunExtra {
+export interface RunExtra {
   seconds?: number;
   /** 시간 제한을 넘어 끊었으면 그 제한(초). 원장에는 남기지 않고 요약에만 씀 */
   timedOutSec?: number;
@@ -181,7 +182,7 @@ interface RunExtra {
   tolerance?: number;
 }
 
-function record(ctx: GateContext, command: string, exit: number, result: "pass" | "fail", flakyRerun: boolean, output: string, platform?: Platform, extra: RunExtra = {}): GateRunResult {
+export function record(ctx: GateContext, command: string, exit: number, result: "pass" | "fail", flakyRerun: boolean, output: string, platform?: Platform, extra: RunExtra = {}): GateRunResult {
   const { events } = readEvents(ctx.root);
   const id = nextId(events, "GR");
   mkdirSync(join(ctx.root, GATE_DIR), { recursive: true });
@@ -370,6 +371,11 @@ function planCheck(name: GateCheck, ctx: GateContext, events: LedgerEvent[]): Ga
   // 조각 4: 제품 목표. N00은 기능 없이 product.md를, N02는 그 기능의 요구사항 줄 끝 완성 조건 ID를 본다
   if (name === "product_sections") return { name, ...checkProductSections(root) };
   if (name === "product_links") return { name, ...checkProductLinks(root, ctx.feature) };
+  // 조각 4: 스프린트 리뷰 (기능 없이 열린 스프린트를 본다)
+  if (name === "demo_complete" || name === "verify_complete") {
+    const { state } = loadState(root);
+    return name === "demo_complete" ? { name, ...checkDemo(root, ctx.config, state.sprint, state.sprint_features) } : { name, ...checkVerify(root, state.sprint, state.sprint_features, events) };
+  }
   const f = ctx.feature;
   if (!f) return { name, ok: false, detail: `${name}: 어느 기능인지 모릅니다 (하네스 오류)` };
   const traceErrors = (mode: TraceMode) =>

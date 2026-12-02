@@ -198,6 +198,21 @@ export const EventSchema = z.discriminatedUnion("type", [
     result: z.enum(["ok", "already", "fail"]),
     boot_seconds: z.number().int().min(0).optional(),
   }),
+  /**
+   * 완성 조건 진행도 (조각 4). N32가 끝나면 하네스가 센다. filled: 채운 완성 조건 ID · total: 완성 조건 수 · open_bugs: 백로그에 남은 버그 피드백
+   * · verified/failed: 이 N32까지 「검증됨」, 「안 됨」인 요구사항 (요구사항마다 가장 최근 판정)
+   */
+  z.strictObject({
+    type: z.literal("progress"),
+    ...Common,
+    sprint: Sprint,
+    run: Id("NR"),
+    filled: z.array(z.string().regex(/^P\d+$/)).default([]),
+    total: z.number().int().min(0),
+    open_bugs: z.number().int().min(0).default(0),
+    verified: z.array(z.string().regex(/^R\d+$/)).default([]),
+    failed: z.array(z.string().regex(/^R\d+$/)).default([]),
+  }),
   z.strictObject({ type: z.literal("commit"), ...Common, sha: z.string().regex(/^[0-9a-f]{7,40}$/), node: Node, task: Task.nullable() }),
   /** paused: 작업 수 한도로 잠시 멈춤 (그대로 다시 돌리면 됨) · stopped: 사람이 고치고 승인해야 다시 감 · error: 하네스 오류 */
   z.strictObject({ type: z.literal("run_end"), ...Common, run: Id("RUN"), reason: z.enum(["done", "wait_human", "paused", "error", "stopped"]) }),

@@ -17,7 +17,8 @@ import { budgetFor, getNode, loadNodes, resolveWrites, type Cause, type NodeSet 
 import { matchesAny } from "./glob.ts";
 import { featureOfTask, featurePath, featureWorkType, openQuestions, readSprint, readText } from "./plan.ts";
 import { DeviceError, deviceDown, deviceSettings, deviceUp } from "./device.ts";
-import { decideNext, productTurn, sprintPlanning, sprintTag } from "./route.ts";
+import { decideNext, firstReviewNode, productTurn, sprintPlanning, sprintTag } from "./route.ts";
+import { demoLivePlatforms, runDemoNode, runSideNode, runVerifyNode, type Stage3Outcome } from "./stage3.ts";
 import { loadState, type State } from "./state.ts";
 import { localDay, progressDay, writeProgress, PROGRESS_FILE } from "./progress.ts";
 import { checkProject, type FeatureTrace, type Task } from "./trace.ts";
@@ -263,8 +264,12 @@ export function runLoop(opts: RunOptions): RunOutcome {
     const product = productTurn(state);
     const unitF = product ? null : unitFeature(root, state);
     const asking = !!unitF && !state.task && openQuestions(readText(root, featurePath(unitF, "spec.md")) ?? "").length > 0;
-    const hold = (n: string) => asking && nodes.nodes[n]?.stage === 0 && nodes.nodes[n]?.method === "figma";
-    const step = decideNext(events, nodes, featureWorkType(root, unitF, config.work_type), state, hold);
+    // 스프린트 리뷰(Stage 3) 노드는 스프린트 기능의 작업 유형에 켜질 때만 (N31F는 화면 기능이 있는 스프린트만, 조각 4)
+    const sprintTypes = state.sprint ? state.sprint_features.map((f) => featureWorkType(root, f, config.work_type)) : [];
+    const hold = (n: string) =>
+      (asking && nodes.nodes[n]?.stage === 0 && nodes.nodes[n]?.method === "figma") ||
+      ((nodes.nodes[n]?.stage ?? 0) >= 3 && !!state.sprint && !sprintTypes.some((t) => nodes.nodes[n].applies_to.includes(t)));
+    let step = decideNext(events, nodes, featureWorkType(root, unitF, config.work_type), state, hold);
     const task = state.task;
     const feature = unitF;
 
@@ -301,24 +306,29 @@ export function runLoop(opts: RunOptions): RunOutcome {
       if (opts.maxTasks !== undefined && tasksDone >= opts.maxTasks) return finish("paused", `작업 ${tasksDone}개를 끝내고 멈췄습니다 (--max-tasks). 4dd run으로 이어 갑니다`);
       const picked = attempt(() => pickTask(root, nodes, config, state));
       if (picked instanceof Error) return finish("stopped", `작업을 고르다 멈췄습니다: ${picked.message}`);
-      if (!picked) {
-        // 스프린트의 백로그를 모두 끝냈다: 스프린트를 닫고, 줄에 선 스토리가 있으면 그 Stage 0으로 이어 간다 (조각 4)
-        if (state.sprint && state.sprint_planned) {
-          appendEvent(root, H, { type: "sprint", id: state.sprint, action: "end", reason: "백로그를 모두 끝냄" });
-          log(`${state.sprint} 스프린트의 작업을 모두 끝냈습니다`);
-          continue;
-        }
-        return finish("done", "남은 작업이 없습니다. Stage 2 끝 (새 스토리는 4dd story로 받습니다)");
+      if (picked) {
+        log(`N21 ${picked.task}을 골랐습니다`);
+        continue;
       }
-      log(`N21 ${picked.task}을 골랐습니다`);
-      continue;
+      // 스프린트의 백로그를 모두 끝냈다: 스프린트 리뷰(Stage 3)를 시작한다. 리뷰 노드가 없으면 스프린트를 닫고,
+      // 줄에 선 스토리가 있으면 그 Stage 0으로 이어 간다 (조각 4)
+      if (!state.sprint || !state.sprint_planned) return finish("done", "남은 작업이 없습니다. Stage 2 끝 (새 스토리는 4dd story로 받습니다)");
+      const first = firstReviewNode(nodes, hold);
+      if (!first) {
+        appendEvent(root, H, { type: "sprint", id: state.sprint, action: "end", reason: "백로그를 모두 끝냄" });
+        log(`${state.sprint} 스프린트의 작업을 모두 끝냈습니다`);
+        continue;
+      }
+      log(`${state.sprint} 스프린트의 작업을 모두 끝냈습니다. 스프린트 리뷰(Stage 3)를 시작합니다`);
+      step = { kind: "node", node: first };
     }
+    if (step.kind !== "node") continue;
 
     const nodeId = step.node;
     const node = getNode(nodes, nodeId);
     // 스프린트의 Stage 1에서 기능마다 도는 노드는 그 기능으로 (조각 4). N11·N15는 기능 없이 스프린트로
     const nodeFeature = step.feature ?? feature;
-    const unit = task ?? nodeFeature ?? (sprintPlanning(state) ? state.sprint : null) ?? (product ? "제품 목표" : null);
+    const unit = task ?? nodeFeature ?? (!task && state.sprint ? state.sprint : null) ?? (product ? "제품 목표" : null);
     if (!unit) return finish("error", `작업이나 기능 없이 ${nodeId}에 왔습니다`);
 
     // 화면 작업이 Android에서 플로우를 돌리기 전에 가상 기기를 띄운다 (이미 떠 있으면 그대로)
@@ -362,7 +372,27 @@ export function runLoop(opts: RunOptions): RunOutcome {
     let cause: Cause | undefined;
     let stop: string | undefined;
     let summary: string;
-    if (node.actor === "worker") {
+    if (!task && node.stage >= 3) {
+      // 스프린트 리뷰 (조각 4): N31 시연, N31F 나란히 비교, N32 검증과 진행도
+      let r: Stage3Outcome;
+      if (node.actor === "reviewer") r = runVerifyNode({ root, config, nodes, nodeId, adapter });
+      else if (nodeId === "N31") {
+        if (!deviceStarted && demoLivePlatforms(root, config, state.sprint_features, events).includes("android")) {
+          try {
+            const up = deviceUp(root, deviceSettings(config), H);
+            deviceStarted = !up.already;
+            if (!up.already) log(`가상 기기를 띄웠습니다 (${up.serial}, ${up.bootSeconds}초)`);
+          } catch (e) {
+            if (e instanceof DeviceError) return finish("stopped", `가상 기기를 띄우지 못했습니다: ${e.message}`);
+            throw e;
+          }
+        }
+        r = runDemoNode(root, config, nodes, nodeId);
+      } else if (nodeId === "N31F") r = runSideNode(root, config, nodes, nodeId);
+      else return finish("error", `${nodeId}: 스프린트 리뷰에서 돌리는 법을 모르는 노드입니다`);
+      ({ runId, passed, cause, stop, summary } = r);
+      log(`${nodeId} ${unit} ${passed ? "통과" : stop ? "멈춤" : `실패${cause ? ` (${cause})` : ""}`}${r.turn ? ` · ${r.turn.minutes}분${r.turn.costUsd !== undefined ? ` · $${r.turn.costUsd.toFixed(3)}` : ""}` : ""}`);
+    } else if (node.actor === "worker") {
       const r = runSessionNode({ root, config, nodes, nodeId, task, feature: nodeFeature, adapter });
       ({ runId, passed, cause, stop, summary } = r);
       const t = r.turn;

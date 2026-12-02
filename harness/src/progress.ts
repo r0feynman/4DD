@@ -12,6 +12,7 @@ import { getNode, type NodeSet } from "./nodes.ts";
 import { readSprint, readText } from "./plan.ts";
 import { readProduct } from "./product.ts";
 import { ownCosts } from "./report.ts";
+import { lastProgress } from "./sprintreview.ts";
 import { featureTitle } from "./review.ts";
 import { loadState, type State } from "./state.ts";
 import { checkProject, scenariosForTask } from "./trace.ts";
@@ -48,6 +49,8 @@ export interface Progress {
   /** 실행이 멈춘 이유 (run_end). 실행 중에 만든 요약이면 null */
   reason: string | null;
   product: { status: State["product"]; goal: string | null; conditions: string[] };
+  /** 마지막 N32가 센 완성 조건 진행도 (조각 4 4단계). 없으면 null */
+  filled: { sprint: string; filled: string[]; total: number } | null;
   sprint: { id: string; planned: boolean; features: string[] } | null;
   done: DoneTask[];
   today: DoneTask[];
@@ -155,8 +158,10 @@ export function buildProgress(root: string, nodes: NodeSet, opts: { now?: Date; 
   const doneLine = today.length ? `오늘 작업 ${today.length}개를 끝냈습니다: ${names(today)}.` : done.length ? `오늘 끝낸 작업은 아직 없습니다 (지금까지 ${done.length}개).` : "아직 끝낸 작업이 없습니다.";
   const scope = sprintFile?.backlog.length ? `${sprintFile.id ?? "이번"} 스프린트` : "전체";
   const ofBacklog = order.length ? ` ${scope} 작업 ${order.length}개 가운데 ${order.filter(isDone).length}개가 끝났습니다.` : "";
+  const lp = lastProgress(events);
+  const filledText = lp ? ` 완성 조건 ${lp.total}개 가운데 ${lp.filled.length}개를 채웠습니다.` : "";
   const blockLine = blocked.filter((b) => b.kind !== "held").map((b) => b.text).join(" ") || "막힌 곳은 없습니다.";
-  const po = [`${doneLine}${ofBacklog}`, blockLine.endsWith(".") ? blockLine : `${blockLine}.`, `다음: ${next}.`];
+  const po = [`${doneLine}${ofBacklog}${filledText}`, blockLine.endsWith(".") ? blockLine : `${blockLine}.`, `다음: ${next}.`];
 
   return {
     day: localDay(now),
@@ -164,6 +169,7 @@ export function buildProgress(root: string, nodes: NodeSet, opts: { now?: Date; 
     run: opts.run ?? null,
     reason: opts.reason ?? null,
     product: { status: state.product, goal: product?.goal ?? null, conditions: product?.conditions.map((c) => c.id) ?? [] },
+    filled: lp ? { sprint: lp.sprint, filled: [...lp.filled], total: lp.total } : null,
     sprint: state.sprint ? { id: state.sprint, planned: state.sprint_planned, features: [...state.sprint_features] } : null,
     done,
     today,
@@ -195,6 +201,7 @@ export function renderProgress(p: Progress): string {
     "| 항목 | 지금 |",
     "|---|---|",
     row("제품 목표", `${PRODUCT_WORD[p.product.status]}${p.product.goal ? ` · ${p.product.goal}` : ""}${p.product.conditions.length ? ` · 완성 조건 ${p.product.conditions.join(", ")}` : ""}`),
+    ...(p.filled ? [row("완성 조건 진행도", `${p.filled.filled.length} / ${p.filled.total}${p.filled.filled.length ? ` (채움 ${p.filled.filled.join(", ")})` : ""} · ${p.filled.sprint} 검증`)] : []),
     ...(p.sprint ? [row("스프린트", `${p.sprint.id} · ${p.sprint.planned ? "Stage 2 개발" : "Stage 1 계획"} · ${p.sprint.features.join(", ") || "-"}`)] : []),
     row("작업", `끝 ${p.backlog.done} / ${p.backlog.total}${p.backlog.left.length ? ` · 남은 작업 ${p.backlog.left.map((t) => t.task).join(", ")}` : ""}`),
     row("통과한 시나리오", p.scenarios.length ? `${p.scenarios.length}개 (${p.scenarios.join(", ")})` : "-"),

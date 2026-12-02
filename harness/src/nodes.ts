@@ -38,6 +38,8 @@ export const CONTEXT_ITEMS = [
   "screens",
   // 조각 4: 제품 목표와 완성 조건 (N00은 PO의 말과 지금 파일, N02는 완성 조건 목록)
   "product",
+  // 조각 4: 스프린트 리뷰 (N32가 판정할 요구사항과 그 시연 증거)
+  "demo",
 ] as const;
 export const GATE_CHECKS = [
   "scenario_files_exist", "new_tests", "test_count_kept", "tdd_order", "no_new_skips", "locked_unchanged",
@@ -47,6 +49,8 @@ export const GATE_CHECKS = [
   "tokens_match", "code_connect_complete", "states_complete", "frames_complete", "visual_match", "app_builds",
   // 조각 4 (제품 목표: N00은 칸과 이미 있는 요구사항 잇기, N02는 요구사항마다 완성 조건 ID)
   "product_sections", "product_links",
+  // 조각 4 (Stage 3: N31 시연이 시나리오를 모두 담았나, N32가 요구사항마다 판정했나)
+  "demo_complete", "verify_complete",
 ] as const;
 /** 검토 페이지에 넣을 수 있는 것 (조각 2) */
 export const REVIEW_ITEMS = ["story", "spec", "scenarios", "sprint", "design", "tasks", "review_results", "states", "frames", "design_system", "product"] as const;

@@ -303,7 +303,7 @@ export function runReviewNode(opts: SessionNodeOptions): SessionNodeOutcome & { 
   return { runId, passed, ...(cause ? { cause } : {}), ...(stop ? { stop } : {}), turn, reverted: diff.violations, summary, verdict };
 }
 
-function safeJson(text: string): unknown {
+export function safeJson(text: string): unknown {
   const m = /\{[\s\S]*\}/.exec(text);
   if (!m) return undefined;
   try {

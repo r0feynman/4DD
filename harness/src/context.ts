@@ -15,6 +15,7 @@ import { getNode, instructionPath, resolveWrites, type NodeDef, type NodeSet } f
 import { e2eFile, featureFiles, featureIds, featurePath, readSprint, readText, SPRINT_FILE } from "./plan.ts";
 import { checkProject, featureNames, nextIds, parseSpec, parseTasks, scenariosForTask, type FeatureTrace } from "./trace.ts";
 import { PRODUCT_FILE, readProduct } from "./product.ts";
+import { verifyBrief } from "./sprintreview.ts";
 import { loadState } from "./state.ts";
 
 export const HUMAN_DIR = `${DIR}/human`;
@@ -119,7 +120,8 @@ export function buildContext(opts: ContextOptions): BuiltContext {
     parts.push(productWork(root, node).join("\n\n"));
     return { prompt: parts.join("\n\n") + "\n", loaded };
   }
-  if (node.stage < 2 && sprintLevel) {
+  // 스프린트에 한 번 도는 노드 (Stage 1의 N11·N15, Stage 3의 N32)
+  if (sprintLevel) {
     parts.push(sprintWork(root, node).join("\n\n"));
     return { prompt: parts.join("\n\n") + "\n", loaded };
   }
@@ -392,6 +394,12 @@ function sprintWork(root: string, node: NodeDef): string[] {
     const s = readText(root, SPRINT_FILE);
     work.push(s ? `### 스프린트 파일 (${SPRINT_FILE})\n${s.trim()}` : `### 스프린트 파일\n${SPRINT_FILE}이 아직 없습니다.`);
   }
+  // 조각 4: 스프린트 리뷰 (N32). 제품의 완성 조건, 판정할 요구사항과 그 시연 증거
+  if (reads.has("product")) {
+    const p = readProduct(root);
+    if (p) work.push([`### 제품의 완성 조건 (${PRODUCT_FILE})`, `제품 목표: ${p.goal}`, ...p.conditions.map((c) => `- ${c.id} [${c.method}] ${c.text}`)].join("\n"));
+  }
+  if (reads.has("demo")) work.push(verifyBrief(root, sp, state.sprint_features, events));
   const atSprint = (e: { task: string | null; sprint?: string; feature?: string }) => e.task === null && e.sprint === sp && !e.feature;
   if (reads.has("last_gate")) {
     const f = lastFailure(root, events, atSprint);

@@ -7,6 +7,7 @@ import type { Adapter, TurnRequest, TurnResult } from "../src/adapters.ts";
 import { humanAction } from "../src/human.ts";
 import { fixtureDir, initProject } from "../src/init.ts";
 import { seedProduct } from "./product-seed.ts";
+import { verifyAll } from "./verify-helper.ts";
 import { appendEvent, nextId, readEvents } from "../src/ledger.ts";
 import { loadNodes } from "../src/nodes.ts";
 import { approveReview, buildReview, tellStory } from "../src/po.ts";
@@ -48,6 +49,7 @@ function agentWithSpecGap(): Adapter & { calls: string[] } {
       if (req.readOnly) {
         // N26 분류 차례: 스펙이 모호하다고 고른다. 그 밖(N13·N14·N27 리뷰)은 통과.
         if (node === "N26") return done({ structured: { cause: "spec_ambiguous", evidence: "링크를 몇 번 쓸 수 있는지 스펙에 없음" } });
+        if (node === "N32") return done({ structured: verifyAll(req.prompt) });
         return done({ structured: { pass: true, cause: null, fix_in: null, findings: [] } });
       }
       // Stage 2에서 돌아온 N02는 PO의 답을 반영해 R4의 문장만 고친다

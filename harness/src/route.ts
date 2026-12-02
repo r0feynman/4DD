@@ -12,6 +12,8 @@
 //     스프린트의 Stage 1은 N11(스프린트에 한 번) → 기능마다 N12~N14 → N15(스프린트에 한 번) 순서로 돈다.
 //   조각 4: PO가 제품 목표를 말하면(4dd product) 하던 작업·스프린트가 끝난 뒤, 스토리의 Stage 0보다 먼저 N00을 돈다.
 //     N00은 프로젝트가 일감이다(기능, 스프린트 없음). 통과하면 검토 승인을 기다리고, 되돌리면 PO의 말로 다시 쓴다.
+//   조각 4: 스프린트의 백로그를 모두 끝내면 Stage 3(N31 → N31F → N32)을 스프린트에 한 번 돈다. 지휘 프로그램이 고를 작업이
+//     없을 때 첫 노드를 시작하고(firstReviewNode), 그 뒤로는 원장의 Stage 3 기록으로 이어 간다. 끝나면 스프린트를 닫는다.
 
 import type { LedgerEvent } from "./ledger.ts";
 import { approvalNode, failRoute, getNode, goesBack, isProductNode, nextNode, onceDone, stageRoute, type Cause, type NodeSet, type WorkType } from "./nodes.ts";
@@ -159,9 +161,44 @@ export const productTurn = (s: State): boolean => s.product === "asked" && !s.ta
 /** 스프린트의 Stage 1을 도는 중인가 (조각 4) */
 export const sprintPlanning = (s: State): boolean => !s.task && !!s.sprint && !s.sprint_planned;
 
-/** 스프린트의 Stage 1 노드면 그 스프린트 ID (조각 4: 노드 기록을 스프린트로 묶음) */
+/** 스프린트의 Stage 1 노드나 개발을 마친 뒤의 Stage 3 이후 노드면 그 스프린트 ID (조각 4: 노드 기록을 스프린트로 묶음) */
 export function sprintTag(state: State, nodes: NodeSet, nodeId: string): string | undefined {
-  return sprintPlanning(state) && nodes.nodes[nodeId]?.stage === 1 ? (state.sprint ?? undefined) : undefined;
+  const stage = nodes.nodes[nodeId]?.stage;
+  if (sprintPlanning(state) && stage === 1) return state.sprint ?? undefined;
+  if (!state.task && state.sprint && state.sprint_planned && stage !== undefined && stage >= 3) return state.sprint;
+  return undefined;
+}
+
+const reviewNodes = (nodes: NodeSet) => nodes.order.filter((id) => nodes.nodes[id].stage >= 3 && !nodes.nodes[id].repeat);
+
+/** 스프린트 리뷰(Stage 3 이후)를 도는 중인가: 개발을 마쳤고 원장에 그 스프린트의 Stage 3 기록이 있음 */
+export function sprintReviewing(state: State, events: LedgerEvent[], nodes: NodeSet): boolean {
+  if (state.task || !state.sprint || !state.sprint_planned) return false;
+  return events.some((e) => e.type === "node_end" && e.task === null && e.sprint === state.sprint && (nodes.nodes[e.node]?.stage ?? 0) >= 3);
+}
+
+/** 백로그를 모두 끝낸 스프린트가 처음 돌 Stage 3 노드 (hold: 이 스프린트에서 건너뛸 노드). 없으면 null */
+export function firstReviewNode(nodes: NodeSet, hold: (node: string) => boolean = () => false): string | null {
+  return reviewNodes(nodes).find((id) => !hold(id)) ?? null;
+}
+
+/**
+ * 스프린트 리뷰 (조각 4). Stage 3 노드를 파일 순서대로 한 번씩. 작업 노드라 실패하면 같은 노드를 다시 하고(횟수 제한은 지휘 프로그램),
+ * 사람이 확인하거나 힌트를 주면 다시 한다. 마지막 노드를 통과하면 스프린트를 닫는다 (N33 스프린트 리뷰 페이지는 5단계)
+ */
+function decideReview(events: LedgerEvent[], nodes: NodeSet, state: State, hold: (node: string) => boolean): Step {
+  const order = reviewNodes(nodes);
+  const after = (id: string) => order.slice(order.indexOf(id) + 1).find((n) => !hold(n)) ?? null;
+  const ends = events.filter((e): e is NodeEnd => e.type === "node_end" && e.task === null && e.sprint === state.sprint && (nodes.nodes[e.node]?.stage ?? 0) >= 3);
+  const end = ends.at(-1)!;
+  const human = events.slice(events.lastIndexOf(end) + 1).some((e) => e.type === "human" && e.task === null && e.sprint === state.sprint);
+  if (human) return { kind: "node", node: end.node };
+  if (end.result === "wait") return { kind: "human", node: end.node, reason: end.cause ?? "env" };
+  if (end.result === "pass") {
+    const n = after(end.node);
+    return n ? { kind: "node", node: n } : { kind: "end_sprint", reason: "스프린트 리뷰 준비를 마침 (시연, 검증, 완성 조건 진행도)" };
+  }
+  return getNode(nodes, end.node).kind === "work" ? { kind: "node", node: end.node } : { kind: "human", node: end.node, reason: end.cause ?? "env" };
 }
 
 /** 이 일감의 노드 기록인가: 작업이 있으면 그 작업, 스프린트의 Stage 1이면 그 스프린트, 아니면 Stage 0을 도는 기능 (N00은 기능이 없어 빠짐) */
@@ -261,6 +298,7 @@ export function decideNext(events: LedgerEvent[], nodes: NodeSet, workType: Work
   if (state.status === "stopped") return { kind: "human", node: state.node ?? "N21", reason: "stopped" };
   if (productTurn(state)) return decideProduct(events, nodes);
   if (sprintPlanning(state)) return decideSprint(events, nodes, state, next);
+  if (sprintReviewing(state, events, nodes)) return decideReview(events, nodes, state, hold);
   if (!state.task && !state.planning) return !state.sprint && state.approved.length ? { kind: "sprint" } : { kind: "pick" };
 
   const idx = events.findLastIndex((e) => inUnit(e, state));
