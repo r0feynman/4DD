@@ -108,10 +108,15 @@ export function buildProgress(root: string, nodes: NodeSet, opts: { now?: Date; 
     .filter((d, i, all) => all.findIndex((x) => x.task === d.task) === i);
   const today = done.filter((d) => d.day === localDay(now));
 
-  const sprintFile = readSprint(root);
-  const order = sprintFile?.backlog.length ? sprintFile.backlog : [...tasks.keys()];
   // 하네스가 끝낸 작업, 또는 하네스 전에 이미 체크된 작업 (시험 프로젝트의 로그인 기능)
   const isDone = (id: string) => state.done_tasks.includes(id) || done.some((d) => d.task === id) || !!tasks.get(id)?.checked;
+  // 스프린트 ID가 없는 옛 스프린트 파일은, 그 작업이 원장에 없고 모두 끝나 있으면 하네스 전의 기록이라 세지 않는다
+  // (조각 4 9단계: 조각 2의 회원 가입 스프린트가 남은 프로젝트에서 「아직 끝낸 작업이 없습니다. 이번 스프린트 작업 5개 가운데 5개」가 나왔음)
+  const ledgerTasks = new Set(events.flatMap((e) => ("task" in e && typeof e.task === "string" ? [e.task] : [])));
+  const readFile = readSprint(root);
+  const stale = !!readFile && !readFile.id && readFile.backlog.every((id) => !ledgerTasks.has(id) && isDone(id));
+  const sprintFile = stale ? null : readFile;
+  const order = stale ? [] : sprintFile?.backlog.length ? sprintFile.backlog : [...tasks.keys()];
   const left = order.filter((id) => !isDone(id) && !state.held_tasks.includes(id)).map((id) => ({ task: id, title: tasks.get(id)?.title ?? id }));
   const scenarios = [...new Set(done.flatMap((d) => { const t = tasks.get(d.task); return t ? scenariosForTask(t.trace, d.task).map((s) => s.id) : []; }))];
 

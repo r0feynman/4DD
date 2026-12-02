@@ -77,4 +77,13 @@ describe("진행 요약 (N2D)", () => {
     expect(progressDay(root)).toBe(localDay(new Date()));
     expect(renderProgress({ ...progress, reason: null, run: "RUN4" })).toContain("RUN4 실행 중 (그날 처음 끝난 작업 뒤)");
   });
+
+  it("하네스 전에 끝난 옛 스프린트 파일(스프린트 ID 없음)은 이번 스프린트로 세지 않는다 (9단계 실제 실행에서 찾음)", () => {
+    const fresh = join(mkdtempSync(join(tmpdir(), "4dd-progress-")), "proj");
+    initProject(fresh, { from: fixtureDir("login-app"), install: false });
+    seedProduct(fresh);
+    const p = buildProgress(fresh, nodes);
+    expect(p.po[0]).toBe("아직 끝낸 작업이 없습니다.");
+    expect(p.backlog).toMatchObject({ total: 0, done: 0, left: [] });
+  });
 });
