@@ -121,7 +121,7 @@ function scenarioCard(s: ScenarioView, screen?: ScreenView): string {
   const table = s.table.length
     ? `<div class="tbl"><table>${s.table.map((r, i) => `<tr>${r.map((c) => (i === 0 ? `<th>${esc(c)}</th>` : `<td>${esc(c)}</td>`)).join("")}</tr>`).join("")}</table></div>`
     : "";
-  return `<article class="card scen"><header>${idChip(s.id)}${s.reqs.map(idChip).join("")}<b>${esc(s.title)}</b></header><ol class="steps">${steps}</ol>${table}${screenBlock(screen)}</article>`;
+  return `<article class="card scen" data-card="${esc(s.id)}"><header>${idChip(s.id)}${s.reqs.map(idChip).join("")}<b>${esc(s.title)}</b></header><ol class="steps">${steps}</ol>${table}${screenBlock(screen)}</article>`;
 }
 
 /** 이 기능에서 디자인 시스템을 처음 만들었으면 보여 줄 칸 (조각 3: 오너는 첫 N04에서 화면과 함께 봄) */
@@ -194,7 +194,7 @@ function n04Body(root: string, feature: string, events: LedgerEvent[] = []): str
     .map((r) => {
       const ss = all.filter((s) => s.reqs.includes(r.id));
       const ps = tagsOf(r).filter((t) => t !== NO_CONDITION);
-      return `<article class="card req${unlinked.includes(r) ? " loose" : ""}"><header>${idChip(r.id)}${ps.map(idChip).join("")}${product && !ps.length ? idChip(NO_CONDITION) : ""}</header><p>${chips(stripTags(r.text))}</p><footer>${ss.length ? `시나리오 ${ss.map((s) => idChip(s.id)).join("")}` : '<span class="warn">이 요구사항을 확인하는 시나리오가 없습니다</span>'}</footer></article>`;
+      return `<article class="card req${unlinked.includes(r) ? " loose" : ""}" data-card="${esc(r.id)}"><header>${idChip(r.id)}${ps.map(idChip).join("")}${product && !ps.length ? idChip(NO_CONDITION) : ""}</header><p>${chips(stripTags(r.text))}</p><footer>${ss.length ? `시나리오 ${ss.map((s) => idChip(s.id)).join("")}` : '<span class="warn">이 요구사항을 확인하는 시나리오가 없습니다</span>'}</footer></article>`;
     })
     .join("");
   const looseBlock = unlinked.length
@@ -228,7 +228,7 @@ function productBody(root: string, events: LedgerEvent[]): string {
     .map((c) => {
       const rs = linkedTo(c.id);
       const foot = c.method === "PO" ? "PO가 스프린트 리뷰에서 써 보고 「채움」을 정합니다" : rs.length ? `이미 있는 요구사항 ${rs.map((x) => idChip(x.req.id)).join("")}` : "앞으로 받을 스토리가 채울 조건입니다";
-      return `<article class="card cond ${c.method === "PO" ? "by-po" : "by-req"}"><header>${idChip(c.id)}<span class="method">${c.method === "PO" ? "PO가 확인" : "요구사항으로 확인"}</span></header><p>${esc(c.text)}</p><footer>${foot}</footer></article>`;
+      return `<article class="card cond ${c.method === "PO" ? "by-po" : "by-req"}" data-card="${esc(c.id)}"><header>${idChip(c.id)}<span class="method">${c.method === "PO" ? "PO가 확인" : "요구사항으로 확인"}</span></header><p>${esc(c.text)}</p><footer>${foot}</footer></article>`;
     })
     .join("");
   const features = [...new Set(all.map((x) => x.feature))];
@@ -300,7 +300,7 @@ function n15Body(root: string, features: string[], events: LedgerEvent[]): strin
       const o = owned.find((x) => x.tasks.some((t) => t.id === id));
       const t = o?.tasks.find((x) => x.id === id);
       const ss = t && o ? scenariosForTask(o.trace, t.id).map((s) => s.id) : [];
-      return `${i ? '<span class="arrow" aria-hidden="true">→</span>' : ""}<article class="card task"><header>${idChip(id)}${t ? t.reqs.map(idChip).join("") : ""}${many && o ? `<span class="feat">${esc(o.f)}</span>` : ""}</header><p>${esc(t?.title ?? "(작업 목록에 없음)")}</p><footer>${ss.length ? `통과시킬 시나리오 ${ss.map(idChip).join("")}` : '<span class="muted">시나리오는 같은 요구사항의 뒤 작업이 확인</span>'}</footer></article>`;
+      return `${i ? '<span class="arrow" aria-hidden="true">→</span>' : ""}<article class="card task" data-card="${esc(id)}"><header>${idChip(id)}${t ? t.reqs.map(idChip).join("") : ""}${many && o ? `<span class="feat">${esc(o.f)}</span>` : ""}</header><p>${esc(t?.title ?? "(작업 목록에 없음)")}</p><footer>${ss.length ? `통과시킬 시나리오 ${ss.map(idChip).join("")}` : '<span class="muted">시나리오는 같은 요구사항의 뒤 작업이 확인</span>'}</footer></article>`;
     })
     .join("");
   const designHtml = (f: string) => {
@@ -516,8 +516,92 @@ h1 { font-size: 24px; margin: 6px 0 4px; } h2 { font-size: 18px; margin: 28px 0 
 .warn { color:var(--warn); } .muted { color:var(--muted); font-size:13px; }
 details.src { margin-top:28px; } details.src pre { max-height: 420px; overflow:auto; }
 footer.stamp { margin-top:28px; color:var(--muted); font-size:12px; }
+.answer { background:var(--surface); border:1.5px solid var(--accent); border-radius:12px; padding:14px 16px; margin-top:28px; display:flex; flex-direction:column; gap:8px; } .answer h2 { margin:0; } .answer.off { border-style:dashed; border-color:var(--line); }
+.answer .btns { display:flex; flex-wrap:wrap; gap:8px; } .answer button, .card .cmt { font:inherit; border-radius:10px; border:1.5px solid var(--accent); background:var(--surface); color:var(--accent); padding:10px 16px; min-height:44px; cursor:pointer; }
+.answer button.primary { background:var(--accent); color:var(--bg); font-weight:700; } .answer button:disabled { opacity:.45; cursor:default; }
+.answer textarea { font:inherit; width:100%; border:1px solid var(--line); border-radius:10px; padding:8px 10px; background:var(--bg); color:var(--fg); resize:vertical; } .answer label { font-size:13px; font-weight:700; color:var(--muted); }
+.card .cmt { align-self:flex-start; padding:6px 14px; min-height:40px; font-size:13px; border-width:1px; }
 @media (max-width: 560px) { .lane { flex-direction:column; } .lane .card { flex-basis:auto; } .arrow { transform: rotate(90deg); } }
 `;
+
+/**
+ * 버튼으로 답하기 (조각 4 7단계). 페이지 맨 아래의 「승인」(스프린트 리뷰는 「의견 없음」) 버튼과 「고칠 점 보내기」 칸이
+ * 아티팩트 댓글의 「Claude에게 보내기」로 창구 세션에 글을 보낸다: `승인 RV7 · 해시 8자` · `고칠 점 RV7 · <글>` · `피드백 RV7 · <글>`.
+ * 카드마다 「댓글」 버튼은 셸의 댓글 칸을 그 카드에 연다. 창구가 아티팩트를 comments 기능과 함께 게시해야 쓸 수 있고,
+ * 쓸 수 없으면(편집 권한 없음, 창구 세션 꺼짐, 아티팩트 밖) 버튼을 끄고 채팅으로 답하라고 알린다
+ */
+function answerBox(id: string, hash: string, sprintReview: boolean): string {
+  const ok = sprintReview ? `피드백 ${id} · 의견 없음` : `승인 ${id} · ${hash.slice(0, 8)}`;
+  const fix = sprintReview ? `피드백 ${id} · ` : `고칠 점 ${id} · `;
+  return `
+<section class="answer" id="answer" data-ok="${esc(ok)}" data-fix="${esc(fix)}">
+<h2>버튼으로 답하기</h2>
+<p class="muted" data-state>버튼을 준비하는 중입니다. 쓸 수 없으면 채팅으로 답해 주세요.</p>
+<div class="btns"><button type="button" class="primary" data-send="ok" disabled>${sprintReview ? "의견 없음" : "승인"}</button></div>
+<label for="fix-text">${sprintReview ? "고칠 점, 새로 바라는 것, 잘못 동작하는 것" : "고칠 점"}</label>
+<textarea id="fix-text" rows="3" maxlength="1500" placeholder="${sprintReview ? "여럿이면 한 번에 적어도 됩니다" : "무엇을 어떻게 고칠지 적어 주세요"}"></textarea>
+<div class="btns"><button type="button" data-send="fix" disabled>${sprintReview ? "보내기" : "고칠 점 보내기"}</button></div>
+<p class="muted">카드마다 「댓글」을 누르면 그 카드에 댓글을 달 수 있습니다. 누가 보냈는지는 아티팩트에 남고, 창구가 확인해 옮깁니다.</p>
+</section>
+<script>
+(() => {
+  const box = document.getElementById("answer");
+  if (!box) return;
+  const state = box.querySelector("[data-state]");
+  const say = (t) => { state.textContent = t; };
+  const btns = [...box.querySelectorAll("button[data-send]")];
+  const text = box.querySelector("textarea");
+  const use = window.claude && typeof window.claude.use === "function" ? window.claude.use("comments") : Promise.resolve(null);
+  Promise.resolve(use).then(async (c) => {
+    if (!c) { box.classList.add("off"); say("이 화면에서는 버튼을 쓸 수 없습니다. 채팅으로 답해 주세요."); return; }
+    document.querySelectorAll("[data-card]").forEach((card) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "cmt";
+      b.textContent = "댓글";
+      b.addEventListener("click", () => { c.openComposer({ element: card }).catch(() => {}); });
+      card.appendChild(b);
+    });
+    const why = {
+      writers_only: "편집 권한이 있는 PO만 버튼으로 답할 수 있습니다. 카드에 댓글을 남기거나 채팅으로 답해 주세요.",
+      no_session: "창구 세션이 꺼져 있어 버튼 글을 받을 수 없습니다. 채팅으로 답해 주세요.",
+      off: "이 화면에서는 버튼을 쓸 수 없습니다. 채팅으로 답해 주세요.",
+    };
+    const can = await c.canSendToClaude().catch(() => "off");
+    if (can !== "available") { say(why[can] || why.off); return; }
+    btns.forEach((b) => { b.disabled = false; });
+    say("버튼을 누르면 창구 세션으로 보냅니다. 창구가 확인하고 이 글타래에 답합니다.");
+    btns.forEach((b) => b.addEventListener("click", async () => {
+      const fix = b.dataset.send === "fix";
+      const body = fix ? text.value.trim() : "";
+      if (fix && !body) { say("보낼 글을 적어 주세요."); text.focus(); return; }
+      btns.forEach((x) => { x.disabled = true; });
+      try {
+        const anchor = await c.anchorFor(b);
+        await c.sendToClaude({ anchor, text: fix ? box.dataset.fix + body : box.dataset.ok });
+        if (fix) text.value = "";
+        say("보냈습니다. 창구가 받아 옮기고 이 글타래에 답합니다.");
+      } catch (e) {
+        const code = e && e.code;
+        say(code === "consent_required" ? "보내려면 허락이 필요합니다. 다시 누르면 허락을 묻습니다." : code === "rate_limited" ? "잠시 뒤에 다시 눌러 주세요." : code === "claude_unavailable" || code === "forbidden" ? "창구 세션에 보내지 못했습니다. 채팅으로 답해 주세요." : "보내지 못했습니다. 채팅으로 답해 주세요.");
+      } finally {
+        btns.forEach((x) => { x.disabled = false; });
+      }
+    }));
+  });
+})();
+</script>`;
+}
+
+/** 카드 댓글의 자리: data-card가 있는 카드에 id(card-R4)와 data-comment-target을 단다 (댓글 위치가 카드 ID로 남게) */
+function markCards(html: string): string {
+  const seen = new Set<string>();
+  return html.replace(/data-card="([^"]+)"/g, (m, id: string) => {
+    if (seen.has(id)) return `${m} data-comment-target`;
+    seen.add(id);
+    return `${m} id="card-${id}" data-comment-target`;
+  });
+}
 
 export function renderReviewPage(input: ReviewPageInput): string {
   const { root, node, feature, id, hash, files, events } = input;
@@ -555,7 +639,8 @@ export function renderReviewPage(input: ReviewPageInput): string {
 <div class="wrap">
 <div class="meta"><span>${isDone ? `Stage 4 · N44 서비스 완성 승인 (${esc(input.sprint!)} 회고 뒤)` : isSprintReview ? "Stage 3 · N33 스프린트 리뷰 (피드백)" : isProduct ? "Stage 0 · N00 제품 목표와 완성 조건 승인" : isPlan ? "Stage 1 · N15 목표와 백로그 승인" : "Stage 0 · N04 스펙과 시나리오 승인"}</span><span>검토 ${esc(id)}</span><span>해시 ${esc(hash.slice(0, 8))}</span></div>
 <h1>${esc(isSprintReview ? `${name} 리뷰` : name)}</h1>
-${body}
+${markCards(body)}
+${answerBox(id, hash, isSprintReview)}
 ${sources}
 <footer class="stamp">이 페이지는 하네스가 파일에서 바로 만들었습니다 (${esc(node.id)} · ${esc(id)} · ${esc(hash.slice(0, 12))}). ${isSprintReview ? "답은 이 스프린트의 리뷰에만 적용됩니다." : "승인은 이 해시의 파일에만 적용됩니다."}</footer>
 </div>

@@ -192,6 +192,7 @@ const HAND_KIND = (e: Human | Feedback): string => {
   if (e.type === "feedback") return e.by === "stakeholder" ? "이해관계자의 말" : "스프린트 리뷰 답";
   if (e.kind === "story") return "스토리";
   if (e.kind === "product") return "제품 목표";
+  if (e.kind === "opinion") return `${e.node} 의견 (PO가 아닌 사람)`;
   if (e.review && e.kind === "approve") return `${e.node} 승인`;
   if (e.review && e.kind === "reject") return `${e.node} 되돌림`;
   return `${e.node} ${e.kind}`;

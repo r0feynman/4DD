@@ -164,7 +164,7 @@ export function buildReport(events: LedgerEvent[], nodes: NodeSet): Report {
     }
     return {
       task,
-      humans: events.filter((e) => e.type === "human" && e.task === task && e.by !== "script").length,
+      humans: events.filter((e) => e.type === "human" && e.task === task && e.by !== "script" && e.kind !== "opinion").length,
       decisions,
       firstPass,
       backtracks,

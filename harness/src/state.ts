@@ -258,6 +258,8 @@ export function reduce(prev: State, e: LedgerEvent): State {
     case "review":
       break;
     case "human":
+      // PO가 아닌 사람의 의견 (조각 4 7단계): 남기기만 하고 기다림이나 횟수를 바꾸지 않는다
+      if (e.kind === "opinion") break;
       if (e.kind === "product") {
         // 제품 목표를 받음 (조각 4): 지금 하던 작업·스프린트가 끝나면 스토리의 Stage 0보다 먼저 N00을 돈다.
         // N00이 검토를 기다리던 중에 새로 말하면 그 대기를 풀고 새 말로 다시 쓴다

@@ -50,7 +50,7 @@
 
 ### 조각 4 ([명세](../docs/harness-slice4.md))
 
-명세 승인 (2026-11-30). 6단계까지 마쳤습니다.
+명세 승인 (2026-11-30). 7단계까지 마쳤습니다.
 
 | 단계 | 내용 | 상태 |
 |---|---|---|
@@ -60,7 +60,7 @@
 | 4 | Stage 3: N31 시연, N31F, N32 리뷰 세션과 진행도 | 끝 (스프린트 백로그를 끝내면 Stage 3, N31 시연과 마지막 N28 재사용, N31F 나란히 비교 이미지, N32 리뷰 세션 판정과 관문 `verify_complete`, 원장 `progress`, `.4dd/sprint/<SP>/`) |
 | 5 | N33 스프린트 리뷰 페이지, `4dd feedback`, 피드백 분류, 다음 스프린트의 스토리 | 끝 (`answer: feedback`, 스프린트 리뷰 페이지, `4dd feedback`과 `--fill`, 원장 `feedback`과 넓힌 `classify`, 분류 세션과 관문 `feedback_classified`, 새 요구는 새 기능·화면 수정과 버그는 다시 연 기능, `specs/backlog.md`, 관문 `bug_scenario`와 다시 연 기능의 `requirements_kept`, N33 뒤 진행도) |
 | 6 | Stage 4: 회고 패킷, 회고 세션, 학습 후보, 서비스 완성 | 끝 (N41~N44 회고 세션 `session: stage`, 회고 패킷 `.4dd/sprint/<SP>/retro-packet.md`, 관문 `retro_evidence`·`learnings_append_only`, 학습 후보는 하네스가 더함, 서비스 완성 검토 페이지와 패킷 `done`·원장 `project_done`, `4dd report --sprint`·`4dd sprint`, 보류한 버그는 `4dd story`로 다시 받음) |
-| 7 | 검토 페이지의 승인 버튼과 댓글, `po` 설정 | 계획 |
+| 7 | 검토 페이지의 승인 버튼과 댓글, `po` 설정 | 끝 (버튼 칸과 카드 「댓글」, 버튼 글 `승인 RV7 · 해시 8자`·`고칠 점`·`피드백`, `--channel page --who --comment`, 설정 `po: {name}`, PO가 아닌 사람의 글은 의견 `kind: opinion`이나 이해관계자 피드백, `4dd human opinion`, 창구 스킬. 오너 휴대폰 확인은 10단계) |
 | 8 | 시험 세트와 `4dd replay` | 계획 |
 | 9 | Claude 실제 실행 (스프린트 두 바퀴) | 계획 |
 | 10 | 완료 기준 전체: Codex, 오너가 PO인 스프린트 리뷰 | 계획 |

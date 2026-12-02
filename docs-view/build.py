@@ -1598,6 +1598,11 @@ def page_slice4(ctx):
     bsec = section(sd, "## 검토 페이지의 승인 버튼과 댓글")
     button_flow = plain_flow(ctx, bsec, "승인 버튼")
     button_cards = bullet_cards(ctx, bsec, "버튼과 댓글")
+    # 누가 보냈나에 따라 (7단계): 설정의 PO와 다른 사람
+    who_rows = "".join(
+        f'<div class="less-row pair"><b>{inline(r["보낸 사람"])}</b><span class="before"><b>버튼</b> {chipify(ctx, r["버튼 (승인, 고칠 점)"])}</span><span class="arrow" aria-hidden="true">·</span><span class="after"><b>카드 댓글</b> {chipify(ctx, r["카드 댓글"])}</span></div>'
+        for r in first_table(sd, "## 검토 페이지의 승인 버튼과 댓글")
+    )
     # 회고 (6단계): 흐름 상자와 회고 뒤 두 갈래(서비스 완성 · 다음 스프린트)
     rsec = section(sd, "## 회고와 개선 후보")
     retro = bullet_cards(ctx, rsec, "회고")
@@ -1695,6 +1700,8 @@ def page_slice4(ctx):
   <h2>검토 페이지의 승인 버튼과 댓글</h2>
   <p>PO가 휴대폰에서 버튼을 누르면 창구 세션이 받아 원장에 남깁니다. 채팅으로 답하는 길도 그대로입니다.</p>
   <div class="pipeline">{button_flow}</div>
+  <h3 class="sub">보낸 사람에 따라: 버튼 · 카드 댓글</h3>
+  <div class="less">{who_rows}</div>
   <div class="cards onto-cards">{button_cards}</div>
 </section>
 <section>

@@ -200,7 +200,7 @@ function decideReview(events: LedgerEvent[], nodes: NodeSet, state: State, hold:
   const ends = events.filter((e): e is NodeEnd => e.type === "node_end" && e.task === null && e.sprint === state.sprint && (nodes.nodes[e.node]?.stage ?? 0) >= 3);
   const end = ends.at(-1)!;
   const since = events.slice(events.lastIndexOf(end) + 1);
-  const humans = since.filter((e): e is Human => e.type === "human" && e.task === null && e.sprint === state.sprint);
+  const humans = since.filter((e): e is Human => e.type === "human" && e.kind !== "opinion" && e.task === null && e.sprint === state.sprint);
   const human = humans.length > 0;
   const def = nodes.nodes[end.node];
   // 서비스 완성 검토 (N44): PO가 승인하면 서비스 완성, 되돌리면 다음 스프린트로
@@ -237,7 +237,8 @@ function inUnit(e: LedgerEvent, state: State): e is NodeEnd {
  * 제품 목표(N00)의 개입은 기능이 없지만 Stage 0을 도는 기능의 것이 아니다
  */
 function unitHuman(e: LedgerEvent, state: State, nodes: NodeSet): e is Human {
-  if (e.type !== "human" || isProductNode(nodes, e.node)) return false;
+  // PO가 아닌 사람의 의견(조각 4 7단계)은 다음 할 일을 바꾸지 않는다
+  if (e.type !== "human" || e.kind === "opinion" || isProductNode(nodes, e.node)) return false;
   if (state.task) return e.task === state.task;
   if (sprintPlanning(state)) return e.task === null && e.sprint === state.sprint;
   return e.task === null && !e.sprint && (e.feature === undefined || e.feature === state.planning);
@@ -303,7 +304,7 @@ function decideProduct(events: LedgerEvent[], nodes: NodeSet): Step {
   const ends = events.slice(since + 1).filter((e): e is NodeEnd => e.type === "node_end" && e.node === id && e.task === null);
   const end = ends.at(-1);
   if (!end) return { kind: "node", node: id };
-  const human = events.slice(events.lastIndexOf(end) + 1).some((e) => e.type === "human" && e.node === id && e.task === null);
+  const human = events.slice(events.lastIndexOf(end) + 1).some((e) => e.type === "human" && e.kind !== "opinion" && e.node === id && e.task === null);
   if (human) return { kind: "node", node: id };
   if (end.result === "pass" || end.result === "wait") return { kind: "human", node: id, reason: "review" };
   return { kind: "node", node: id };

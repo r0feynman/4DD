@@ -51,6 +51,11 @@ const ConfigSchema = z.strictObject({
       ignore: z.strictObject({ top: z.number().int().min(0).optional(), bottom: z.number().int().min(0).optional() }).optional(),
     })
     .optional(),
+  /**
+   * PO 한 사람 (조각 4 7단계). 검토 페이지의 버튼(Claude에게 보내기)으로 온 승인은 보낸 사람이 이 이름일 때만 받는다.
+   * 다른 사람의 글은 의견(N00·N04·N15·N44)이나 이해관계자 피드백(N33)으로만 남는다
+   */
+  po: z.strictObject({ name: z.string().min(1) }).optional(),
   /** 가상 기기 (조각 3, 모바일). avd 이름, SDK 경로(없으면 ANDROID_HOME, ~/Android/Sdk), 부팅 기다리는 시간 */
   device: z
     .strictObject({

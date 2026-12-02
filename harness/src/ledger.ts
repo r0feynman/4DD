@@ -140,8 +140,11 @@ export const EventSchema = z.discriminatedUnion("type", [
     id: Id("HU"),
     node: Node,
     task: Task.nullable(),
-    /** product: PO가 만들 서비스를 말함 (조각 4, 4dd product). 그 말이 N00의 입력이다 */
-    kind: z.enum(["approve", "edit", "hint", "reject", "reclassify", "hold", "story", "product"]),
+    /**
+     * product: PO가 만들 서비스를 말함 (조각 4, 4dd product). 그 말이 N00의 입력이다
+     * · opinion: 설정의 PO가 아닌 사람이 검토 페이지에서 보낸 승인·고칠 점 (조각 4 7단계). 의견으로만 남고 기다림을 풀지 않는다
+     */
+    kind: z.enum(["approve", "edit", "hint", "reject", "reclassify", "hold", "story", "product", "opinion"]),
     reason: Cause.optional(),
     /** reclassify일 때 바로잡은 원인, reject(N04)일 때 고칠 곳의 원인 */
     cause: Cause.optional(),
@@ -154,7 +157,14 @@ export const EventSchema = z.discriminatedUnion("type", [
     review: Id("RV").optional(),
     /** po: PO의 말을 창구가 옮김 · dev: 개발자가 직접 · script: 각본 PO (사람 개입 수에 넣지 않음) */
     by: z.enum(["po", "dev", "script"]).optional(),
-    channel: z.enum(["chat", "terminal"]).optional(),
+    /** page: 검토 페이지의 버튼(아티팩트 댓글의 Claude에게 보내기)으로 온 답 (조각 4 7단계) */
+    channel: z.enum(["chat", "terminal", "page"]).optional(),
+    /** 보낸 사람 이름의 해시 (조각 4 7단계: 버튼과 댓글) */
+    who: z.string().min(1).optional(),
+    /** 버튼 글이나 댓글의 아티팩트 댓글 ID (나중에 대조할 수 있게) */
+    comment: z.string().min(1).optional(),
+    /** 카드 댓글이면 그 카드 (조각 4 7단계, 의견) */
+    on: z.string().regex(/^[RSTP]\d+$/).optional(),
     /** 작업 노드의 승인을 되돌릴 때 고칠 노드 (N15 → N11·N13·N14·N15) */
     to: Node.optional(),
     /** 스프린트의 Stage 1에서 한 개입 (조각 4) */
@@ -247,7 +257,9 @@ export const EventSchema = z.discriminatedUnion("type", [
     quote_hash: z.string().min(1),
     on: z.string().regex(/^[RSTP]\d+$/).optional(),
     fills: z.array(z.string().regex(/^P\d+$/)).optional(),
-    channel: z.enum(["chat", "terminal"]),
+    channel: z.enum(["chat", "terminal", "page"]),
+    /** 버튼 글이나 카드 댓글의 아티팩트 댓글 ID (조각 4 7단계) */
+    comment: z.string().min(1).optional(),
   }),
   /**
    * 서비스 완성 (조각 4). 완성 조건을 모두 채우고 열린 버그가 없는 스프린트의 회고(N44) 뒤 PO가 승인함.

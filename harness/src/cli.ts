@@ -22,7 +22,7 @@ import { bashViolation, canSessionWrite } from "./lock.ts";
 import { CAUSES, getNode, loadNodes, type Cause } from "./nodes.ts";
 import { loadState, type State } from "./state.ts";
 import { checkProject, formatIssues, nextIds } from "./trace.ts";
-import { approveReview, buildReview, recordFeedback, recordPublished, rejectReview, tellProduct, tellStory, type Speaker } from "./po.ts";
+import { approveReview, buildReview, recordFeedback, recordOpinion, recordPublished, rejectReview, tellProduct, tellStory, type Speaker } from "./po.ts";
 import { checkProductLinks, readProduct } from "./product.ts";
 import { writeProgress } from "./progress.ts";
 import { featureOfTask, STORY_TYPES, type StoryType } from "./plan.ts";
@@ -37,7 +37,8 @@ const USAGE = `사용법: 4dd <명령>
   story --feature <이름> [--type mobile|web|backend] "<PO의 말>" [--by po|dev|script] [--channel chat|terminal]   N01: 스토리를 받아 줄에 세운다. 차례가 오면 그 기능의 Stage 0을 돌고, N04 승인을 받은 기능은 한 스프린트로 묶인다 (PO 창구). --type은 「기능 단위」 프로젝트에서 기능의 작업 유형
   review [--url <주소> [--id RV…]] [--root 폴더]   기다리는 승인(N00, N04, N15)의 검토 페이지나 스프린트 리뷰 페이지(N33)를 만든다. --url은 게시한 주소를 남긴다 (PO 창구)
   feedback --review <RV…> --quote "<말>" [--by po|stakeholder|script] [--who <이름>] [--on <카드 ID>] [--fill P3]   N33: 스프린트 리뷰에서 PO와 이해관계자의 말을 그대로 남긴다. PO의 답(「의견 없음」도 답)이 오면 4dd run이 분류해 다음 스프린트의 스토리로 만든다. --fill은 PO가 「채움」이라고 한 완성 조건 (PO 창구, 조각 4)
-  human approve --review <RV…> --quote "<PO의 말>"   검토 해시를 확인하고 승인, 스테이지 패킷을 남긴다 (PO 창구)
+  human approve --review <RV…> --quote "<PO의 말>" [--channel page --who <보낸 사람> --comment <댓글 ID>]   검토 해시를 확인하고 승인, 스테이지 패킷을 남긴다 (PO 창구). --channel page는 검토 페이지의 버튼 글(「승인 RV7 · 해시 8자」): 설정의 PO가 보낸 것만 승인, 다른 사람의 글은 의견으로 남고 거부 (조각 4)
+  human opinion --review <RV…> --who <이름> [--on <카드 ID>] --comment <댓글 ID> --quote "<댓글 그대로>"   승인 페이지의 카드 댓글을 의견으로 남긴다. 승인·되돌림이 아님 (PO 창구, 조각 4)
   human reject --review <RV…> (--cause <원인> | --to <노드> [--feature <기능>]) --quote "<PO의 말>"   되돌린다. PO의 말은 다음 차례의 힌트와 학습 후보가 된다 (PO 창구). 스프린트의 N15를 N13·N14로 되돌릴 때 기능이 여럿이면 --feature
   report [--sprint SP…] [--root 폴더]          원장만으로 개선 지표와 반복 실수·비효율 질의 결과, 스프린트별 지표 (.4dd/report.md). --sprint는 그 스프린트의 회고 패킷도 다시 만듦 (조각 4)
   sprint [--root 폴더]                         지금 스프린트, 묶인 기능, 스테이지, 완성 조건 진행도 (조각 4)
@@ -93,12 +94,18 @@ function parseArgs(args: string[]): { pos: string[]; opt: Record<string, string 
 const str = (v: string | true | undefined): string | undefined => (typeof v === "string" ? v : undefined);
 
 /** --by, --channel: 누가 어느 통로로 (기본은 PO가 채팅으로) */
+/** --by, --channel, --who, --comment: 누가 어느 통로로 (기본은 PO가 채팅으로). page는 검토 페이지의 버튼 (조각 4 7단계) */
 function speaker(opt: Record<string, string | true>): Speaker {
   const by = str(opt.by);
   const channel = str(opt.channel);
   if (by && !["po", "dev", "script"].includes(by)) throw new Error("--by는 po, dev, script 가운데 하나입니다");
-  if (channel && !["chat", "terminal"].includes(channel)) throw new Error("--channel은 chat, terminal 가운데 하나입니다");
-  return { ...(by ? { by: by as Speaker["by"] } : {}), ...(channel ? { channel: channel as Speaker["channel"] } : {}) };
+  if (channel && !["chat", "terminal", "page"].includes(channel)) throw new Error("--channel은 chat, terminal, page 가운데 하나입니다");
+  return {
+    ...(by ? { by: by as Speaker["by"] } : {}),
+    ...(channel ? { channel: channel as Speaker["channel"] } : {}),
+    ...(str(opt.who) ? { who: str(opt.who) } : {}),
+    ...(str(opt.comment) ? { comment: str(opt.comment) } : {}),
+  };
 }
 
 function out(text: string): void {
@@ -369,16 +376,17 @@ function main(argv: string[]): number {
         return 1;
       }
       const channel = str(opt.channel);
-      if (channel && !["chat", "terminal"].includes(channel)) {
-        err("--channel은 chat, terminal 가운데 하나입니다");
+      if (channel && !["chat", "terminal", "page"].includes(channel)) {
+        err("--channel은 chat, terminal, page 가운데 하나입니다");
         return 1;
       }
       const fills = str(opt.fill)?.split(",").map((x) => x.trim()).filter(Boolean);
       out(
         recordFeedback(resolve(str(opt.root) ?? "."), reviewId, quote, {
           ...(by ? { by: by as "po" | "stakeholder" | "script" } : {}),
-          ...(channel ? { channel: channel as "chat" | "terminal" } : {}),
+          ...(channel ? { channel: channel as "chat" | "terminal" | "page" } : {}),
           ...(str(opt.who) ? { who: str(opt.who) } : {}),
+          ...(str(opt.comment) ? { comment: str(opt.comment) } : {}),
           ...(str(opt.on) ? { on: str(opt.on) } : {}),
           ...(fills?.length ? { fills } : {}),
         }),
@@ -394,6 +402,10 @@ function main(argv: string[]): number {
         out(approveReview(root, reviewId, quote, speaker(opt)));
         return 0;
       }
+      if (pos[0] === "opinion") {
+        out(recordOpinion(root, reviewId, quote, { ...speaker(opt), ...(str(opt.on) ? { on: str(opt.on) } : {}) }));
+        return 0;
+      }
       if (pos[0] === "reject") {
         const cause = str(opt.cause);
         if (cause && !(CAUSES as readonly string[]).includes(cause)) {
@@ -403,7 +415,7 @@ function main(argv: string[]): number {
         out(rejectReview(root, reviewId, quote, { ...speaker(opt), ...(cause ? { cause: cause as Cause } : {}), ...(str(opt.to) ? { to: str(opt.to) } : {}), ...(str(opt.feature) ? { feature: str(opt.feature) } : {}) }));
         return 0;
       }
-      err("검토 답은 4dd human approve|reject --review <RV…> --quote \"<PO의 말>\" 꼴입니다");
+      err("검토 답은 4dd human approve|reject|opinion --review <RV…> --quote \"<PO의 말>\" 꼴입니다");
       return 1;
     }
     if (cmd === "human") {
@@ -415,7 +427,11 @@ function main(argv: string[]): number {
       }
       const minutes = str(opt.minutes);
       const who = speaker(opt);
-      out(humanAction(resolve(str(opt.root) ?? "."), kind, pos.slice(1).join(" ") || undefined, minutes ? Number(minutes) : undefined, { ...who, ...(str(opt.to) ? { to: str(opt.to) } : {}) }));
+      if (who.channel === "page") {
+        err("버튼 답은 검토 페이지의 답(--review)으로만 받습니다");
+        return 1;
+      }
+      out(humanAction(resolve(str(opt.root) ?? "."), kind, pos.slice(1).join(" ") || undefined, minutes ? Number(minutes) : undefined, { ...(who.by ? { by: who.by } : {}), ...(who.channel ? { channel: who.channel as "chat" | "terminal" } : {}), ...(str(opt.to) ? { to: str(opt.to) } : {}) }));
       return 0;
     }
     if (cmd === "report") {

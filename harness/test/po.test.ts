@@ -140,7 +140,11 @@ describe("검토 페이지와 승인 (N04)", () => {
     expect(html).toContain('<span class="id id-S">S5</span>');
     expect(html).toContain("모든 시나리오의 시작");
     expect(html).toContain('prefers-color-scheme: dark');
-    expect(html).not.toMatch(/<script/i);
+    // 바깥 스크립트는 없고, 버튼으로 답하기(조각 4 7단계)의 스크립트 하나만 페이지 안에 있다
+    expect(html).not.toMatch(/<script[^>]+src=/i);
+    expect(html.match(/<script>/g)).toHaveLength(1);
+    expect(html).toContain(`data-ok="승인 RV1 · ${r.hash.slice(0, 8)}" data-fix="고칠 점 RV1 · "`);
+    expect(html).toContain('data-card="R4" id="card-R4" data-comment-target');
     const ev = readEvents(root).events.filter((e) => e.type === "review").at(-1);
     expect(ev).toMatchObject({ type: "review", id: "RV1", action: "built", node: "N04", feature: F });
     expect(dirty()).toBe("");

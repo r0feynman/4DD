@@ -39,7 +39,12 @@ export class PoError extends Error {
 export interface Speaker {
   /** po: PO의 말을 창구가 옮김 · dev: 개발자가 직접 · script: 각본 PO */
   by?: "po" | "dev" | "script";
-  channel?: "chat" | "terminal";
+  /** page: 검토 페이지의 버튼으로 온 답 (조각 4 7단계, 아티팩트 댓글의 Claude에게 보내기) */
+  channel?: "chat" | "terminal" | "page";
+  /** 보낸 사람 이름 (원장에는 해시만). 버튼 답이면 꼭 있어야 하고 설정의 PO와 견준다 */
+  who?: string;
+  /** 버튼 글이나 댓글의 아티팩트 댓글 ID */
+  comment?: string;
   /** 기능의 작업 유형 (조각 3, 4dd story --type). 프로젝트가 「기능 단위」일 때 씀 */
   type?: StoryType;
 }
@@ -91,6 +96,107 @@ function waitingReview(root: string, nodes: NodeSet, state: State): Waiting {
   const feature = state.planning ?? (task ? featureOfTask(root, task) : null) ?? state.feature;
   if (!feature) throw new PoError("어느 기능의 승인인지 모릅니다");
   return { node, feature, task };
+}
+
+// ---------------------------------------------------------------- 검토 페이지의 버튼 (조각 4 7단계)
+
+/**
+ * 버튼 글: `승인 RV7 · 1a2b3c4d` · `고칠 점 RV7 · <글>` · `피드백 RV7 · <글>` (스프린트 리뷰).
+ * 창구는 받은 글을 그대로 --quote로 넘기고, 하네스가 검토 ID와 해시 앞 8자를 확인한다
+ */
+export function parseButtonText(text: string): { kind: "approve" | "fix" | "feedback"; review: string; hash?: string; body: string } | null {
+  const t = text.trim();
+  const ok = /^승인\s+(RV\d+)\s*·\s*([0-9a-f]{8})\s*$/.exec(t);
+  if (ok) return { kind: "approve", review: ok[1], hash: ok[2], body: "" };
+  const m = /^(고칠 점|피드백)\s+(RV\d+)\s*·\s*([\s\S]+)$/.exec(t);
+  return m ? { kind: m[1] === "고칠 점" ? "fix" : "feedback", review: m[2], body: m[3].trim() } : null;
+}
+
+const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+const whoHash = (who: string | undefined) => (who?.trim() ? { who: sha256(who.trim()).slice(0, 12) } : {});
+
+/** 이미 옮긴 댓글인가 (같은 버튼 글이나 댓글을 두 번 옮기지 않게) */
+function commentUsed(events: LedgerEvent[], comment: string | undefined): boolean {
+  return !!comment && events.some((e) => (e.type === "human" || e.type === "feedback") && e.comment === comment);
+}
+
+/**
+ * 버튼 답(channel: page) 확인: 설정에 PO가 있고, 보낸 사람이 있으며, 같은 댓글을 두 번 옮기지 않음.
+ * 돌려주는 값: 보낸 사람이 설정의 PO인가
+ */
+function checkPageSpeaker(root: string, who: Speaker, events: LedgerEvent[]): boolean {
+  if (who.channel !== "page") return true;
+  const po = loadConfig(root).po?.name;
+  if (!po) throw new PoError("4dd.config.yaml에 po(PO 한 사람)가 없어 버튼 답을 받을 수 없습니다. 채팅으로 받은 답만 옮깁니다");
+  if (!who.who?.trim()) throw new PoError("버튼 답에는 보낸 사람(--who)이 있어야 합니다");
+  if (commentUsed(events, who.comment)) throw new PoError(`이미 옮긴 댓글입니다: ${who.comment}`);
+  return sameName(who.who, po);
+}
+
+/** PO가 아닌 사람이 검토 페이지에서 보낸 승인·고칠 점: 의견으로만 남기고 거부한다 (조각 4 7단계) */
+function refuseAsOpinion(root: string, nodes: NodeSet, node: string, reviewId: string, quote: string, who: Speaker, scope: { task: string | null; feature?: string | null; sprint?: string }): never {
+  const H = nodes.version;
+  const { events } = readEvents(root);
+  const id = nextId(events, "HU");
+  const hash = saveText(root, id, quote);
+  appendEvent(root, H, {
+    type: "human",
+    id,
+    node,
+    task: scope.task,
+    kind: "opinion",
+    ...(scope.sprint ? { sprint: scope.sprint } : scope.feature ? { feature: scope.feature } : {}),
+    review: reviewId,
+    by: "po",
+    channel: "page",
+    text_hash: hash,
+    ...whoHash(who.who),
+    ...(who.comment ? { comment: who.comment } : {}),
+  });
+  const sha = commit(root, node, scope.feature ?? null, `${node}: 의견 (${reviewId}, PO가 아닌 사람)`, [`4DD-Human: ${id}`, `4DD-Review: ${reviewId}`]);
+  appendEvent(root, H, { type: "commit", sha, node, task: scope.task });
+  loadState(root);
+  throw new PoError(`${who.who}님은 설정의 PO가 아니라 승인이나 되돌림을 받지 않습니다. 의견 ${id}로 남겼습니다 (기다림은 그대로)`);
+}
+
+/**
+ * 검토 페이지(승인 페이지)의 카드 댓글을 의견으로 남긴다 (조각 4 7단계). 창구가 승인이나 고칠 점을 옮길 때 그 페이지의 댓글을 읽어 그대로 남긴다.
+ * 의견은 승인·되돌림이 되지 않고 기다림을 바꾸지 않는다. 스프린트 리뷰(N33)의 댓글은 4dd feedback으로 남긴다
+ */
+export function recordOpinion(root: string, reviewId: string, quote: string, who: Speaker & { on?: string }, env: NodeJS.ProcessEnv = process.env): string {
+  refuseInSession(env);
+  if (!quote.trim()) throw new PoError("댓글을 그대로 남겨야 합니다 (--quote \"…\")");
+  if (!who.who?.trim()) throw new PoError("댓글을 단 사람(--who)이 있어야 합니다");
+  if (who.on && !/^[RSTP]\d+$/.test(who.on)) throw new PoError(`--on은 카드 ID(R4, S5, T6, P1) 하나입니다: ${who.on}`);
+  const nodes = loadNodes();
+  const H = nodes.version;
+  const { events } = readEvents(root);
+  const review = events.find((e): e is ReviewEvent => e.type === "review" && e.action === "built" && e.id === reviewId);
+  if (!review) throw new PoError(`검토 페이지 ${reviewId}가 없습니다`);
+  if (getNode(nodes, review.node).answer) throw new PoError(`${reviewId}는 스프린트 리뷰 페이지입니다. 댓글은 4dd feedback --review ${reviewId} --by stakeholder로 남깁니다`);
+  if (commentUsed(events, who.comment)) throw new PoError(`이미 옮긴 댓글입니다: ${who.comment}`);
+  const po = loadConfig(root).po?.name;
+  const id = nextId(events, "HU");
+  const hash = saveText(root, id, quote);
+  appendEvent(root, H, {
+    type: "human",
+    id,
+    node: review.node,
+    task: review.task,
+    kind: "opinion",
+    ...(review.sprint ? { sprint: review.sprint } : review.feature ? { feature: review.feature } : {}),
+    review: reviewId,
+    ...(po && sameName(who.who, po) ? { by: "po" as const } : {}),
+    channel: "page",
+    text_hash: hash,
+    ...whoHash(who.who),
+    ...(who.comment ? { comment: who.comment } : {}),
+    ...(who.on ? { on: who.on } : {}),
+  });
+  const sha = commit(root, review.node, review.sprint ? null : (review.feature ?? null), `${review.node}: 의견 (${reviewId}${who.on ? `, ${who.on}` : ""})`, [`4DD-Human: ${id}`, `4DD-Review: ${reviewId}`]);
+  appendEvent(root, H, { type: "commit", sha, node: review.node, task: review.task });
+  loadState(root);
+  return `${id} 댓글을 의견으로 남겼습니다 (${reviewId}${who.on ? ` · ${who.on}` : ""}). 승인이나 되돌림은 아닙니다`;
 }
 
 // ---------------------------------------------------------------- 4dd product (N00, 조각 4)
@@ -249,6 +355,14 @@ export function approveReview(root: string, reviewId: string, quote: string, who
   const { review, node, feature, task, sprint, features } = checkReview(root, nodes, reviewId);
   const def = getNode(nodes, node);
   if (def.answer) throw new PoError(`${reviewId}는 스프린트 리뷰 페이지입니다. 승인하지 않고 PO의 답을 4dd feedback --review ${reviewId} --quote "<PO의 말>"로 남깁니다`);
+  // 버튼 답 (조각 4 7단계): 설정의 PO만 승인한다. 버튼 글의 검토 ID와 해시 앞 8자가 이 페이지와 같아야 한다
+  if (!checkPageSpeaker(root, who, readEvents(root).events)) refuseAsOpinion(root, nodes, node, reviewId, quote, who, { task, feature, ...(sprint ? { sprint } : {}) });
+  if (who.channel === "page") {
+    const b = parseButtonText(quote);
+    if (!b || b.kind !== "approve") throw new PoError(`버튼 승인 글은 「승인 ${reviewId} · ${review.hash.slice(0, 8)}」 꼴입니다: ${quote.slice(0, 60)}`);
+    if (b.review !== reviewId || b.hash !== review.hash.slice(0, 8)) throw new PoError(`버튼을 누른 페이지(${b.review} · ${b.hash})가 지금 검토 페이지(${reviewId} · ${review.hash.slice(0, 8)})와 다릅니다. 새 페이지를 보여 주고 다시 받습니다`);
+  }
+  const page = { ...whoHash(who.who), ...(who.comment ? { comment: who.comment } : {}) };
   // 검토 해시: PO가 본 것과 승인되는 것이 같아야 한다
   const now = combinedHash(hashFiles(root, review.files.map((f) => f.path)));
   if (now !== review.hash) {
@@ -271,7 +385,7 @@ export function approveReview(root: string, reviewId: string, quote: string, who
     if (!serviceComplete(events, sprint) || openBugs(events).length) throw new PoError(`${sprint} 스프린트는 완성 조건을 모두 채우지 못했거나 열린 버그가 있어 서비스 완성을 승인할 수 없습니다`);
     const filled = sprintProgress(events, sprint)!.filled;
     const hash = saveText(root, id, quote);
-    appendEvent(root, H, { type: "human", id, node, task: null, kind: "approve", sprint, review: reviewId, by: who.by ?? "po", channel: who.channel ?? "chat", text_hash: hash });
+    appendEvent(root, H, { type: "human", id, node, task: null, kind: "approve", sprint, review: reviewId, by: who.by ?? "po", channel: who.channel ?? "chat", text_hash: hash, ...page });
     const pk = nextId(readEvents(root).events, "PK");
     appendEvent(root, H, { type: "packet", id: pk, boundary: "done", sprint, files: review.files, refs: filled, review: reviewId });
     appendEvent(root, H, { type: "project_done", sprint, filled, review: reviewId });
@@ -283,7 +397,7 @@ export function approveReview(root: string, reviewId: string, quote: string, who
   const hash = saveText(root, id, quote);
   if (feature === null) {
     // 제품 목표 (조각 4): 패킷 product 하나가 product.md와 완성 조건 ID를 고정한다
-    appendEvent(root, H, { type: "human", id, node, task: null, kind: "approve", review: reviewId, by: who.by ?? "po", channel: who.channel ?? "chat", text_hash: hash });
+    appendEvent(root, H, { type: "human", id, node, task: null, kind: "approve", review: reviewId, by: who.by ?? "po", channel: who.channel ?? "chat", text_hash: hash, ...page });
     const pk = nextId(readEvents(root).events, "PK");
     appendEvent(root, H, { type: "packet", id: pk, boundary: "product", files: review.files, refs: (readProduct(root)?.conditions ?? []).map((c) => c.id), review: reviewId });
     writeBaseline(root, computeBaseline(root, loadConfig(root)));
@@ -292,7 +406,7 @@ export function approveReview(root: string, reviewId: string, quote: string, who
     loadState(root);
     return `${id} 승인을 남겼습니다 (${reviewId}, 패킷 product ${pk}). 4dd run으로 이어 갑니다`;
   }
-  appendEvent(root, H, { type: "human", id, node, task, kind: "approve", ...(sprint ? { sprint } : { feature }), review: reviewId, by: who.by ?? "po", channel: who.channel ?? "chat", text_hash: hash });
+  appendEvent(root, H, { type: "human", id, node, task, kind: "approve", ...(sprint ? { sprint } : { feature }), review: reviewId, by: who.by ?? "po", channel: who.channel ?? "chat", text_hash: hash, ...page });
   // 스프린트의 패킷 1 → 2는 기능마다 하나씩, 그 기능의 파일과 스프린트 파일을 고정한다 (조각 4)
   const pks: string[] = [];
   for (const f of features ?? [feature]) {
@@ -325,12 +439,20 @@ export function rejectReview(root: string, reviewId: string, quote: string, opts
   const H = nodes.version;
   const { node, feature, task, sprint, features } = checkReview(root, nodes, reviewId);
   const def = getNode(nodes, node);
+  // 버튼 답 (조각 4 7단계): 설정의 PO만 되돌린다. 버튼 글 「고칠 점 RV7 · <글>」의 글만 PO의 말로 남긴다
+  if (!checkPageSpeaker(root, opts, readEvents(root).events)) refuseAsOpinion(root, nodes, node, reviewId, quote, opts, { task, feature, ...(sprint ? { sprint } : {}) });
+  if (opts.channel === "page") {
+    const b = parseButtonText(quote);
+    if (!b || b.kind !== "fix" || b.review !== reviewId) throw new PoError(`버튼 되돌림 글은 「고칠 점 ${reviewId} · <글>」 꼴입니다: ${quote.slice(0, 60)}`);
+    quote = b.body;
+  }
+  const page = { ...whoHash(opts.who), ...(opts.comment ? { comment: opts.comment } : {}) };
   if (def.approve?.packet === "done" && sprint) {
     // 서비스 완성을 미룸 (조각 4 N44): 스프린트를 닫고 다음 스프린트의 스토리를 기다린다. PO의 말은 그대로 남긴다
     const { events } = readEvents(root);
     const id = nextId(events, "HU");
     const hash = saveText(root, id, quote);
-    appendEvent(root, H, { type: "human", id, node, task: null, kind: "reject", sprint, review: reviewId, by: opts.by ?? "po", channel: opts.channel ?? "chat", text_hash: hash });
+    appendEvent(root, H, { type: "human", id, node, task: null, kind: "reject", sprint, review: reviewId, by: opts.by ?? "po", channel: opts.channel ?? "chat", text_hash: hash, ...page });
     const sha = commit(root, node, null, `${node}: 서비스 완성을 미룸 (${sprint}, ${reviewId})`, [`4DD-Human: ${id}`, `4DD-Review: ${reviewId}`]);
     appendEvent(root, H, { type: "commit", sha, node, task: null });
     loadState(root);
@@ -366,6 +488,7 @@ export function rejectReview(root: string, reviewId: string, quote: string, opts
     text_hash: hash,
     ...(opts.cause ? { cause: opts.cause } : {}),
     ...(opts.to ? { to: opts.to } : {}),
+    ...page,
   });
   // PO의 말도 학습 후보 (조각 2 정한 것): 같은 종류의 되돌림이 반복되면 지시문 「주의점」 후보가 된다
   const lid = opts.by === "script" ? null : addLearningCandidate(root, H, quote, [reviewId, id], node);
@@ -379,15 +502,17 @@ export function rejectReview(root: string, reviewId: string, quote: string, opts
 // ---------------------------------------------------------------- 4dd feedback (N33, 조각 4)
 
 export interface FeedbackOptions {
-  /** po: PO의 답 (스프린트 리뷰의 기다림을 풂) · stakeholder: 이해관계자 · script: 각본 PO */
+  /** po: PO의 답 (스프린트 리뷰의 기다림을 풂) · stakeholder: 이해관계자 · script: 각본 PO. 버튼 답은 보낸 사람이 설정의 PO가 아니면 이해관계자 */
   by?: "po" | "stakeholder" | "script";
+  /** 버튼 글이나 카드 댓글의 아티팩트 댓글 ID (조각 4 7단계) */
+  comment?: string;
   /** 보낸 사람 이름 (원장에는 해시만) */
   who?: string;
   /** 어느 카드에 단 말인가 (R4, S5, T6, P1) */
   on?: string;
   /** PO가 「채움」이라고 한 완성 조건 (확인 방법이 PO인 것) */
   fills?: string[];
-  channel?: "chat" | "terminal";
+  channel?: "chat" | "terminal" | "page";
 }
 
 /**
@@ -401,7 +526,19 @@ export function recordFeedback(root: string, reviewId: string, quote: string, op
   const H = nodes.version;
   const { state } = loadState(root);
   const { events } = readEvents(root);
-  const by = opts.by ?? "po";
+  let by = opts.by ?? "po";
+  // 버튼 글과 카드 댓글 (조각 4 7단계): 보낸 사람이 설정의 PO가 아니면 이해관계자의 말로 남는다. 버튼 글 「피드백 RV7 · <글>」은 글만 남긴다
+  if (opts.channel === "page") {
+    if (by !== "stakeholder" && !checkPageSpeaker(root, { channel: "page", ...(opts.who ? { who: opts.who } : {}), ...(opts.comment ? { comment: opts.comment } : {}) }, events)) {
+      if (opts.fills?.length) throw new PoError(`${opts.who}님은 설정의 PO가 아니라 완성 조건을 「채움」으로 정할 수 없습니다`);
+      by = "stakeholder";
+    } else if (by === "stakeholder" && commentUsed(events, opts.comment)) throw new PoError(`이미 옮긴 댓글입니다: ${opts.comment}`);
+    const b = parseButtonText(quote);
+    if (b) {
+      if (b.kind !== "feedback" || b.review !== reviewId) throw new PoError(`스프린트 리뷰의 버튼 글은 「피드백 ${reviewId} · <글>」 꼴입니다: ${quote.slice(0, 60)}`);
+      quote = b.body;
+    }
+  }
   const review = events.find((e): e is ReviewEvent => e.type === "review" && e.action === "built" && e.id === reviewId);
   if (!review) throw new PoError(`검토 페이지 ${reviewId}가 없습니다`);
   if (!getNode(nodes, review.node).answer || !review.sprint) throw new PoError(`${reviewId}는 스프린트 리뷰 페이지가 아닙니다 (${review.node}). 승인과 되돌림은 4dd human approve|reject로 남깁니다`);
@@ -438,6 +575,7 @@ export function recordFeedback(root: string, reviewId: string, quote: string, op
     ...(opts.on ? { on: opts.on } : {}),
     ...(fills.length ? { fills } : {}),
     channel: opts.channel ?? "chat",
+    ...(opts.comment ? { comment: opts.comment } : {}),
   });
   const sha = commit(root, review.node, null, `${review.node}: 피드백 ${id} (${review.sprint}, ${reviewId})`, [`4DD-Feedback: ${id}`, `4DD-Review: ${reviewId}`]);
   appendEvent(root, H, { type: "commit", sha, node: review.node, task: null });

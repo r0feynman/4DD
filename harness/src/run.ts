@@ -58,6 +58,7 @@ export function waitingMessage(s: State): string {
       "  4dd review                                   스프린트 리뷰 페이지를 만들고 아티팩트로 게시한 뒤 4dd review --url <주소>",
       '  4dd feedback --review <RV…> --quote "<PO의 말>" [--fill P3]          PO의 답 (「의견 없음」도 답). 고칠 점이 여럿이면 하나씩',
       '  4dd feedback --review <RV…> --by stakeholder --who <이름> --quote "<말>"   이해관계자의 말 (기다림을 풀지 않음)',
+      '  버튼 글(「피드백 RV… · <글>」)과 카드 댓글은 --channel page --who <보낸 사람> --comment <댓글 ID>를 붙여 그대로 옮김 (설정의 PO가 아니면 이해관계자의 말)',
     ].join("\n");
   }
   if (w?.reason === "review" && loadNodes().nodes[w.node]?.approve?.packet === "done") {
@@ -68,6 +69,7 @@ export function waitingMessage(s: State): string {
       "  4dd review                                   서비스 완성 검토 페이지를 만들고 아티팩트로 게시한 뒤 4dd review --url <주소>",
       '  4dd human approve --review <RV…> --quote "<PO의 말>"   서비스 완성',
       '  4dd human reject --review <RV…> --quote "<PO의 말>"    아직 아님: 스프린트를 닫고 다음 스프린트의 스토리를 기다림',
+      '  버튼 글(「승인 RV… · 해시 8자」, 「고칠 점 RV… · <글>」)은 --channel page --who <보낸 사람> --comment <댓글 ID>를 붙여 그대로 옮김',
     ].join("\n");
   }
   if (w?.reason === "review") {
@@ -77,6 +79,7 @@ export function waitingMessage(s: State): string {
       "  4dd review                                   검토 페이지를 만들고 아티팩트로 게시한 뒤 4dd review --url <주소>",
       '  4dd human approve --review <RV…> --quote "<PO의 말>"',
       '  4dd human reject --review <RV…> (--cause <원인> | --to <노드>) --quote "<PO의 말>"',
+      '  버튼 글(「승인 RV… · 해시 8자」, 「고칠 점 RV… · <글>」)은 --channel page --who <보낸 사람> --comment <댓글 ID>를 붙여 그대로 옮김 (설정의 PO만 승인)',
     ].join("\n");
   }
   if (w?.reason === "story") {

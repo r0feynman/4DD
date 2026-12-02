@@ -134,7 +134,7 @@ export function buildProgress(root: string, nodes: NodeSet, opts: { now?: Date; 
   const costs = ownCosts(events);
   const costUsd = Math.round([...costs.values()].reduce((a, b) => a + b, 0) * 1000) / 1000;
   const minutes = Math.round(ends.reduce((a, e) => a + (e.minutes ?? 0), 0));
-  const humans = events.filter((e) => e.type === "human" && e.by !== "script" && e.kind !== "story" && e.kind !== "product").length;
+  const humans = events.filter((e) => e.type === "human" && e.by !== "script" && e.kind !== "story" && e.kind !== "product" && e.kind !== "opinion").length;
 
   const product = readProduct(root);
   const current = state.task ? tasks.get(state.task) : undefined;
