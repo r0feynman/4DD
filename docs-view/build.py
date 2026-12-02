@@ -1004,6 +1004,53 @@ def slice_done(ctx, sd):
     )
 
 
+def slice_run(ctx, sd, heading):
+    """실제 실행 결과 (조각 4 9단계부터): 큰 숫자, 스프린트마다 완성 조건 점, 찾아 고친 것 카드, 시험 세트 첫 비교.
+    명세에 그 절이 없으면 빈 글을 돌려준다."""
+    sec = section(sd, heading)
+    if not sec.strip():
+        return ""
+    tbls = tables(sec)
+    if len(tbls) < 3:
+        raise BuildError(f"{heading}의 표 셋(요약, 스프린트마다, 시험 세트 첫 비교)을 찾지 못했습니다")
+    note = next((p.strip().lstrip("> ") for p in sec.split("\n\n") if p.strip().startswith(">")), "")
+    stats = "".join(f'<div class="stat"><b>{esc(r["값"])}</b><span>{esc(r["항목"])}</span></div>' for r in tbls[0])
+    lanes = []
+    for r in tbls[1]:
+        m = re.match(r"\s*(\d+)\s*/\s*(\d+)", r["완성 조건"])
+        on, total = (int(m.group(1)), int(m.group(2))) if m else (0, 0)
+        dots = "".join(f'<span class="dot{" on" if i < on else ""}"></span>' for i in range(total))
+        lanes.append(
+            f'<div class="card top c-scrum"><span class="k">{esc(r["스프린트"])} · {inline(r["다음"])}</span>'
+            f'<span class="t">{chipify(ctx, r["기능"])}</span>'
+            f'<span class="dots" aria-label="완성 조건 {esc(r["완성 조건"])}">{dots}<span class="n">{esc(r["완성 조건"])}</span></span>'
+            f'<span class="d">작업 {esc(r["작업"])} · 첫 통과율 {esc(r["첫 통과율"])} · 되돌림/작업 {esc(r["되돌림/작업"])} · 열린 버그 {esc(r["열린 버그"])}<br>스프린트 리뷰: {chipify(ctx, r["리뷰 피드백"])}</span></div>'
+        )
+    cols = list(tbls[2][0].keys()) if tbls[2] else []
+    replay = "".join(
+        f'<div class="less-row pair"><b>{inline(r[cols[0]])}</b><span class="before"><b>기준</b> {chipify(ctx, r[cols[1]])}</span><span class="arrow" aria-hidden="true">→</span><span class="after"><b>후보</b> {chipify(ctx, r[cols[2]])}</span></div>'
+        for r in tbls[2]
+    ) if len(cols) >= 3 else ""
+    after_replay = section(sec, "### 시험 세트 첫 비교")
+    replay_note = next((p.strip() for p in after_replay.split("\n\n") if p.strip() and not p.lstrip().startswith(("|", "-"))), "")
+    fixes = bullet_cards(ctx, section(sec, "### 찾아 고친 것"), "찾아 고친 것")
+    notes = "".join(f"<li>{chipify(ctx, l[2:].strip())}</li>" for l in section(sec, "### 스프린트마다").splitlines() if l.startswith("- "))
+    return f"""
+<section>
+  <h2>실제 실행 (9단계)</h2>
+  <p>{inline(note)}</p>
+  <div class="stats">{stats}</div>
+  <h3 class="sub">스프린트마다: 완성 조건을 채운 수(●)</h3>
+  <div class="cards onto-cards">{"".join(lanes)}</div>
+  <ul class="chk risks">{notes}</ul>
+  <h3 class="sub">찾아 고친 것</h3>
+  <div class="cards onto-cards">{fixes}</div>
+  <h3 class="sub">시험 세트 첫 비교 (실제 에이전트)</h3>
+  <p class="muted">{inline(replay_note)}</p>
+  <div class="less">{replay}</div>
+</section>"""
+
+
 def split_top(text, sep=", "):
     """괄호 밖의 sep로만 나눈다 ("Figma 노드(N00F, N03W)"는 한 덩어리)."""
     out, cur, depth, i = [], "", 0, 0
@@ -1778,6 +1825,7 @@ def page_slice4(ctx):
   <div class="lsteps">{steps_html}</div>
   <p class="route-note">{inline(order_note)}</p>
 </section>
+{slice_run(ctx, sd, "## 실제 실행 (9단계)")}
 <section>
   <h2>완료 기준</h2>
   <ul class="chk">{done_html}</ul>
