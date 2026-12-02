@@ -90,6 +90,15 @@ function reviewWhat(root: string, nodes: NodeSet, state: State, node: string): s
   return feature ? `「${featureTitle(root, feature)}」의 요구사항과 시나리오` : "스펙과 시나리오";
 }
 
+/**
+ * PO에게 전하는 줄에 쓰는 작업 이름: 작업 목록 줄의 「제목 — 설명」에서 제목만, 코드 표시(`)는 빼고, 길면 줄인다.
+ * (조각 4 9단계: 실제 N14가 쓴 작업 줄은 파일 경로와 함수 이름이 든 긴 설명이라 PO 줄이 읽히지 않았음)
+ */
+export function poTaskName(title: string): string {
+  const head = title.split(/\s+[—–]\s+/)[0].replace(/`/g, "").trim();
+  return head.length > 40 ? `${head.slice(0, 39).trimEnd()}…` : head;
+}
+
 export function buildProgress(root: string, nodes: NodeSet, opts: { now?: Date; run?: string | null; reason?: string | null } = {}): Progress {
   const now = opts.now ?? new Date();
   const { events } = readEvents(root);
@@ -123,7 +132,7 @@ export function buildProgress(root: string, nodes: NodeSet, opts: { now?: Date; 
   const blocked: Blocker[] = [];
   const w = state.waiting;
   if (w) {
-    const unit = w.task ? `「${tasks.get(w.task)?.title ?? w.task}」 작업` : null;
+    const unit = w.task ? `「${poTaskName(tasks.get(w.task)?.title ?? w.task)}」 작업` : null;
     if (w.reason === "review") {
       // 스프린트 리뷰 (조각 4 N33)는 승인이 아니라 PO의 답(피드백)을 기다린다
       const text = nodes.nodes[w.node]?.answer ? `${state.sprint ?? "이번"} 스프린트 리뷰 페이지에서 PO의 답(고칠 점, 새로 바라는 것, 「의견 없음」)을 기다립니다` : `${reviewWhat(root, nodes, state, w.node)} 검토 페이지에서 PO의 승인을 기다립니다`;
@@ -134,7 +143,7 @@ export function buildProgress(root: string, nodes: NodeSet, opts: { now?: Date; 
   } else if (state.status === "stopped") {
     blocked.push({ kind: "stopped", text: "하네스가 멈췄습니다. 개발자가 원인을 고쳐야 다시 갑니다" });
   }
-  for (const id of state.held_tasks) blocked.push({ kind: "held", unit: id, text: `「${tasks.get(id)?.title ?? id}」 작업은 보류했습니다` });
+  for (const id of state.held_tasks) blocked.push({ kind: "held", unit: id, text: `「${poTaskName(tasks.get(id)?.title ?? id)}」 작업은 보류했습니다` });
 
   const costs = ownCosts(events);
   const costUsd = Math.round([...costs.values()].reduce((a, b) => a + b, 0) * 1000) / 1000;
@@ -152,7 +161,7 @@ export function buildProgress(root: string, nodes: NodeSet, opts: { now?: Date; 
       : state.status === "stopped"
       ? "개발자가 원인을 고친 뒤 이어 갑니다"
       : state.task
-        ? `「${current?.title ?? state.task}」 작업을 이어 갑니다`
+        ? `「${poTaskName(current?.title ?? state.task)}」 작업을 이어 갑니다`
         : state.product === "asked"
           ? "제품 목표와 완성 조건을 씁니다"
           : state.planning
@@ -162,11 +171,11 @@ export function buildProgress(root: string, nodes: NodeSet, opts: { now?: Date; 
               : state.approved.length
                 ? "승인된 기능을 한 스프린트로 묶어 계획을 세웁니다"
                 : left.length
-                  ? `「${left[0].title}」 작업을 합니다`
+                  ? `「${poTaskName(left[0].title)}」 작업을 합니다`
                   : "남은 작업이 없습니다. 새 스토리를 기다립니다";
 
   // PO에게 전할 말: 끝낸 일, 막힌 곳, 다음 (노드 ID와 명령 없이)
-  const names = (xs: DoneTask[]) => xs.slice(0, 3).map((d) => `「${d.title}」`).join(", ") + (xs.length > 3 ? ` 외 ${xs.length - 3}개` : "");
+  const names = (xs: DoneTask[]) => xs.slice(0, 3).map((d) => `「${poTaskName(d.title)}」`).join(", ") + (xs.length > 3 ? ` 외 ${xs.length - 3}개` : "");
   const doneLine = today.length ? `오늘 작업 ${today.length}개를 끝냈습니다: ${names(today)}.` : done.length ? `오늘 끝낸 작업은 아직 없습니다 (지금까지 ${done.length}개).` : "아직 끝낸 작업이 없습니다.";
   const scope = sprintFile?.backlog.length ? `${sprintFile.id ?? "이번"} 스프린트` : "전체";
   const ofBacklog = order.length ? ` ${scope} 작업 ${order.length}개 가운데 ${order.filter(isDone).length}개가 끝났습니다.` : "";

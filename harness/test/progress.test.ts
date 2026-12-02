@@ -6,7 +6,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { fixtureDir, initProject } from "../src/init.ts";
 import { appendEvent, nextId, readEvents } from "../src/ledger.ts";
 import { loadNodes, nextNode } from "../src/nodes.ts";
-import { buildProgress, localDay, progressDay, renderProgress, writeProgress } from "../src/progress.ts";
+import { buildProgress, localDay, poTaskName, progressDay, renderProgress, writeProgress } from "../src/progress.ts";
 import { seedProduct } from "./product-seed.ts";
 
 const nodes = loadNodes();
@@ -76,6 +76,13 @@ describe("진행 요약 (N2D)", () => {
     expect(readFileSync(join(root, file), "utf8")).toBe(text);
     expect(progressDay(root)).toBe(localDay(new Date()));
     expect(renderProgress({ ...progress, reason: null, run: "RUN4" })).toContain("RUN4 실행 중 (그날 처음 끝난 작업 뒤)");
+  });
+
+  it("PO 줄의 작업 이름은 「제목 — 설명」의 제목만, 코드 표시 없이 짧게 쓴다 (9단계 실제 실행에서 찾음)", () => {
+    expect(poTaskName("로그인 성공 시 세션 토큰 발급 — `src/sessions.ts`의 `SessionStore.create`·`generateToken`")).toBe("로그인 성공 시 세션 토큰 발급");
+    expect(poTaskName("로그아웃 `POST /api/logout` — `SessionStore.revoke`")).toBe("로그아웃 POST /api/logout");
+    expect(poTaskName("로그인 API: 아이디·비밀번호 확인, 200과 401 응답")).toBe("로그인 API: 아이디·비밀번호 확인, 200과 401 응답");
+    expect(poTaskName("가".repeat(50))).toBe(`${"가".repeat(39)}…`);
   });
 
   it("하네스 전에 끝난 옛 스프린트 파일(스프린트 ID 없음)은 이번 스프린트로 세지 않는다 (9단계 실제 실행에서 찾음)", () => {
