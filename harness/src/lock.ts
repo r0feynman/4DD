@@ -15,7 +15,7 @@ import { DIR, EventSchema } from "./ledger.ts";
 import type { NodeDef } from "./nodes.ts";
 
 /** 하네스만 쓰고, 하네스가 노드마다 함께 커밋하는 파일 */
-export const HARNESS_FILES = [".4dd/events.jsonl", ".4dd/baseline.json", ".4dd/learnings.yaml", ".4dd/human/**", ".4dd/progress.md", ".4dd/sprint/**"];
+export const HARNESS_FILES = [".4dd/events.jsonl", ".4dd/baseline.json", ".4dd/learnings.yaml", ".4dd/human/**", ".4dd/progress.md", ".4dd/sprint/**", ".4dd/replay/**"];
 export const HARNESS_DIR = `${DIR}/**`;
 
 export interface Decision {

@@ -50,7 +50,7 @@
 
 ### 조각 4 ([명세](../docs/harness-slice4.md))
 
-명세 승인 (2026-11-30). 7단계까지 마쳤습니다.
+명세 승인 (2026-11-30). 8단계까지 마쳤습니다.
 
 | 단계 | 내용 | 상태 |
 |---|---|---|
@@ -61,7 +61,7 @@
 | 5 | N33 스프린트 리뷰 페이지, `4dd feedback`, 피드백 분류, 다음 스프린트의 스토리 | 끝 (`answer: feedback`, 스프린트 리뷰 페이지, `4dd feedback`과 `--fill`, 원장 `feedback`과 넓힌 `classify`, 분류 세션과 관문 `feedback_classified`, 새 요구는 새 기능·화면 수정과 버그는 다시 연 기능, `specs/backlog.md`, 관문 `bug_scenario`와 다시 연 기능의 `requirements_kept`, N33 뒤 진행도) |
 | 6 | Stage 4: 회고 패킷, 회고 세션, 학습 후보, 서비스 완성 | 끝 (N41~N44 회고 세션 `session: stage`, 회고 패킷 `.4dd/sprint/<SP>/retro-packet.md`, 관문 `retro_evidence`·`learnings_append_only`, 학습 후보는 하네스가 더함, 서비스 완성 검토 페이지와 패킷 `done`·원장 `project_done`, `4dd report --sprint`·`4dd sprint`, 보류한 버그는 `4dd story`로 다시 받음) |
 | 7 | 검토 페이지의 승인 버튼과 댓글, `po` 설정 | 끝 (버튼 칸과 카드 「댓글」, 버튼 글 `승인 RV7 · 해시 8자`·`고칠 점`·`피드백`, `--channel page --who --comment`, 설정 `po: {name}`, PO가 아닌 사람의 글은 의견 `kind: opinion`이나 이해관계자 피드백, `4dd human opinion`, 창구 스킬. 오너 휴대폰 확인은 10단계) |
-| 8 | 시험 세트와 `4dd replay` | 계획 |
+| 8 | 시험 세트와 `4dd replay` | 끝 (N29가 `.4dd/replay/<T>.yaml`에 쌓음, 작은·큰 세트, 하네스 커밋을 `git archive`로 꺼내고 시험 프로젝트를 시작 커밋으로 꺼내 그 버전의 `4dd run --max-tasks 1`, 원장 `replay`와 비교표 `.4dd/replay/runs/`, 흔들림 재기와 판정, `--reuse-base`, `4dd replay list`, 보고서 칸. 실제 에이전트의 첫 비교는 9단계) |
 | 9 | Claude 실제 실행 (스프린트 두 바퀴) | 계획 |
 | 10 | 완료 기준 전체: Codex, 오너가 PO인 스프린트 리뷰 | 계획 |
 
@@ -101,6 +101,7 @@ src/figma.ts                Figma 연결 확인 (4dd figma check --agent, 조각
 src/visual.ts               화면 비교: 찍은 화면과 고정한 프레임 이미지 (N26F, 조각 3)
 src/review.ts               검토 페이지 HTML (N04 스펙·시나리오, N15 목표·백로그·설계, N00 제품 목표, N33 스프린트 리뷰)
 src/feedback.ts             스프린트 리뷰 피드백: 분류 형식과 관문, 다음 스프린트의 스토리, 다시 연 기능 (N33, 조각 4)
+src/replay.ts               시험 세트: 쌓기(N29), 세트 고르기, 하네스 버전·프로젝트 꺼내기, 다시 돌리기, 흔들림과 비교 (4dd replay, 조각 4)
 src/retro.ts                회고: 스프린트의 기록과 지표, 회고 패킷, 회고·개선 항목 관문, 학습 후보, 서비스 완성까지 남은 것 (N41~N44, 조각 4)
 nodes/nodes.yaml            노드 정의의 원본 (Stage 2)
 nodes/instructions/         작업 세션과 리뷰 세션이 받는 노드 지시문
@@ -130,6 +131,8 @@ node src/cli.ts turn N22 --task T1 --agent claude --root <프로젝트 폴더>  
 node src/cli.ts setup codex                                              # 한 번만. 그다음 codex에서 /hooks로 신뢰
 node src/cli.ts run --agent claude --max-tasks 1 --root <프로젝트 폴더>   # 지휘 루프 (실제 에이전트, 사용량이 듦)
 node src/cli.ts human hint "<힌트>" --root <프로젝트 폴더>                 # 사람을 기다릴 때
+node src/cli.ts replay list --root <프로젝트 폴더>                         # 쌓인 시험 세트와 작은 세트
+node src/cli.ts replay --set small --base <커밋> --candidate <커밋> --root <프로젝트 폴더>   # 하네스 두 버전 비교 (실제 에이전트, 사용량이 듦. 같은 커밋 둘이면 흔들림 재기)
 ```
 
 `4dd check`의 종료 코드는 0 통과, 2 막음, 1 잘못된 사용이나 오류입니다. 추적 검사의 주의는 통과로 칩니다. 전체 명령은 `node src/cli.ts`를 인자 없이 돌리면 나옵니다.

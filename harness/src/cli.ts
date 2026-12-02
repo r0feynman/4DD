@@ -10,6 +10,7 @@ import { runGate } from "./gate.ts";
 import { humanAction, type HumanKind } from "./human.ts";
 import { writeReport } from "./report.ts";
 import { renderSprintReport, sprintOrder, writeRetroPacket } from "./retro.ts";
+import { describeReplaySet, renderReplayReport, runReplay, type ReplaySet } from "./replay.ts";
 import { sprintProgress } from "./sprintreview.ts";
 import { runLoop } from "./run.ts";
 import { setupCodexHooks } from "./setup.ts";
@@ -42,6 +43,8 @@ const USAGE = `사용법: 4dd <명령>
   human reject --review <RV…> (--cause <원인> | --to <노드> [--feature <기능>]) --quote "<PO의 말>"   되돌린다. PO의 말은 다음 차례의 힌트와 학습 후보가 된다 (PO 창구). 스프린트의 N15를 N13·N14로 되돌릴 때 기능이 여럿이면 --feature
   report [--sprint SP…] [--root 폴더]          원장만으로 개선 지표와 반복 실수·비효율 질의 결과, 스프린트별 지표 (.4dd/report.md). --sprint는 그 스프린트의 회고 패킷도 다시 만듦 (조각 4)
   sprint [--root 폴더]                         지금 스프린트, 묶인 기능, 스테이지, 완성 조건 진행도 (조각 4)
+  replay --set small|large --base <하네스 커밋> --candidate <하네스 커밋> [--agent claude|codex] [--tasks T3,T5] [--timeout-min 120] [--reuse-base] [--keep] [--root 폴더]   시험 세트: 쌓인 작업을 시작 커밋으로 꺼내 하네스 두 버전으로 Stage 2를 사람 없이 돌리고 비교표를 남김 (.4dd/replay/runs/). 같은 커밋 둘이면 흔들림 재기 (0 · 1 나빠짐 · 2 환경, 조각 4)
+  replay list [--root 폴더]                    쌓인 작업(.4dd/replay/), 다시 돌릴 수 있는지, 작은 세트
   progress [--root 폴더]                       N2D: 원장만으로 진행 요약을 만듦 (.4dd/progress.md). 4dd run도 멈출 때마다 만든다. 맨 위 두세 줄을 창구가 PO에게 전함 (조각 4)
   init <폴더> [--from <원본>] [--no-install]   시험 프로젝트를 새 git 저장소로 만들고 훅과 기준 해시를 건다
   setup codex [--codex-home 폴더]               Codex 사용자 설정(~/.codex/hooks.json)에 4DD 훅을 한 번 넣는다
@@ -438,7 +441,7 @@ function main(argv: string[]): number {
       const { opt } = parseArgs(rest);
       const root = resolve(str(opt.root) ?? ".");
       const nodes = loadNodes();
-      const r = writeReport(root, nodes, (events) => renderSprintReport(root, events, nodes));
+      const r = writeReport(root, nodes, (events) => [renderSprintReport(root, events, nodes), renderReplayReport(events)].filter(Boolean).join("\n"));
       const sprint = str(opt.sprint);
       if (sprint) {
         // 조각 4: 그 스프린트의 회고 패킷 (하네스가 원장으로 만듦, 회고 노드가 시작하기 전까지의 기록)
@@ -448,6 +451,37 @@ function main(argv: string[]): number {
       }
       out(`${r.text}\n(${r.file}에도 썼습니다)`);
       return 0;
+    }
+    if (cmd === "replay") {
+      // 조각 4: 시험 세트
+      const { pos, opt } = parseArgs(rest);
+      const root = resolve(str(opt.root) ?? ".");
+      if (pos[0] === "list") {
+        out(describeReplaySet(root));
+        return 0;
+      }
+      const set = str(opt.set);
+      const base = str(opt.base);
+      const candidate = str(opt.candidate);
+      const agent = str(opt.agent);
+      if ((set !== "small" && set !== "large") || !base || !candidate || (agent && agent !== "claude" && agent !== "codex")) {
+        err("사용법: 4dd replay --set small|large --base <하네스 커밋> --candidate <하네스 커밋> [--agent claude|codex] [--tasks T3,T5] [--timeout-min 120] [--reuse-base] [--keep] [--root 폴더]");
+        return 1;
+      }
+      const r = runReplay({
+        root,
+        set: set as ReplaySet,
+        base,
+        candidate,
+        ...(agent ? { agent: agent as Agent } : {}),
+        ...(str(opt.tasks) ? { tasks: str(opt.tasks)!.split(",").map((x) => x.trim()).filter(Boolean) } : {}),
+        ...(str(opt["timeout-min"]) ? { timeoutMin: Number(str(opt["timeout-min"])) } : {}),
+        keep: opt.keep === true,
+        reuseBase: opt["reuse-base"] === true,
+        log: (line) => out(`[4DD] ${line}`),
+      });
+      (r.code === 0 ? out : err)(r.file ? `${r.text}\n(${r.file}에 썼습니다)` : r.text);
+      return r.code;
     }
     if (cmd === "sprint") {
       // 조각 4: 지금 스프린트, 묶인 기능, 스테이지, 완성 조건 진행도

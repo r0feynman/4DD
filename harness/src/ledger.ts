@@ -266,6 +266,31 @@ export const EventSchema = z.discriminatedUnion("type", [
    * 그 뒤 4dd run은 「서비스 완성」이라 답하고 돌지 않는다. PO가 제품 목표를 다시 말하면(4dd product) 다시 연다
    */
   z.strictObject({ type: z.literal("project_done"), ...Common, sprint: Sprint, filled: z.array(z.string().regex(/^P\d+$/)).min(1), review: Id("RV") }),
+  /**
+   * 시험 세트의 작업 하나를 하네스 한 버전으로 다시 돌린 결과 (조각 4, 4dd replay). compare: 한 번의 비교(같은 세트를 base와 candidate로)
+   * · harness_commit: 그 하네스 버전의 커밋 · result: done(끝까지 감) · stopped(사람이 필요해져 그 자리에서 멈춤, 시간 초과 포함) · error(하네스 오류)
+   * · first_pass/decisions: 판단 노드 첫 통과 · backtracks: 되돌림(실패한 노드 실행) · stopped: 멈춘 횟수 · from: 앞 비교의 결과를 다시 씀(--reuse-base)
+   */
+  z.strictObject({
+    type: z.literal("replay"),
+    ...Common,
+    compare: Id("RP"),
+    set: z.enum(["small", "large"]),
+    role: z.enum(["base", "candidate"]),
+    task: Task,
+    harness_commit: z.string().regex(/^[0-9a-f]{7,40}$/),
+    platforms: z.array(z.enum(["android", "web"])).default([]),
+    result: z.enum(["done", "stopped", "error"]),
+    first_pass: z.number().int().min(0),
+    decisions: z.number().int().min(0),
+    backtracks: z.number().int().min(0),
+    tokens: z.number().int().min(0),
+    cost_usd: z.number().min(0).optional(),
+    minutes: z.number().min(0),
+    stopped: z.number().int().min(0),
+    agent: z.enum(["claude", "codex"]).optional(),
+    from: Id("RP").optional(),
+  }),
   z.strictObject({ type: z.literal("commit"), ...Common, sha: z.string().regex(/^[0-9a-f]{7,40}$/), node: Node, task: Task.nullable() }),
   /** paused: 작업 수 한도로 잠시 멈춤 (그대로 다시 돌리면 됨) · stopped: 사람이 고치고 승인해야 다시 감 · error: 하네스 오류 */
   z.strictObject({ type: z.literal("run_end"), ...Common, run: Id("RUN"), reason: z.enum(["done", "wait_human", "paused", "error", "stopped"]) }),
@@ -346,9 +371,10 @@ const ID_FIELDS: Record<string, (e: LedgerEvent) => string | undefined> = {
   PK: (e) => (e.type === "packet" ? e.id : undefined),
   SP: (e) => (e.type === "sprint" && e.action === "start" ? e.id : undefined),
   FB: (e) => (e.type === "feedback" ? e.id : undefined),
+  RP: (e) => (e.type === "replay" ? e.compare : undefined),
 };
 
-/** 원장에서 이 종류의 다음 ID를 정한다 (RUN, NR, GR, HR, HU, RV, PK, SP, FB). */
+/** 원장에서 이 종류의 다음 ID를 정한다 (RUN, NR, GR, HR, HU, RV, PK, SP, FB, RP). */
 export function nextId(events: LedgerEvent[], prefix: keyof typeof ID_FIELDS): string {
   const pick = ID_FIELDS[prefix];
   let max = 0;

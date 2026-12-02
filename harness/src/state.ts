@@ -327,6 +327,7 @@ export function reduce(prev: State, e: LedgerEvent): State {
       break;
     case "hook_run":
     case "commit":
+    case "replay":
       break;
   }
   settlePlanning(s);

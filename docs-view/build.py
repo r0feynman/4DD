@@ -1612,7 +1612,27 @@ def page_slice4(ctx):
         f'<div class="less-row"><b>{inline(r["회고 뒤"])}</b><span class="before">{inline(r["언제"])}</span><span class="arrow" aria-hidden="true">→</span><span class="after">{chipify(ctx, r["다음"])}</span></div>'
         for r in first_table(sd, "## 회고와 개선 후보")
     )
-    replay = bullet_cards(ctx, section(sd, "## 시험 세트"), "시험 세트")
+    # 시험 세트 (8단계): 흐름 상자, 세트 두 장, 판정 줄, 각본 시험의 기준 → 후보
+    rpsec = section(sd, "## 시험 세트")
+    replay = bullet_cards(ctx, rpsec, "시험 세트")
+    replay_flow = plain_flow(ctx, rpsec, "시험 세트")
+    rp_tables = tables(rpsec)
+    if len(rp_tables) < 3:
+        raise BuildError("시험 세트의 표 셋(세트, 판정, 각본 시험)을 찾지 못했습니다")
+    replay_sets = "".join(
+        f'<div class="card top c-tdd"><span class="k">{inline(r["세트"])}</span><span class="t">{chipify(ctx, r["작업"])}</span><span class="d">{chipify(ctx, r["플랫폼"])} · {chipify(ctx, r["언제"])}</span></div>'
+        for r in rp_tables[0]
+    )
+    replay_verdicts = "".join(
+        f'<div class="less-row"><b>{inline(r["판정"])}</b><span class="before">{chipify(ctx, r["언제"])}</span><span class="arrow" aria-hidden="true">→</span><span class="after">종료 코드 {inline(r["종료 코드"])}</span></div>'
+        for r in rp_tables[1]
+    )
+    ex_cols = list(rp_tables[2][0].keys()) if rp_tables[2] else []
+    replay_example = "".join(
+        f'<div class="less-row pair"><b>{inline(r[ex_cols[0]])}</b><span class="before"><b>기준</b> {chipify(ctx, r[ex_cols[1]])}</span><span class="arrow" aria-hidden="true">→</span><span class="after"><b>후보</b> {chipify(ctx, r[ex_cols[2]])}</span></div>'
+        for r in rp_tables[2]
+    )
+    replay_example_note = f'{inline(ex_cols[1])} · {inline(ex_cols[2])}' if len(ex_cols) >= 3 else ""
     # 진행 요약: 무엇·언제·어디는 카드, 「PO에게 전할 말 (예)」의 세 줄은 창구가 전하는 말풍선으로
     psec = section(sd, "## 진행 요약 (N2D)")
     pex = re.search(r"^- \*\*PO에게 전할 말 \(예\):\*\*\s*(.*)\n((?:  - .+\n?)+)", psec, re.M)
@@ -1713,6 +1733,14 @@ def page_slice4(ctx):
 </section>
 <section>
   <h2>시험 세트</h2>
+  <p>하네스를 바꿀 때 같은 작업을 두 버전으로 다시 돌려 견줍니다. 같은 버전을 두 번 돌린 흔들림보다 작은 차이는 나아짐·나빠짐으로 치지 않습니다.</p>
+  <div class="pipeline">{replay_flow}</div>
+  <div class="cards onto-cards">{replay_sets}</div>
+  <h3 class="sub">판정</h3>
+  <div class="less">{replay_verdicts}</div>
+  <h3 class="sub">각본 시험: 지금 버전 → 일부러 나쁘게 만든 버전</h3>
+  <p class="muted">{replay_example_note}</p>
+  <div class="less">{replay_example}</div>
   <div class="cards onto-cards">{replay}</div>
 </section>
 <section>

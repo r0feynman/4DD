@@ -1,18 +1,18 @@
 {
   "artifact_url": "https://claude.ai/artifact/QvwmRXisABunc6DLTiaegf",
-  "source_hash": "a6c7291a6dfbfe3260a1cd9cc43ec38db152ab538de332f436610c4a8d7909e4",
-  "published_at": "2026-12-02T13:56:47",
-  "artifact_version": "61 (1796187407-7271)",
+  "source_hash": "b05748242517cd018943ccff6aaaeb7453d50b1f20cf1e2702c61b91ffc337ee",
+  "published_at": "2026-12-02T14:19:31",
+  "artifact_version": "62 (1796188770-43cb)",
   "pages": {
-    "index.html": "871f74c57e31147516978d18859ab30c9b412010920f3737244e94df3591778b",
-    "workflow.html": "876d7ffd693d4f619955811e1cb146fd6345c4b3b9b4f92e3c61632b5279de84",
-    "harness.html": "2923aa65303330c47904ce5a2d8703953052513d3f30a81947237c9ab5516af2",
-    "slices.html": "e304c570b98c4e1a3ee285b1ac355c6ec75fd2f7d4044de7bf261a0b1d5957da",
-    "slice1.html": "6626b91ff4181379307950f0da0aa7c290e102465a0fdfa76557ea323053309a",
-    "slice2.html": "4484219b54f479833b98fb816617f82e10d8e5a1449dd68ed4c893428d6a0cdb",
-    "slice3.html": "45a3c9e400016ad87ccb2ed2e5653125b455c050c66109a2c4d8ced71945e39e",
-    "slice4.html": "4bdceeef7bab4639728214969c11714fc372e2da47cd87e48b6251ea15ff4ab0",
-    "glossary.html": "3f65e63fb72f869b7701305fde3d19ec366f2280bac1b2ceb878e669fb80c668",
-    "changes.html": "a64cf44f69f572a24fca67e25314a1179797236e7928137345cf10a319a949c2"
+    "index.html": "abfebc1c7e06abcdf9ed61ea8e210bb1bcc01d12f67f7db4cb14c2a48595c400",
+    "workflow.html": "b374a03eee3799f3332633bae3b93c5efa67552ffcb27054012d68a2a8a02463",
+    "harness.html": "ac1cb65662a5b9587569f3a6130f3618cd29894f10462834bd9f46ca929d8106",
+    "slices.html": "ec308ff060e042af97fe45f497a418db3795bdf73d23a9eb9149edc4d0cb6612",
+    "slice1.html": "76cbd00f78c3c8b39351fe4f1aa5ad3185a142ce5b09c031bb556b1ca716e16b",
+    "slice2.html": "f936d69f15521b45fd0946f935a63bb79b09cfab0d06606023a1725db651ca14",
+    "slice3.html": "9f02a05b6cb9fc87b3adacebcb0d55c472b1f8ec8ff505c6ad9f5b04288d478e",
+    "slice4.html": "352b1bb0422511f4d6613175bb6333ee196cf79f5174105d69ea5e2737d9d69d",
+    "glossary.html": "c6a25f6c65b8df3b9f4871f6b46e2d82f26151bcc067171f36dd8816294695a0",
+    "changes.html": "5e7c26148c7053214d82f4c6b2ae2b5d9c69661686472e33f7eba4c076388eff"
   }
 }

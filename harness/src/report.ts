@@ -129,6 +129,43 @@ export function sprintsPerFeature(events: LedgerEvent[]): number | null {
   return count.size ? round([...count.values()].reduce((a, b) => a + b, 0) / count.size) : null;
 }
 
+/**
+ * 작업 하나의 지표 (원장의 그 작업 기록만으로). 보고서의 작업별 칸과 시험 세트(조각 4: 처음 실행의 지표, 다시 돌린 지표)가 함께 쓴다.
+ * own: 노드 실행마다 그 차례 몫의 표시 가격 (없으면 이 이벤트들로 셈)
+ */
+export function taskMetrics(events: LedgerEvent[], nodes: NodeSet, task: string, own: Map<string, number> = ownCosts(events)): TaskMetrics {
+  const isDecision = (n: string) => nodes.nodes[n]?.kind === "decision";
+  const mine = events.filter((e): e is NodeEnd => e.type === "node_end" && e.task === task);
+  const seen = new Set<string>();
+  let decisions = 0;
+  let firstPass = 0;
+  const backtracks: Record<string, number> = {};
+  for (const e of mine) {
+    if (isDecision(e.node) && !seen.has(e.node)) {
+      seen.add(e.node);
+      decisions++;
+      if (e.result === "pass") firstPass++;
+    }
+    if (e.result === "fail") {
+      const key = e.cause ?? "관문 미충족";
+      backtracks[key] = (backtracks[key] ?? 0) + 1;
+    }
+  }
+  return {
+    task,
+    humans: events.filter((e) => e.type === "human" && e.task === task && e.by !== "script" && e.kind !== "opinion").length,
+    decisions,
+    firstPass,
+    backtracks,
+    tokensIn: mine.reduce((n, e) => n + (e.tokens?.input ?? 0), 0),
+    tokensOut: mine.reduce((n, e) => n + (e.tokens?.output ?? 0), 0),
+    tokensCached: mine.reduce((n, e) => n + (e.tokens?.cached ?? 0), 0),
+    costUsd: round(mine.reduce((n, e) => n + (own.get(e.id) ?? 0), 0), 3),
+    minutes: round(mine.reduce((n, e) => n + e.minutes, 0)),
+    done: mine.some((e) => e.task_done),
+  };
+}
+
 export function buildReport(events: LedgerEvent[], nodes: NodeSet): Report {
   const ends = events.filter((e): e is NodeEnd => e.type === "node_end");
   const own = ownCosts(events);
@@ -145,37 +182,7 @@ export function buildReport(events: LedgerEvent[], nodes: NodeSet): Report {
     if (e.type === "node_start") agentOf.set(e.id, agent);
   }
 
-  const tasks: TaskMetrics[] = taskIds.map((task) => {
-    const mine = ends.filter((e) => e.task === task);
-    const seen = new Set<string>();
-    let decisions = 0;
-    let firstPass = 0;
-    const backtracks: Record<string, number> = {};
-    for (const e of mine) {
-      if (isDecision(e.node) && !seen.has(e.node)) {
-        seen.add(e.node);
-        decisions++;
-        if (e.result === "pass") firstPass++;
-      }
-      if (e.result === "fail") {
-        const key = e.cause ?? "관문 미충족";
-        backtracks[key] = (backtracks[key] ?? 0) + 1;
-      }
-    }
-    return {
-      task,
-      humans: events.filter((e) => e.type === "human" && e.task === task && e.by !== "script" && e.kind !== "opinion").length,
-      decisions,
-      firstPass,
-      backtracks,
-      tokensIn: mine.reduce((n, e) => n + (e.tokens?.input ?? 0), 0),
-      tokensOut: mine.reduce((n, e) => n + (e.tokens?.output ?? 0), 0),
-      tokensCached: mine.reduce((n, e) => n + (e.tokens?.cached ?? 0), 0),
-      costUsd: round(mine.reduce((n, e) => n + costOf(e), 0), 3),
-      minutes: round(mine.reduce((n, e) => n + e.minutes, 0)),
-      done: mine.some((e) => e.task_done),
-    };
-  });
+  const tasks: TaskMetrics[] = taskIds.map((task) => taskMetrics(events, nodes, task, own));
 
   const n = tasks.length || 1;
   const decisions = tasks.reduce((s, t) => s + t.decisions, 0);

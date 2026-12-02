@@ -22,6 +22,7 @@ import { demoLivePlatforms, runDemoNode, runFeedbackNode, runSideNode, runVerify
 import { poAnswered } from "./feedback.ts";
 import { appendLearnings, completionLeft, IMPROVEMENTS, parseImprovements, readRetro, writeRetroPacket } from "./retro.ts";
 import { readProduct } from "./product.ts";
+import { recordReplayTask } from "./replay.ts";
 import { loadState, type State } from "./state.ts";
 import { localDay, progressDay, writeProgress, PROGRESS_FILE } from "./progress.ts";
 import { checkProject, type FeatureTrace, type Task } from "./trace.ts";
@@ -151,7 +152,10 @@ function pickTask(root: string, nodes: NodeSet, config: Config, state: State): {
   return { task: t.id, runId };
 }
 
-/** N29: 작업을 체크하고 기준 해시를 새로 적는다 (tasks.md의 체크만 바뀜). */
+/**
+ * N29: 작업을 체크하고 기준 해시를 새로 적는다 (tasks.md의 체크만 바뀜).
+ * 시험 세트 (조각 4): 끝낸 작업을 .4dd/replay/<T>.yaml에 쌓아 같은 커밋에 넣는다. 쌓지 못해도 작업 완료는 그대로 간다.
+ */
 function completeTask(root: string, nodes: NodeSet, config: Config, task: string): string {
   const trace = featureTrace(root, task);
   if (!trace) throw new Error(`${task}가 있는 기능을 찾지 못했습니다`);
@@ -163,6 +167,11 @@ function completeTask(root: string, nodes: NodeSet, config: Config, task: string
   const runId = nextId(events, "NR");
   appendEvent(root, nodes.version, { type: "node_start", id: runId, node: "N29", task, session: null });
   appendEvent(root, nodes.version, { type: "node_end", id: runId, node: "N29", task, result: "pass", task_done: true, minutes: 0 });
+  try {
+    recordReplayTask(root, nodes, config, task);
+  } catch {
+    // 시험 세트에 쌓지 못해도 작업은 끝낸다 (다음 작업을 막지 않음)
+  }
   commitNode(root, nodes, "N29", task, runId, "작업 완료 체크", config);
   return runId;
 }
