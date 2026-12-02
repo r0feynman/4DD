@@ -253,8 +253,13 @@ export function applyClassification(root: string, nodes: NodeSet, nodeId: string
   }
   const groups = new Map<string, FeedbackItem[]>();
   for (const i of items) if (i.kind !== "opinion" && i.feature) groups.set(i.feature, [...(groups.get(i.feature) ?? []), i]);
+  // 스프린트 리뷰의 검증(N32)이 「안 됨」으로 본 요구사항은 그 까닭을 스토리에 함께 적는다. 다시 연 기능의 스펙·시나리오가
+  // 빠진 확인을 채우게 하기 위해서다 (조각 4 9단계: PO의 말만 옮기자 R7의 빠진 확인 대신 다른 확인을 더했음)
+  const failedWhy = new Map((readVerify(root, sprint)?.verdicts ?? []).filter((v) => !v.verified).map((v) => [v.req, v.why] as const));
+  const whyLines = (i: FeedbackItem) =>
+    i.kind === "new" ? [] : i.refs.filter((r) => failedWhy.has(r)).map((r) => `  - ${sprint} 검증에서 ${r}은 「안 됨」: ${norm(failedWhy.get(r)!)}`);
   for (const [f, list] of groups) {
-    const lines = list.map((i) => `- ${i.feedback} · ${KIND_WORD[i.kind]}${i.refs.length ? ` (${i.refs.join(", ")})` : ""} · ${BY_WORD[byId.get(i.feedback)?.by ?? "po"]}: 「${quoteOf(root, i)}」`);
+    const lines = list.flatMap((i) => [`- ${i.feedback} · ${KIND_WORD[i.kind]}${i.refs.length ? ` (${i.refs.join(", ")})` : ""} · ${BY_WORD[byId.get(i.feedback)?.by ?? "po"]}: 「${quoteOf(root, i)}」`, ...whyLines(i)]);
     const rel = featurePath(f, "story.md");
     const prev = readText(root, rel);
     let text: string;

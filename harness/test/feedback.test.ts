@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import type { Adapter, TurnRequest, TurnResult } from "../src/adapters.ts";
 import { loadConfig } from "../src/config.ts";
-import { checkFeedback, reopening } from "../src/feedback.ts";
+import { applyClassification, checkFeedback, reopening } from "../src/feedback.ts";
 import { git } from "../src/git.ts";
 import { fixtureDir, initProject } from "../src/init.ts";
 import { appendEvent, nextId, readEvents } from "../src/ledger.ts";
@@ -310,5 +310,26 @@ describe("피드백 분류 관문 (feedback_classified)", () => {
     expect(r3.detail).toContain("분류할 피드백이 아닌 FB9");
     const ok = check([{ feedback: "FB1", kind: "bug", feature: "login", refs: ["R1"] }, { feedback: "FB2", kind: "new", feature: "login-history" }]);
     expect(ok).toEqual({ ok: true, detail: "N33 분류: 피드백 2개를 2개로 나눔 (새 요구 1, 화면 수정 0, 버그 1, 의견 0)" });
+  });
+});
+
+describe("검증이 「안 됨」으로 본 요구사항의 버그 스토리 (9단계 실제 실행에서 찾음)", () => {
+  it("다시 연 스토리에 그 스프린트 검증의 까닭을 함께 적어, 다시 연 기능이 빠진 확인을 채우게 한다", () => {
+    const dir = join(mkdtempSync(join(tmpdir(), "4dd-feedback-why-")), "proj");
+    initProject(dir, { from: fixtureDir("login-app"), install: false });
+    const why = "가입한 아이디로 곧바로 로그인하면 성공하는 것은 확인했습니다. 하지만 '가입에 성공해도 저절로 로그인되지 않는다'는 부분은 어떤 시나리오도 확인하지 않습니다.";
+    mkdirSync(join(dir, ".4dd/sprint/SP1"), { recursive: true });
+    writeFileSync(join(dir, ".4dd/sprint/SP1/verify.json"), JSON.stringify({ sprint: "SP1", run: "NR9", verdicts: [
+      { req: "R7", verified: false, evidence: ["S7"], why, feature: "signup" },
+      { req: "R4", verified: true, evidence: ["S4"], why: "됨", feature: "signup" },
+    ] }));
+    const got = applyClassification(dir, nodes, "N33", "NR10", "SP1", [
+      { feedback: "FB2", part: "가입한 뒤 바로 로그인하기(R7)", kind: "bug", feature: "signup", type: "", refs: ["R7", "R4"], why: "" },
+    ], loadConfig(dir));
+    expect(got).toEqual(["signup"]);
+    const story = readFileSync(join(dir, "specs/signup/story.md"), "utf8");
+    expect(story).toContain("## 다시 연 스토리 (SP1 스프린트 리뷰)\n- FB2 · 버그 (R7, R4) · PO: 「가입한 뒤 바로 로그인하기(R7)」\n");
+    expect(story).toContain(`  - SP1 검증에서 R7은 「안 됨」: ${why}`);
+    expect(story).not.toContain("R4은 「안 됨」");
   });
 });
