@@ -35,6 +35,7 @@ import { runPromotion } from "./promote.ts";
 import { renderSampleReport } from "./sample.ts";
 import { renderProfileReport } from "./profile.ts";
 import { IntakeError, intakeIssues } from "./intake.ts";
+import { projectSide, renderProjectCompare } from "./compare.ts";
 
 const USAGE = `사용법: 4dd <명령>
 
@@ -49,7 +50,7 @@ const USAGE = `사용법: 4dd <명령>
   human approve --review <RV…> --quote "<PO의 말>" [--channel page --who <보낸 사람> --comment <댓글 ID>]   검토 해시를 확인하고 승인, 스테이지 패킷을 남긴다 (PO 창구). --channel page는 검토 페이지의 버튼 글(「승인 RV7 · 해시 8자」): 설정의 PO가 보낸 것만 승인, 다른 사람의 글은 의견으로 남고 거부 (조각 4)
   human opinion --review <RV…> --who <이름> [--on <카드 ID>] --comment <댓글 ID> --quote "<댓글 그대로>"   승인 페이지의 카드 댓글을 의견으로 남긴다. 승인·되돌림이 아님 (PO 창구, 조각 4)
   human reject --review <RV…> (--cause <원인> | --to <노드> [--feature <기능>]) --quote "<PO의 말>"   되돌린다. PO의 말은 다음 차례의 힌트와 학습 후보가 된다 (PO 창구). 스프린트의 N15를 N13·N14로 되돌릴 때 기능이 여럿이면 --feature
-  report [--sprint SP…] [--root 폴더]          원장만으로 개선 지표와 반복 실수·비효율 질의 결과, 스프린트별 지표 (.4dd/report.md). --sprint는 그 스프린트의 회고 패킷도 다시 만듦 (조각 4)
+  report [--sprint SP…] [--compare <다른 프로젝트 폴더>] [--root 폴더]          원장만으로 개선 지표와 반복 실수·비효율 질의 결과, 스프린트별 지표 (.4dd/report.md). --sprint는 그 스프린트의 회고 패킷도 다시 만듦 (조각 4)
   sprint [--root 폴더]                         지금 스프린트, 묶인 기능, 스테이지, 완성 조건 진행도 (조각 4)
   replay --set small|large --base <하네스 커밋> --candidate <하네스 커밋> [--agent claude|codex] [--tasks T3,T5] [--timeout-min 120] [--reuse-base] [--keep] [--root 폴더]   시험 세트: 쌓인 작업을 시작 커밋으로 꺼내 하네스 두 버전으로 Stage 2를 사람 없이 돌리고 비교표를 남김 (.4dd/replay/runs/). 같은 커밋 둘이면 흔들림 재기 (0 · 1 나빠짐 · 2 환경, 조각 4)
   replay list [--root 폴더]                    쌓인 작업(.4dd/replay/), 다시 돌릴 수 있는지, 작은 세트
@@ -517,7 +518,10 @@ function main(argv: string[]): number {
       const { opt } = parseArgs(rest);
       const root = resolve(str(opt.root) ?? ".");
       const nodes = loadNodes();
-      const r = writeReport(root, nodes, (events) => [renderSprintReport(root, events, nodes), renderReplayReport(events), renderLearningReport(events, nodes), renderLearningFlow(root), renderSampleReport(events, nodes, loadConfig(root)), renderProfileReport(events, (t) => featureOfTask(root, t))].filter(Boolean).join("\n"));
+      // 조각 5 9단계: --compare <다른 프로젝트>면 두 프로젝트의 작업당 되돌림과 사람 개입을 견준 칸을 더한다
+      const other = str(opt.compare);
+      const compare = other ? renderProjectCompare(projectSide(resolve(other), nodes), projectSide(root, nodes)) : "";
+      const r = writeReport(root, nodes, (events) => [renderSprintReport(root, events, nodes), renderReplayReport(events), renderLearningReport(events, nodes), renderLearningFlow(root), renderSampleReport(events, nodes, loadConfig(root)), renderProfileReport(events, (t) => featureOfTask(root, t)), compare].filter(Boolean).join("\n"));
       const sprint = str(opt.sprint);
       if (sprint) {
         // 조각 4: 그 스프린트의 회고 패킷 (하네스가 원장으로 만듦, 회고 노드가 시작하기 전까지의 기록)
