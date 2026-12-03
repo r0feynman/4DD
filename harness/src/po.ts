@@ -25,7 +25,7 @@ import { featureTitle, renderReviewPage } from "./review.ts";
 import { PRODUCT_FILE, hasProduct, readProduct } from "./product.ts";
 import { demoFile, openBugs, serviceComplete, sideFile, sprintProgress, verifyFile } from "./sprintreview.ts";
 import { retroFile } from "./retro.ts";
-import { applyProposals, keepByHuman, lastCommonChange, learnReviewFile, learnSprint, pendingProposals, renderLearnReview, retireByHuman, reviewedIds } from "./promote.ts";
+import { applyProposals, keepByHuman, lastCommonChange, learnReviewFile, learnSprint, pendingProposals, proposeUsedCommon, renderLearnReview, retireByHuman, reviewedIds } from "./promote.ts";
 import { commonByHuman } from "./common.ts";
 import { reopening } from "./feedback.ts";
 import { sprintTag } from "./route.ts";
@@ -386,6 +386,8 @@ export function buildLearnReview(root: string, env: NodeJS.ProcessEnv = process.
   refuseInSession(env);
   const nodes = loadNodes();
   const { state } = loadState(root);
+  // 이미 열린 스프린트에서 쓰이기 시작한 승격된 줄도 공통 층 제안으로 올린다 (조각 5 9단계)
+  proposeUsedCommon(root, nodes, state.sprint);
   const proposals = pendingProposals(root);
   if (!proposals.length) throw new PoError("승격 검토 페이지에 올릴 제안이 없습니다 (4dd learn list로 학습 항목을 봅니다)");
   const sprint = learnSprint(root, state.sprint);

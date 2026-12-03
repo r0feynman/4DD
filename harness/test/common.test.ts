@@ -14,7 +14,7 @@ import { appendEvent, nextId, readEvents } from "../src/ledger.ts";
 import { loadNodes } from "../src/nodes.ts";
 import { activeNotes, COMMON_ENV, instructionHash, projectIdentity, readCommonLayer, type CommonLearning } from "../src/notes.ts";
 import { approveReview, buildLearnReview, decideLearnings } from "../src/po.ts";
-import { planPromotions } from "../src/promote.ts";
+import { planPromotions, proposeUsedCommon } from "../src/promote.ts";
 import { readLearnings, type Learning } from "../src/retro.ts";
 import { bumpForCommonLayer } from "../src/version.ts";
 
@@ -160,5 +160,22 @@ describe("공통 층을 바꿀 때 하네스 버전 (조각 5 5단계)", () => {
     expect(bumpForCommonLayer(dir)).toBe("0.7.1");
     expect(readFileSync(join(dir, "nodes/nodes.yaml"), "utf8")).toContain("version: 0.7.1");
     expect(bumpForCommonLayer(dir)).toBeNull();
+  });
+});
+
+describe("쓰이기 시작한 승격된 줄의 공통 층 제안 (조각 5 9단계)", () => {
+  it("승격 차례(N44 뒤)를 기다리지 않고, 승격 검토 페이지를 만들 때 쓰인 줄을 공통 층 제안으로 올린다", () => {
+    const a = project("app-c");
+    put(a.root, ".4dd/learnings.yaml", stringify([promoted("L1", a.ev)]));
+    appendEvent(a.root, H, { type: "sprint", id: "SP2", action: "start", features: ["login"], notes: ["L1"] });
+    expect(proposeUsedCommon(a.root, nodes, "SP2")).toEqual(["L1"]);
+    expect(readLearnings(a.root)[0].proposal).toMatchObject({ action: "common", reason: "used", sprint: "SP2" });
+    // 이미 제안한 줄은 다시 올리지 않는다
+    expect(proposeUsedCommon(a.root, nodes, "SP2")).toEqual([]);
+    const b = project("app-d");
+    put(b.root, ".4dd/learnings.yaml", stringify([promoted("L1", b.ev)]));
+    appendEvent(b.root, H, { type: "sprint", id: "SP2", action: "start", features: ["login"], notes: ["L1"] });
+    const rv = buildLearnReview(b.root, {});
+    expect(readFileSync(join(b.root, rv.file), "utf8")).toContain("공통 층으로");
   });
 });

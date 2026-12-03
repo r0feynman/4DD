@@ -104,6 +104,28 @@ const reasonWord = (reason: string, scope?: string) => (scope === "common" ? COM
 export const proposalWord = (p: NonNullable<Learning["proposal"]>, scope?: string) =>
   `${p.action === "common" && scope === "common" ? "공통으로 확정" : (ACTION_WORD[p.action] ?? p.action)} · ${reasonWord(p.reason, scope)}`;
 
+const COMMON_USED_WHY = (l: Learning) => `${l.node}의 맥락에 들어간 뒤로 다른 프로젝트에도 맞는지 사람이 정합니다`;
+
+/** 공통 층으로 올릴지 물을 줄: 이 프로젝트에서 승격되어 스프린트를 열 때 넣는 목록에 들어간(쓰인) 줄 (5단계) */
+function usedForCommon(root: string, list: Learning[], issues: { id: string }[]): Learning[] {
+  const events = readEvents(root).events;
+  const used = new Set(events.flatMap((e) => (e.type === "sprint" && e.action === "start" ? (e.notes ?? []) : [])));
+  return list.filter((l) => (l.scope ?? "project") === "project" && l.status === "promoted" && !l.proposal && !l.common_id && !l.common_declined && used.has(l.id) && !issues.some((i) => i.id === l.id));
+}
+
+/**
+ * 스프린트를 열어 승격된 줄이 쓰이기 시작하면 바로 「공통 층으로」를 제안한다 (조각 5 9단계: 승격 차례(N44 뒤)에만 제안하면
+ * 그 스프린트가 회고까지 가야 사람이 볼 수 있었음). 승격 검토 페이지를 만들 때도 부른다. 제안한 ID를 돌려준다
+ */
+export function proposeUsedCommon(root: string, nodes: NodeSet = loadNodes(), sprint: string | null = null): string[] {
+  const list = readLearnings(root);
+  const { issues } = activeNotes(root, nodes, budgetOf(root));
+  const picked = usedForCommon(root, list, issues);
+  for (const l of picked) l.proposal = { action: "common", reason: "used", why: COMMON_USED_WHY(l), ...(sprint ? { sprint } : {}) };
+  if (picked.length) writeLearnings(root, list);
+  return picked.map((l) => l.id);
+}
+
 /**
  * 승격 차례를 정한다 (N44 뒤, 시험 다음). 학습 항목에 사람이 정할 제안을 적고(하네스만 씀), L1에 보낼 줄을 돌려준다.
  * - 시험 중인 줄: 「나아짐」이고 아직 L1이 보지 않은 시험이면 예산 안일 때 L1로(예산이 차면 blocked), 「나빠짐」이면 퇴역 제안,
@@ -142,13 +164,7 @@ export function planPromotions(root: string, nodes: NodeSet = loadNodes(), sprin
     else if (noGain(l)) propose(l, "retire", "no_gain", `시험 ${trialHistory(l).map((t) => `${t.compare}(${t.sprint ?? "-"})`).join(", ")}에서 나아지지 않았습니다`);
   }
   // 5단계: 이 프로젝트에서 승격된 줄이 다음 스프린트에서 쓰였으면 공통 층으로 올릴지 사람에게 묻는다 (거절하면 다시 묻지 않음)
-  const events = readEvents(root).events;
-  const used = new Set(events.flatMap((e) => (e.type === "sprint" && e.action === "start" ? (e.notes ?? []) : [])));
-  for (const l of list) {
-    if ((l.scope ?? "project") !== "project" || l.status !== "promoted" || l.proposal || l.common_id || l.common_declined || !used.has(l.id)) continue;
-    if (issues.some((i) => i.id === l.id)) continue;
-    propose(l, "common", "used", `${l.node}의 맥락에 들어간 뒤로 다른 프로젝트에도 맞는지 사람이 정합니다`);
-  }
+  for (const l of usedForCommon(root, list, issues)) propose(l, "common", "used", COMMON_USED_WHY(l));
   for (const i of issues) {
     if (i.layer !== "project") continue;
     const l = list.find((x) => x.id === i.id);

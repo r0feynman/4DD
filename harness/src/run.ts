@@ -23,7 +23,7 @@ import { poAnswered } from "./feedback.ts";
 import { completionLeft, writeRetroPacket } from "./retro.ts";
 import { applyRetroLearnings, runTrials, trialQueue, TRIAL_WORD, type TrialOptions } from "./learn.ts";
 import { activeNotes, ISSUE_WORD } from "./notes.ts";
-import { pendingProposals, proposalWord, runPromotion } from "./promote.ts";
+import { pendingProposals, proposalWord, proposeUsedCommon, runPromotion } from "./promote.ts";
 import { readLearnings } from "./retro.ts";
 import { readProduct } from "./product.ts";
 import { recordReplayTask } from "./replay.ts";
@@ -424,6 +424,9 @@ export function runLoop(opts: RunOptions): RunOutcome {
       appendEvent(root, H, { type: "sprint", id, action: "start", features: state.approved, notes: act.notes.map((n) => n.id) });
       log(`${id} 스프린트를 열었습니다: ${state.approved.join(", ")}`);
       if (act.notes.length) log(`${id}에 넣는 승격된 주의점: ${act.notes.map((n) => `${n.node} ${n.id}`).join(", ")}`);
+      // 쓰이기 시작한 승격된 줄은 공통 층으로 올릴지 바로 사람에게 묻는다 (조각 5 9단계)
+      const common = proposeUsedCommon(root, nodes, id);
+      if (common.length) log(`공통 층으로 올릴지 사람이 정할 줄: ${common.join(", ")} (PO 창구가 4dd review --learn으로 승격 검토 페이지를 만듦)`);
       if (act.issues.length) log(`넣지 않는 주의점 (정리 대상, 4dd learn list): ${act.issues.map((i) => `${i.id} ${ISSUE_WORD[i.reason]}`).join(", ")}`);
       continue;
     }
