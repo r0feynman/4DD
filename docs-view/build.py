@@ -34,6 +34,7 @@ PAGES = [
     ("slice3.html", "조각 3"),
     ("slice4.html", "조각 4"),
     ("slice5.html", "조각 5"),
+    ("designref.html", "디자인 레퍼런스"),
     ("glossary.html", "용어집"),
     ("changes.html", "변경 기록"),
 ]
@@ -2171,6 +2172,345 @@ def page_slice5(ctx):
     return subpage(ctx, "slice5.html", "4DD 조각 5", body)
 
 
+# ---------------------------------------------------------------- 페이지: 디자인 레퍼런스 보충 (나중에 반드시 할 일의 명세)
+
+DR_DOC = "docs/harness-design-reference.md"
+
+
+def dr_counts():
+    """첫 페이지 카드: 디자인 레퍼런스 보충 명세의 제안 수와 단계."""
+    sd = read(DR_DOC)
+    rows = first_table(sd, "## 정한 것")
+    props = sum(1 for r in rows if not re.search(r"20[0-9]{2}-[0-9]{2}-[0-9]{2}", r["항목"]) and "새 용어" not in r["항목"])
+    steps = first_table(sd, "## 구현 순서")
+    done = sum(1 for r in steps if r.get("상태", "").startswith("끝"))
+    stage = "명세" if done == 0 else ("끝" if done == len(steps) else "구현")
+    return {"dr_stage": stage, "dr_label": f"제안 {props}개 · 오너 승인 전" if stage == "명세" else f"구현 {done}/{len(steps)}단계 끝"}
+
+
+def dr_pipeline(ctx, code, who_for):
+    """「A ─▶ B ─▶ C」 한 줄을 파이프라인 칸으로."""
+    cells = []
+    for name in (x.strip() for x in code.strip().split("─▶")):
+        if cells:
+            cells.append('<span class="sep" aria-hidden="true">→</span>')
+        cells.append(f'<div class="step {who_for(name)}"><b>{chipify(ctx, name)}</b></div>')
+    return f'<div class="pipeline">{"".join(cells)}</div>'
+
+
+def dr_who(name):
+    if any(w in name for w in ("오너", "PO", "사람")):
+        return "c-human"
+    if "리뷰" in name:
+        return "g-key c-plain"
+    if re.search(r"N0[0-9][FW]", name):
+        return "c-fig"
+    return "c-plain"
+
+
+def sev_badge(level):
+    cls = {"P0": "sev-p0", "P1": "sev-p1", "P2": "sev-p2", "P3": "sev-p3"}.get(level, "sev-p3")
+    return f'<span class="sev {cls}">{esc(level)}</span>'
+
+
+def page_designref(ctx):
+    sd = read(DR_DOC)
+    status = re.search(r"^> \*\*상태 \(([^)]*)\):\*\* (.*)$", sd, flags=re.M)
+    lead = next((p.strip() for p in sd.split("\n\n")[2:] if p.strip() and not p.lstrip().startswith((">", "#", "|", "-"))), "")
+    rows = first_table(sd, "## 정한 것")
+
+    def is_owner(r):
+        return bool(re.search(r"20[0-9]{2}-[0-9]{2}-[0-9]{2}", r["항목"]))
+
+    n_owner = sum(1 for r in rows if is_owner(r))
+    n_term = sum(1 for r in rows if "새 용어" in r["항목"])
+    n_pick = sum(1 for r in rows if "오너가 고름" in r["항목"])
+    n_prop = len(rows) - n_owner - n_term
+    steps = first_table(sd, "## 구현 순서")
+    crit = [l[6:] for l in section(sd, "## 완료 기준").splitlines() if l.startswith(("- [ ] ", "- [x] "))]
+
+    # 왜 하나: 원인 → 바꾸는 것
+    why = "".join(
+        f'<div class="less-row"><b>{inline(r["원인"])}</b><span class="before">{inline(r["근거"])}</span><span class="arrow" aria-hidden="true">→</span><span class="after">{chipify(ctx, r["바꾸는 것"])}</span></div>'
+        for r in first_table(sd, "## 왜 하나")
+    )
+
+    # 정한 것: 오너 결정 · 제안 · 오너가 고름 · 새 용어
+    def tag(r):
+        if is_owner(r):
+            return "오너 결정"
+        if "새 용어" in r["항목"]:
+            return "새 용어 · 승인 전"
+        if "오너가 고름" in r["항목"]:
+            return "오너가 고름 · 추천 있음"
+        return "제안 · 승인 전"
+
+    def title(r):
+        return re.sub(r" [(](?:20[0-9-]+|새 용어|오너가 고름)[)]$", "", r["항목"])
+
+    decided = "".join(
+        f'<div class="card top {"c-human" if is_owner(r) else ("c-fig prop" if "오너가 고름" in r["항목"] else "c-plain prop")}"><span class="k">{tag(r)}</span>'
+        f'<span class="t">{inline(title(r))}</span><span class="d">{chipify(ctx, r["결정"])}</span>'
+        + (f'<span class="d"><b>이유</b> · {chipify(ctx, r["이유"])}</span>' if r.get("이유", "").strip() not in ("", "—") else "")
+        + (f'<span class="d"><b>다른 안</b> · {chipify(ctx, r["다른 안"])}</span>' if r.get("다른 안", "").strip() not in ("", "—") else "")
+        + "</div>"
+        for r in rows
+    )
+
+    # 레퍼런스 세 가지: 층 카드, 원칙 아홉 줄, 어긋날 때의 순서
+    layer_cls = {"디자인 원칙": "c-sdd", "브랜드 방향": "c-human", "좋은 화면 예": "c-fig"}
+    layers = "".join(
+        f'<div class="card top {layer_cls.get(r["레퍼런스"], "c-plain")}"><span class="k">{esc(r["레퍼런스"])}</span><span class="t">{chipify(ctx, r["무엇"])}</span>'
+        f'<span class="d"><b>어디</b> · {inline(r["어디"])}</span><span class="d"><b>누가 넣나</b> · {chipify(ctx, r["누가 넣나"])}</span><span class="d"><b>누가 승인</b> · {chipify(ctx, r["누가 승인"])}</span></div>'
+        for r in first_table(sd, "## 레퍼런스 세 가지")
+    )
+    principles = [re.sub(r"^\d+\.\s*", "", l).strip() for l in section(sd, "### 디자인 원칙 (초안)").splitlines() if re.match(r"^\d+\.\s", l)]
+    principle_cards = "".join(
+        f'<div class="card top c-sdd"><span class="k">원칙 {i}</span><span class="d">{chipify(ctx, p)}</span></div>' for i, p in enumerate(principles, 1)
+    )
+    order = [re.sub(r"^\d+\.\s*", "", l).strip() for l in section(sd, "### 어긋날 때의 순서").splitlines() if re.match(r"^\d+\.\s", l)]
+    widths = [100, 82, 64, 46, 28]
+    order_html = '<div class="ladder">' + "".join(
+        f'<div class="rung{" start" if i == 0 else ""}"><b>{i + 1}</b><span class="bar"><i style="width:{widths[min(i, 4)]}%"></i></span><span class="note">{chipify(ctx, o)}</span></div>'
+        for i, o in enumerate(order)
+    ) + "</div>"
+
+    # 레퍼런스가 흐르는 길
+    fsec = section(sd, "## 레퍼런스가 흐르는 길")
+    fcode = re.search(r"```\n(.*?)```", fsec, flags=re.S)
+    flow_steps = [x.strip() for x in fcode.group(1).strip().split("─▶")] if fcode else []
+    flow_notes = dict(bold_bullets(fsec.split("\n### ", 1)[0]))
+    flow_html = '<div class="lsteps">' + "".join(
+        f'<div class="lstep {dr_who(s) if dr_who(s) != "g-key c-plain" else "c-plain"}"><span class="n">{i}</span><b>{chipify(ctx, s)}</b>'
+        + (f'<span class="do">{chipify(ctx, flow_notes[s])}</span>' if s in flow_notes else "")
+        + "</div>"
+        for i, s in enumerate(flow_steps, 1)
+    ) + "</div>"
+    files = bullet_cards(ctx, section(sd, "### 파일 형식"), "파일")
+    events = "".join(
+        f'<div class="card top c-scrum"><span class="k">원장 · {inline(r["이벤트"])}</span><span class="t">{esc(r["언제"])}</span><span class="d">{chipify(ctx, r["바뀌는 것"])}</span></div>'
+        for r in first_table(sd, "### 원장 이벤트")
+    )
+
+    # 노드마다
+    nodes_html = table_rows(ctx, sd, "## 노드마다 누가 무엇을", ["노드", "바뀌는 것", "누가", "읽는 레퍼런스", "실패하면"], "c-fig")
+    node_notes = bullet_cards(ctx, section(sd, "## 노드마다 누가 무엇을"), "노드 규칙")
+
+    # 리뷰의 품질 기준: 등급, P1 목록, 기계 검사, 점수
+    qsec = section(sd, "## 리뷰의 품질 기준")
+    sev_rows = "".join(
+        f'<div class="less-row pair"><b>{sev_badge(r["등급"])}</b><span class="before">{chipify(ctx, r["뜻"])}</span><span class="arrow" aria-hidden="true">→</span>'
+        f'<span class="after"><b class="{"fail" if r["판정"].startswith("실패") else "pass"}">{esc(r["판정"])}</b></span></div>'
+        for r in tables(qsec)[0]
+    )
+    p1_cards = "".join(
+        f'<div class="card top c-tdd"><span class="k">{sev_badge("P1")} {chipify(ctx, r["노드"])}</span><span class="t">{inline(r["항목"])}</span><span class="d">{chipify(ctx, r["P1의 뜻"])}</span></div>'
+        for r in first_table(sd, "### P1로 보는 것")
+    )
+    machine = "".join(
+        f'<div class="card top c-sdd"><span class="k">관문 · {chipify(ctx, r["노드"])}</span><span class="t">{inline(r["검사"])}</span><span class="d">{chipify(ctx, r["막는 것"])}</span></div>'
+        for r in first_table(sd, "### 기계 검사 (관문, 리뷰 전)")
+    )
+    score_lines = [l[2:].strip() for l in section(sd, "### 점수").splitlines() if l.startswith("- ")]
+    heur = re.search(r"닐슨 휴리스틱 10개\(([^)]*)\)", qsec)
+    heur_names = [h.strip() for h in heur.group(1).split(",")] if heur else []
+    heur_html = '<div class="heur">' + "".join(
+        f'<div class="hrow"><span class="hn">{i}</span><span class="hname">{esc(h)}</span><span class="hdots" aria-label="0~4점">○○○○</span></div>'
+        for i, h in enumerate(heur_names, 1)
+    ) + "</div>"
+    score_cards = "".join(f'<div class="card top c-plain"><span class="d">{chipify(ctx, l)}</span></div>' for l in score_lines[1:])
+
+    # 되돌리는 길
+    bsec = section(sd, "## 나쁠 때 되돌리는 길")
+    bcode = re.search(r"```\n(.*?)```", bsec, flags=re.S)
+    back_html = "".join(dr_pipeline(ctx, line, dr_who) for line in (bcode.group(1).strip().splitlines() if bcode else []))
+    back_notes = "".join(f'<div class="card top c-plain"><span class="d">{chipify(ctx, l[2:].strip())}</span></div>' for l in bsec.splitlines() if l.startswith("- "))
+
+    # 저작권·약관과 모방
+    csec = section(sd, "## 저작권·약관과 모방")
+    cb = dict(bold_bullets(csec))
+    copy_cards = (
+        f'<div class="card top c-bdd"><span class="k">따라 함</span><span class="d">{chipify(ctx, cb.get("따라 하는 것", ""))}</span></div>'
+        f'<div class="card top c-tdd"><span class="k">옮기지 않음</span><span class="d">{chipify(ctx, cb.get("옮기지 않는 것", ""))}</span></div>'
+        f'<div class="card top c-plain"><span class="k">하나만 베끼지 않음</span><span class="d">{chipify(ctx, cb.get("하나만 베끼지 않음", ""))}</span></div>'
+        f'<div class="card top c-plain"><span class="k">라이선스</span><span class="d">{chipify(ctx, cb.get("쓰는 재료의 라이선스", ""))}</span></div>'
+    )
+    img_rows = "".join(
+        f'<div class="less-row"><b>{inline(r["이미지"])}</b><span class="before">{esc(r["저장소에 두나"])}</span><span class="arrow" aria-hidden="true">→</span><span class="after">{chipify(ctx, r["어디에"])}</span></div>'
+        for r in tables(csec)[0]
+    )
+
+    # 누가 바꾸나
+    gov = "".join(
+        f'<div class="less-row"><b>{inline(r["대상"])}</b><span class="before">{chipify(ctx, r["누가 넣나"])} · 승인 {chipify(ctx, r["누가 승인"])}</span><span class="arrow" aria-hidden="true">→</span><span class="after">{chipify(ctx, r["바꾸면"])}</span></div>'
+        for r in first_table(sd, "## 누가 바꾸나")
+    )
+
+    # 기존 디자인 하네스 조사
+    rsec = section(sd, "## 기존 디자인 하네스 조사")
+    rhead = rsec.split("\n### ", 1)[0]
+    rdate = re.search(r"조사일 (20[0-9-]+)", rhead)
+    rb = dict(bold_bullets(rhead))
+    closest = re.split(r"\s*[①②③]\s*", rb.get("가장 가까운 셋", ""))
+    closest_cards = "".join(
+        f'<div class="card top c-fig"><span class="k">가장 가까운 {i}</span><span class="d">{chipify(ctx, c)}</span></div>'
+        for i, c in enumerate([c for c in closest if c.strip()], 1)
+    )
+    research_cards = "".join(
+        f'<div class="card top {"c-plain un" if "가져오지 않음" in r["4DD에 쓸 점"] else "c-sdd"}"><span class="k">{"가져오지 않음" if "가져오지 않음" in r["4DD에 쓸 점"] else "가져옴"}</span>'
+        f'<span class="t">{inline(r["이름"])}</span><span class="d">{chipify(ctx, r["무엇"])}</span><span class="d"><b>4DD에 쓸 점</b> · {chipify(ctx, r["4DD에 쓸 점"])}</span>'
+        f'<a class="sc-link" href="{esc(r["출처"].split()[0])}">출처 →</a></div>'
+        for r in first_table(sd, "### 조사한 것")
+    )
+    not_taken = bullet_cards(ctx, section(sd, "### 가져오지 않을 것"), "가져오지 않을 것", lambda k: "c-plain un")
+    r_unsure = "".join(f'<div class="card top c-plain un"><span class="k">불확실</span><span class="d">{chipify(ctx, l[2:].strip())}</span></div>' for l in section(sd, "### 조사에서 남은 불확실성").splitlines() if l.startswith("- "))
+
+    # 열린 결정, 비용, 단계, 완료 기준, 물을 것, 확인할 것, 판단, 자기 검토
+    open_cards = bullet_cards(ctx, section(sd, "## 열린 결정 「디자인 방향」"), "디자인 방향", lambda k: "c-human" if k == "제안" else "c-plain")
+    cost_tiles = "".join(
+        f'<div class="stat"><b>{esc(r["상한"])}</b><span>{esc(r["항목"])}</span></div>' for r in first_table(sd, "## 비용 상한")
+    )
+    cost_cards = "".join(
+        f'<div class="card top c-plain"><span class="k">{esc(r["항목"])} · {esc(r["상한"])}</span><span class="d">{chipify(ctx, r["어림"])}</span></div>' for r in first_table(sd, "## 비용 상한")
+    )
+    step_html = '<div class="lsteps">' + "".join(
+        f'<div class="lstep {"c-tdd" if int(r["단계"]) <= 5 else "c-plain"}"><span class="n">{esc(r["단계"])}단계{" · MVP" if int(r["단계"]) <= 5 else ""}</span><span class="do">{chipify(ctx, r["만드는 것"])}</span><span class="when">확인 · {chipify(ctx, r["확인"])}</span></div>'
+        for r in steps
+    ) + "</div>"
+    crit_html = "".join(f'<div class="card top c-plain"><span class="k">○ 완료 기준 {i}</span><span class="d">{chipify(ctx, c)}</span></div>' for i, c in enumerate(crit, 1))
+    ask = bullet_cards(ctx, section(sd, "## 오너에게 물을 것"), "오너에게 물을 것", lambda k: "c-human")
+    verify = bullet_cards(ctx, section(sd, "## 구현하며 확인할 것"), "구현하며 확인", lambda k: "c-plain un")
+    judge = bullet_cards(ctx, section(sd, "## 명세와 달라진 점·판단"), "판단")
+    review_rounds = ""
+    for m in re.finditer(r"^### (.+)$", section(sd, "## 자기 검토"), flags=re.M):
+        head = m.group(1)
+        body = section(sd, "### " + head)
+        if head == "남은 위험":
+            items = "".join(f"<li>{chipify(ctx, l[2:].strip())}</li>" for l in body.splitlines() if l.startswith("- "))
+            review_rounds += f'<h3 class="sub">남은 위험</h3><ul class="risk-list">{items}</ul>'
+        else:
+            review_rounds += f'<h3 class="sub">{esc(head)}</h3><div class="cards onto-cards">{bullet_cards(ctx, body, "찾은 문제 → 바꾼 점")}</div>'
+
+    st_text = f'<span class="st st-spec">{esc(status.group(1))} · 명세 초안 · 오너 승인 전</span>' if status else ""
+    body = f"""
+<header>
+  <h1>디자인 레퍼런스 보충</h1>
+  <p class="lead">{chipify(ctx, lead)}</p>
+  <div>{st_text}</div>
+  <div class="stats">
+    <div class="stat"><b>{n_prop}</b><span>제안 (승인 전)</span></div>
+    <div class="stat"><b>{n_pick}</b><span>그 가운데 오너가 고를 것</span></div>
+    <div class="stat"><b>{n_term}</b><span>새 용어</span></div>
+    <div class="stat"><b>{len(steps)}</b><span>구현 단계 (MVP 1~5)</span></div>
+    <div class="stat"><b>{len(crit)}</b><span>완료 기준</span></div>
+  </div>
+</header>
+<section>
+  <h2>왜 하나</h2>
+  <p>조각 3·5 시험 프로젝트의 디자인 시스템과 프레임, 디자인 노드 지시문에서 찾은 원인과, 이 명세가 바꾸는 것입니다.</p>
+  <div class="less">{why}</div>
+</section>
+<section>
+  <h2>레퍼런스 세 가지</h2>
+  <p>디자인 노드가 따라 그리고 리뷰가 판정하는 기준 묶음입니다. 디자인 원칙은 모든 프로젝트에, 브랜드 방향과 좋은 화면 예는 프로젝트마다 둡니다.</p>
+  <div class="cards">{layers}</div>
+  <h3 class="sub">디자인 원칙 (초안)</h3>
+  <div class="cards onto-cards">{principle_cards}</div>
+  <h3 class="sub">어긋날 때의 순서 (위가 먼저)</h3>
+  {order_html}
+</section>
+<section>
+  <h2>레퍼런스가 흐르는 길</h2>
+  <p>오너의 말과 사진이 제품 목표의 칸이 되고, 디자인 노드가 근거를 적고 그린 뒤, 리뷰가 등급과 점수를 매기고, PO가 N04에서 봅니다.</p>
+  {flow_html}
+  <div class="cards onto-cards">{events}{files}</div>
+</section>
+<section>
+  <h2>정한 것</h2>
+  <p>오너 결정 {n_owner}건, 제안 {n_prop}건(그 가운데 오너가 고를 선택지 {n_pick}건), 새 용어 {n_term}건입니다. 점선 카드가 승인 전입니다.</p>
+  <div class="cards onto-cards">{decided}</div>
+</section>
+<section>
+  <h2>노드마다 누가 무엇을</h2>
+  <div class="cards">{nodes_html}</div>
+  <div class="cards onto-cards">{node_notes}</div>
+</section>
+<section>
+  <h2>리뷰의 품질 기준</h2>
+  <p>리뷰 세션이 지적마다 등급을 붙이고, P0·P1이 있으면 실패시킵니다. 점수는 합격을 가르지 않고 원장에 남아 회고의 추이가 됩니다.</p>
+  <div class="less">{sev_rows}</div>
+  <h3 class="sub">P1로 보는 것</h3>
+  <div class="cards onto-cards">{p1_cards}</div>
+  <h3 class="sub">기계 검사 (관문, 리뷰 전)</h3>
+  <div class="cards onto-cards">{machine}</div>
+  <h3 class="sub">점수: 닐슨 휴리스틱 10개 × 0~4점 (N03F 리뷰)</h3>
+  {heur_html}
+  <div class="cards onto-cards">{score_cards}</div>
+</section>
+<section>
+  <h2>나쁠 때 되돌리는 길</h2>
+  {back_html}
+  <div class="cards onto-cards">{back_notes}</div>
+</section>
+<section>
+  <h2>저작권·약관과 모방</h2>
+  <div class="cards onto-cards">{copy_cards}</div>
+  <h3 class="sub">이미지를 두는 곳</h3>
+  <div class="less">{img_rows}</div>
+</section>
+<section>
+  <h2>누가 바꾸나</h2>
+  <div class="less">{gov}</div>
+</section>
+<section>
+  <h2>기존 디자인 하네스 조사</h2>
+  <p>조사일 {esc(rdate.group(1)) if rdate else "-"} · {chipify(ctx, rb.get("결론", ""))}</p>
+  <div class="cards onto-cards">{closest_cards}</div>
+  <h3 class="sub">조사한 것</h3>
+  <div class="cards onto-cards">{research_cards}</div>
+  <h3 class="sub">가져오지 않을 것</h3>
+  <div class="cards onto-cards">{not_taken}</div>
+  <div class="cards onto-cards">{r_unsure}</div>
+</section>
+<section>
+  <h2>열린 결정 「디자인 방향」</h2>
+  <div class="cards onto-cards">{open_cards}</div>
+</section>
+<section>
+  <h2>비용 상한</h2>
+  <div class="stats">{cost_tiles}</div>
+  <div class="cards onto-cards">{cost_cards}</div>
+</section>
+<section>
+  <h2>구현 순서</h2>
+  <p>1~5단계가 첫 MVP입니다. 오너가 새 화면을 고르는지를 가장 먼저 봅니다.</p>
+  {step_html}
+</section>
+<section>
+  <h2>완료 기준</h2>
+  <div class="cards onto-cards">{crit_html}</div>
+</section>
+<section>
+  <h2>오너에게 물을 것</h2>
+  <div class="cards onto-cards">{ask}</div>
+</section>
+<section>
+  <h2>구현하며 확인할 것</h2>
+  <div class="cards onto-cards">{verify}</div>
+</section>
+<section>
+  <h2>명세와 달라진 점·판단</h2>
+  <div class="cards onto-cards">{judge}</div>
+</section>
+<section>
+  <h2>자기 검토</h2>
+  {review_rounds}
+</section>
+{source_block(DR_DOC)}
+"""
+    return subpage(ctx, "designref.html", "4DD 디자인 레퍼런스", body)
+
+
 def spec_link(r):
     if r["page"]:
         return f'<a class="sc-link" href="{r["page"]}">명세 보기 →</a>'
@@ -2219,7 +2559,9 @@ def page_slices(ctx):
         for k, v in sl["outside"]
     )
     must = "".join(
-        f'<div class="card top c-human"><span class="k">나중에 반드시</span><span class="t">{inline(re.sub(r" [(]20[0-9-]+[^)]*[)]$", "", k))}</span><span class="d">{chipify(ctx, v)}</span></div>'
+        f'<div class="card top c-human"><span class="k">나중에 반드시</span><span class="t">{inline(re.sub(r" [(]20[0-9-]+[^)]*[)]$", "", k))}</span><span class="d">{chipify(ctx, v)}</span>'
+        + ('<a class="sc-link" href="designref.html">명세 보기 →</a>' if k.startswith("디자인 레퍼런스") and (ROOT / DR_DOC).exists() else "")
+        + "</div>"
         for k, v in sl["must"]
     )
     finish = "".join(
@@ -2416,6 +2758,7 @@ def page_index(ctx):
       <a class="card top c-fig" href="slice3.html"><span class="k">조각 3 · 끝</span><span class="t">구현 {wf["slice3_steps"]}단계 · Figma 노드 4개</span><span class="d">Figma 디자인부터 앱 구현과 화면 비교까지, Android와 웹에서</span></a>
       <a class="card top c-scrum" href="slice4.html"><span class="k">조각 4 · 끝</span><span class="t">구현 {wf["slice4_steps_done"]}/{wf["slice4_steps"]}단계 끝 · 완료 기준 {wf["slice4_done"]}개</span><span class="d">스프린트 한 바퀴를 Stage 0부터 4까지 돌고, 완성 조건을 모두 채우면 멈춤</span></a>
       <a class="card top c-tdd" href="slice5.html"><span class="k">조각 5 · {esc(wf["slice5_stage"])}</span><span class="t">{wf["slice5_label"]}</span><span class="d">회고의 학습 후보가 시험을 거쳐 규칙이 되고, 비슷한 다른 프로젝트로 옮겨 감</span></a>
+      <a class="card top c-fig" href="designref.html"><span class="k">디자인 레퍼런스 · {esc(wf["dr_stage"])}</span><span class="t">{wf["dr_label"]}</span><span class="d">디자인 노드가 따라 그릴 원칙·브랜드 방향·좋은 화면 예와 리뷰의 등급·점수 (완성 선언 전에)</span></a>
       <a class="card top c-scrum" href="glossary.html"><span class="k">용어집</span><span class="t">용어 {wf["terms"]}개</span><span class="d">노드 ID 읽는 법, 스테이지, 용어</span></a>
       <a class="card top c-fig" href="changes.html"><span class="k">변경 기록</span><span class="t">{wf["changes"]}건 · 최근 {esc(wf["latest"])}</span><span class="d">언제 무엇이 바뀌었나</span></a>
     </div>
@@ -2471,6 +2814,7 @@ def make_context():
         "slice4_steps_done": len(steps_done(read("docs/harness-slice4.md"))),
         "slice4_done": sum(1 for l in section(read("docs/harness-slice4.md"), "## 완료 기준").splitlines() if l.startswith(("- [ ] ", "- [x] "))),
         **slice5_counts(),
+        **dr_counts(),
         "slices": len(load_slices()["rows"]),
         "slices_done": sum(1 for r in load_slices()["rows"] if r["status"] == "끝"),
         "slice2_human": sum(1 for r in first_table(read("docs/harness-slice2.md"), "## 노드마다 누가 무엇을") if "사람" in r["누가"]),
@@ -2494,6 +2838,7 @@ def build():
         "slice3.html": page_slice3(ctx),
         "slice4.html": page_slice4(ctx),
         "slice5.html": page_slice5(ctx),
+        "designref.html": page_designref(ctx),
         "glossary.html": page_glossary(ctx),
         "changes.html": page_changes(ctx),
     }

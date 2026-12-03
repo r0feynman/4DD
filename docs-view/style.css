@@ -576,3 +576,17 @@ details.source[open] summary { margin-bottom: 12px; }
 
 /* 조각 5 7단계: 프로필 때문에 건너뛰는 노드 */
 .step.skipped { border-style: dashed; opacity: .7; }
+
+/* 디자인 레퍼런스 페이지: 리뷰 등급 칩, 휴리스틱 줄, 판정 글자, 남은 위험 목록 */
+.sev { display: inline-block; font-family: var(--font-mono); font-size: 11.5px; font-weight: 700; border-radius: 4px; padding: 1px 7px; margin-right: 4px; white-space: nowrap; }
+.sev-p0 { background: var(--tdd); color: var(--surface); }
+.sev-p1 { background: var(--tdd-bg); color: var(--tdd); border: 1px solid var(--tdd); }
+.sev-p2 { background: var(--human-bg); color: var(--human); }
+.sev-p3 { background: var(--bg); color: var(--muted); border: 1px solid var(--line); }
+.less-row b.fail { color: var(--tdd); }
+.less-row b.pass { color: var(--bdd); }
+.heur { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 6px; }
+.hrow { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; gap: 8px; align-items: center; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; font-size: 13px; word-break: keep-all; overflow-wrap: anywhere; }
+.hrow .hn { font-family: var(--font-mono); color: var(--muted); }
+.hrow .hdots { font-family: var(--font-mono); color: var(--sdd); letter-spacing: 2px; }
+.risk-list { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; font-size: 14px; max-width: 72ch; }
