@@ -95,7 +95,8 @@ export function sprintScope(events: LedgerEvent[], nodes: NodeSet, sprint: strin
     ]),
   );
   const retroStart = opts.beforeRetro ? events.findIndex((e) => e.type === "node_start" && e.sprint === sprint && nodes.nodes[e.node]?.stage === 4) : -1;
-  const endAt = events.findIndex((e) => e.type === "sprint" && e.action === "end" && e.id === sprint);
+  // 회고를 다시 하면(4dd retro again) 끝이 둘이라 마지막 끝까지 본다 (조각 5 9단계)
+  const endAt = events.findLastIndex((e) => e.type === "sprint" && e.action === "end" && e.id === sprint);
   const end = retroStart >= 0 ? retroStart : endAt >= 0 ? endAt + 1 : events.length;
   // 1→2 패킷의 refs에는 다시 연 기능의 지난 작업(앞 스프린트나 하네스 전에 끝난 것)도 들어 있다. 이 스프린트 동안 노드가 돈 작업만
   // 이 스프린트의 작업으로 센다 (조각 4 9단계: SP2의 작업 4개가 다시 연 세 기능의 작업 17개로 세어져 작업당 지표가 작아졌음)
@@ -714,6 +715,33 @@ export function writeRetroPacket(root: string, events: LedgerEvent[], nodes: Nod
   mkdirSync(dirname(abs), { recursive: true });
   writeFileSync(abs, text, "utf8");
   return { file: rel, text };
+}
+
+// ---------------------------------------------------------------- 회고 다시 하기 (조각 5 9단계)
+
+/**
+ * 끝난 마지막 스프린트의 회고 노드(Stage 4의 마지막, N44)를 지금 하네스로 다시 하게 한다 (개발자의 `4dd retro again`).
+ * 하네스를 바꾸기 전에 끝난 프로젝트의 학습 후보를 지금 하네스의 거르기·시험·승격으로 다시 보기 위한 것이다(명세 「시험 프로젝트」).
+ * 스프린트를 다시 열고(원장 `sprint` `retro`), 회고 패킷을 지금 하네스로 다시 만든다. 다음 4dd run이 그 노드부터 돈다
+ */
+export function retroAgain(root: string, events: LedgerEvent[], nodes: NodeSet, open: { sprint: string | null; task: string | null; project_done: boolean; status: string }, sprint: string | undefined, append: (e: { type: "sprint"; id: string; action: "retro"; node: string; features: string[]; reason: string }) => void, reason: string): string {
+  if (open.sprint || open.task) throw new Error(`스프린트(${open.sprint ?? "-"})나 작업(${open.task ?? "-"})이 열려 있어 회고를 다시 할 수 없습니다`);
+  if (open.project_done) throw new Error("서비스 완성으로 끝난 프로젝트입니다");
+  if (open.status === "waiting_human" || open.status === "running") throw new Error(`지금 상태(${open.status})에서는 회고를 다시 할 수 없습니다`);
+  const last = sprintOrder(events).at(-1);
+  if (!last) throw new Error("끝난 스프린트가 없습니다");
+  const id = sprint ?? last;
+  if (id !== last) throw new Error(`마지막 스프린트(${last})의 회고만 다시 합니다`);
+  const node = nodes.order.filter((n) => nodes.nodes[n].stage === 4 && !nodes.nodes[n].repeat).at(-1);
+  if (!node) throw new Error("회고 노드가 없습니다");
+  const passed = events.some((e) => e.type === "node_end" && e.node === node && e.task === null && e.sprint === id && e.result === "pass");
+  if (!passed) throw new Error(`${id} 스프린트에서 ${node}가 통과한 적이 없습니다`);
+  if (!events.some((e) => e.type === "sprint" && e.action === "end" && e.id === id)) throw new Error(`${id} 스프린트가 아직 끝나지 않았습니다`);
+  const start = events.find((e): e is SprintEv => e.type === "sprint" && e.action === "start" && e.id === id)!;
+  if (!reason.trim()) throw new Error("까닭이 필요합니다: --reason \"<글>\"");
+  append({ type: "sprint", id, action: "retro", node, features: [...start.features], reason: reason.trim() });
+  const p = writeRetroPacket(root, events, nodes, id, true);
+  return `${id} 스프린트를 다시 열었습니다. 다음 4dd run이 ${node}부터 지금 하네스로 다시 합니다(거르기, 시험, 승격). 회고 패킷을 다시 만들었습니다: ${p.file}`;
 }
 
 // ---------------------------------------------------------------- 서비스 완성까지 남은 것

@@ -205,6 +205,9 @@ function decideReview(events: LedgerEvent[], nodes: NodeSet, state: State, hold:
   const humans = since.filter((e): e is Human => e.type === "human" && e.kind !== "opinion" && e.task === null && e.sprint === state.sprint);
   const human = humans.length > 0;
   const def = nodes.nodes[end.node];
+  // 회고 다시 하기 (조각 5 9단계, 4dd retro again): 끝난 스프린트를 다시 열었으면 그 회고 노드부터 지금 하네스로 다시 한다
+  const again = since.filter((e) => e.type === "sprint" && e.action === "retro" && e.id === state.sprint).at(-1);
+  if (again?.type === "sprint" && again.node && nodes.nodes[again.node]) return { kind: "node", node: again.node };
   // 서비스 완성 검토 (N44): PO가 승인하면 서비스 완성, 되돌리면 다음 스프린트로
   const verdict = humans.filter((h) => !!h.review && (h.kind === "approve" || h.kind === "reject")).at(-1);
   if (def?.approve && end.result === "pass" && verdict) {

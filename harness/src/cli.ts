@@ -9,7 +9,7 @@ import { buildContext } from "./context.ts";
 import { runGate } from "./gate.ts";
 import { humanAction, type HumanKind } from "./human.ts";
 import { writeReport } from "./report.ts";
-import { renderSprintReport, sprintOrder, writeRetroPacket } from "./retro.ts";
+import { renderSprintReport, retroAgain, sprintOrder, writeRetroPacket } from "./retro.ts";
 import { describeReplaySet, renderReplayReport, runReplay, type ReplaySet } from "./replay.ts";
 import { sprintProgress } from "./sprintreview.ts";
 import { runLoop } from "./run.ts";
@@ -18,7 +18,7 @@ import { runSessionNode } from "./turn.ts";
 import { checkCommit, checkDiff } from "./guard.ts";
 import { runHook, type Tool } from "./hooks.ts";
 import { initProject } from "./init.ts";
-import { DIR, readEvents } from "./ledger.ts";
+import { appendEvent, DIR, readEvents } from "./ledger.ts";
 import { bashViolation, canSessionWrite } from "./lock.ts";
 import { CAUSES, getNode, loadNodes, type Cause } from "./nodes.ts";
 import { loadState, type State } from "./state.ts";
@@ -53,6 +53,7 @@ const USAGE = `사용법: 4dd <명령>
   sprint [--root 폴더]                         지금 스프린트, 묶인 기능, 스테이지, 완성 조건 진행도 (조각 4)
   replay --set small|large --base <하네스 커밋> --candidate <하네스 커밋> [--agent claude|codex] [--tasks T3,T5] [--timeout-min 120] [--reuse-base] [--keep] [--root 폴더]   시험 세트: 쌓인 작업을 시작 커밋으로 꺼내 하네스 두 버전으로 Stage 2를 사람 없이 돌리고 비교표를 남김 (.4dd/replay/runs/). 같은 커밋 둘이면 흔들림 재기 (0 · 1 나빠짐 · 2 환경, 조각 4)
   replay list [--root 폴더]                    쌓인 작업(.4dd/replay/), 다시 돌릴 수 있는지, 작은 세트
+  retro again [--sprint SP…] --reason "<글>" [--root 폴더]   끝난 마지막 스프린트의 회고(N44)를 지금 하네스로 다시 함: 스프린트를 다시 열고 회고 패킷을 다시 만듦. 다음 4dd run이 N44부터 거르기·시험·승격을 돎 (개발자, 조각 5)
   learn list [--root 폴더]                     학습 항목: 상태(후보·시험 중·승격·퇴역), 거르기, 노드와 줄, 시험 결과 (조각 5)
   learn trial [L5 L6 …] [--agent claude|codex] [--max-usd 30] [--timeout-min 120] [--root 폴더]   시험 중인 줄을 시험 세트로 견줌: 같은 하네스 커밋에 지금 주의점(기준)과 그 줄을 더한 것(후보). 줄을 주지 않으면 기다리는 줄을 설정의 수만큼. 그다음 승격 차례(나아진 줄은 승격 리뷰 L1, 퇴역은 사람에게 제안). 4dd run도 회고 뒤에 부름 (0 · 1 나빠짐 · 2 환경, 실제 에이전트라 사용량이 듦)
   learn retire <L…> --reason "<PO의 말>" [--review RV…] [--channel page --who <이름> --comment <댓글 ID>]   사람이 정한 퇴역 (PO 창구, 조각 5)
@@ -649,6 +650,21 @@ function main(argv: string[]): number {
       const n = nextIds(resolve(str(opt.root) ?? pos[0] ?? "."));
       out(opt.json ? JSON.stringify(n) : `다음 ID: R${n.R} · S${n.S} · T${n.T}`);
       return 0;
+    }
+    if (cmd === "retro" && rest[0] === "again") {
+      // 조각 5 9단계: 끝난 마지막 스프린트의 회고(N44)를 지금 하네스로 다시 함 (개발자)
+      const { opt } = parseArgs(rest.slice(1));
+      const root = resolve(str(opt.root) ?? ".");
+      const nodes = loadNodes();
+      const { state: s } = loadState(root);
+      try {
+        out(retroAgain(root, readEvents(root).events, nodes, s, str(opt.sprint), (e) => appendEvent(root, nodes.version, e), str(opt.reason) ?? ""));
+        loadState(root);
+        return 0;
+      } catch (e) {
+        err((e as Error).message);
+        return 1;
+      }
     }
     if (cmd === "learn" && rest[0] === "list") {
       const { opt } = parseArgs(rest.slice(1));

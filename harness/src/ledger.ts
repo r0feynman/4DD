@@ -243,13 +243,15 @@ export const EventSchema = z.discriminatedUnion("type", [
   }),
   /**
    * 스프린트 (조각 4). start: N04에서 승인된 기능을 모두 묶어 Stage 1을 시작함 · drop: 기능이 스프린트에서 빠짐(보류, 스토리를 다시 받음)
-   * · end: 스프린트가 끝남
+   * · end: 스프린트가 끝남 · retro: 끝난 스프린트의 회고 노드(node)를 지금 하네스로 다시 함 (조각 5 9단계, 개발자의 `4dd retro again`)
    */
   z.strictObject({
     type: z.literal("sprint"),
     ...Common,
     id: Sprint,
-    action: z.enum(["start", "drop", "end"]),
+    action: z.enum(["start", "drop", "end", "retro"]),
+    /** retro: 다시 할 회고 노드 */
+    node: Node.optional(),
     features: z.array(Feature).default([]),
     reason: z.string().min(1).optional(),
     /** 스프린트를 열 때 넣기로 정한 승격된 주의점 (조각 5 4단계). 스프린트 안에서는 이 목록만 넣는다 */

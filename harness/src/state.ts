@@ -257,6 +257,13 @@ export function reduce(prev: State, e: LedgerEvent): State {
         s.sprint_features = [];
         s.sprint_planned = false;
         resetUnit(s);
+      } else if (e.action === "retro" && !s.sprint) {
+        // 끝난 스프린트의 회고를 다시 함 (조각 5 9단계): 그 스프린트를 다시 열고 백로그를 마친 상태로 둔다
+        s.sprint = e.id;
+        s.sprint_features = [...e.features];
+        s.sprint_planned = true;
+        s.task = null;
+        resetUnit(s);
       }
       break;
     case "review":
