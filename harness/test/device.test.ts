@@ -1,9 +1,9 @@
 // 가상 기기 (조각 3): 진짜 에뮬레이터 없이 가짜 adb·emulator 스크립트로 띄우기, 이미 떠 있음, 끄기, 부팅 시간 초과를 본다.
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { bootedSerial, DeviceError, deviceDown, deviceUp, type DeviceSettings } from "../src/device.ts";
+import { bootedSerial, DeviceError, deviceDown, deviceUp, FRAME_DENSITY, type DeviceSettings } from "../src/device.ts";
 import { readEvents } from "../src/ledger.ts";
 
 /** 가짜 SDK: emulator가 state 폴더에 booted를 만들고, adb는 그 파일로 대답한다 */
@@ -15,6 +15,7 @@ function fakeSdk(opts: { boots: boolean; avd?: string }) {
   mkdirSync(join(dir, "emulator"));
   const adb = `#!/bin/sh
 S="${state}"
+echo "$*" >> "$S/calls"
 case "$*" in
   devices) echo "List of devices attached"; [ -f "$S/booted" ] && printf 'emulator-5554\\tdevice\\n'; exit 0 ;;
   *"emu avd name"*) echo "${opts.avd ?? "4dd-api36"}"; echo OK; exit 0 ;;
@@ -47,6 +48,18 @@ describe("4dd device", () => {
     expect(deviceDown(root, d, "0.3.0", 50)).toBe(1);
     expect(bootedSerial(d)).toBeNull();
     expect(devices(root).map((e) => (e.type === "device" ? `${e.action}:${e.result}` : ""))).toEqual(["up:ok", "up:already", "down:ok"]);
+  });
+
+  it("띄운 기기와 이미 떠 있던 기기 모두 화면 밀도를 프레임(360dp를 3배)에 맞춘다", () => {
+    const { sdk, state } = fakeSdk({ boots: true });
+    const d: DeviceSettings = { avd: "4dd-api36", sdk, bootTimeoutSec: 10 };
+    const root = project();
+    deviceUp(root, d, "0.3.0", { pollMs: 100, sg: false });
+    deviceUp(root, d, "0.3.0", { pollMs: 100, sg: false });
+    const calls = readFileSync(join(state, "calls"), "utf8").split("\n").filter((l) => l.includes("wm density"));
+    expect(FRAME_DENSITY).toBe(480);
+    expect(calls).toEqual(["-s emulator-5554 shell wm density 480", "-s emulator-5554 shell wm density 480"]);
+    deviceDown(root, d, "0.3.0", 50);
   });
 
   it("다른 AVD로 떠 있는 기기는 이 기기로 치지 않는다", () => {
