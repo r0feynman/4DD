@@ -130,7 +130,9 @@ function afterHuman(nodes: NodeSet, h: Human, end: NodeEnd, failures: Failure[],
     case "reclassify": {
       const cause = h.cause ?? causeOf(end);
       const r = stageRoute(nodes, end.node, cause);
-      // 작업 노드는 같은 노드를 다시 한다. 다만 사람이 앞 스테이지 원인(스펙·설계)으로 바로잡으면 그 경로로 (사람 승인 뒤)
+      // 작업 노드는 같은 노드를 다시 한다. 다만 사람이 앞 스테이지 원인(스펙·설계)으로 바로잡으면 그 경로로 (사람 승인 뒤).
+      // 작업 노드가 스스로 남기는 원인(N24의 test_wrong)으로 바로잡으면 사람의 바로잡기가 확인이므로 그 노드(N23)로 (조각 5)
+      if (getNode(nodes, end.node).kind === "work" && r?.reviewer && r.goto !== "human") return { kind: "node", node: r.goto };
       if (getNode(nodes, end.node).kind === "work" && !goesBack(nodes, end.node, r)) return { kind: "node", node: end.node };
       if (!r || r.goto === "human" || r.confirm) return { kind: "human", node: end.node, reason: cause };
       return { kind: "node", node: r.goto };
@@ -203,6 +205,9 @@ function decideReview(events: LedgerEvent[], nodes: NodeSet, state: State, hold:
   const humans = since.filter((e): e is Human => e.type === "human" && e.kind !== "opinion" && e.task === null && e.sprint === state.sprint);
   const human = humans.length > 0;
   const def = nodes.nodes[end.node];
+  // 회고 다시 하기 (조각 5 9단계, 4dd retro again): 끝난 스프린트를 다시 열었으면 그 회고 노드부터 지금 하네스로 다시 한다
+  const again = since.filter((e) => e.type === "sprint" && e.action === "retro" && e.id === state.sprint).at(-1);
+  if (again?.type === "sprint" && again.node && nodes.nodes[again.node]) return { kind: "node", node: again.node };
   // 서비스 완성 검토 (N44): PO가 승인하면 서비스 완성, 되돌리면 다음 스프린트로
   const verdict = humans.filter((h) => !!h.review && (h.kind === "approve" || h.kind === "reject")).at(-1);
   if (def?.approve && end.result === "pass" && verdict) {
@@ -352,7 +357,11 @@ export function decideNext(events: LedgerEvent[], nodes: NodeSet, workType: Work
     return after ? toStep(after) : { kind: "pick" };
   }
   // 실패
-  if (node.kind === "work") return { kind: "node", node: end.node };
+  if (node.kind === "work") {
+    // 작업 노드가 남기고 리뷰 세션이 확인한 원인은 정해진 노드로 (조각 5: N24의 test_wrong → N23). 그 밖에는 같은 노드를 다시
+    const claimed = end.cause ? failRoute(nodes, end.node, end.cause) : null;
+    return { kind: "node", node: claimed?.reviewer && claimed.goto !== "human" ? claimed.goto : end.node };
+  }
   // 하네스가 원인 경로 대신 갈 곳을 정해 두었으면 그리로 (N27이 인수 테스트를 고치라고 함 → N22)
   if (end.next) return { kind: "node", node: end.next };
   // 원인 단어 없이 실패하는 판단 노드 (N12 → 사람)

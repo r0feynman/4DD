@@ -8,8 +8,8 @@ import { join } from "node:path";
 import { DIR, readEvents, type LedgerEvent } from "./ledger.ts";
 
 export const STATE_FILE = "state.json";
-/** 접는 규칙이 바뀌면 올린다. 그러면 저장된 state.json을 버리고 원장에서 다시 만든다 (3: 리뷰 세션을 작업 세션으로 쓰지 않음, 4: 스프린트, 5: 제품 목표, 6: 스프린트 리뷰 피드백) */
-export const STATE_SCHEMA_VERSION = 7;
+/** 접는 규칙이 바뀌면 올린다. 그러면 저장된 state.json을 버리고 원장에서 다시 만든다 (3: 리뷰 세션을 작업 세션으로 쓰지 않음, 4: 스프린트, 5: 제품 목표, 6: 스프린트 리뷰 피드백, 8: 표본 카드의 고칠 점은 기다림을 풀지 않음, 9: 스파이크) */
+export const STATE_SCHEMA_VERSION = 9;
 export const statePath = (root: string) => join(root, DIR, STATE_FILE);
 
 export type Status = "idle" | "running" | "waiting_human" | "done" | "stopped";
@@ -51,6 +51,8 @@ export interface State {
   product: "none" | "asked" | "approved";
   /** 서비스 완성 (조각 4): N44에서 PO가 승인함. PO가 제품 목표를 다시 말하면(4dd product) 풀린다 */
   project_done: boolean;
+  /** 아직 돌리지 않은 스파이크 (조각 5 7단계): spike 스토리는 Stage 0·1 없이 임시 폴더에서 돌므로 스토리 줄에 서지 않는다 */
+  spikes: string[];
   /** 지금 작업에서 노드별 연속 실패 수. 통과하면 0 */
   fails: Record<string, number>;
   /** 지금 작업의 되돌림 총합 */
@@ -86,6 +88,7 @@ export function initialState(): State {
     sprint_planned: false,
     product: "none",
     project_done: false,
+    spikes: [],
     fails: {},
     task_backtracks: 0,
     waiting: null,
@@ -202,7 +205,8 @@ export function reduce(prev: State, e: LedgerEvent): State {
       break;
     case "feedback":
       // PO의 답(이해관계자 말고)이 오면 스프린트 리뷰의 기다림을 푼다. 그다음 4dd run이 분류 세션을 돌린다
-      if (e.by !== "stakeholder" && s.waiting?.node === e.node && s.sprint === e.sprint) {
+      // 표본 카드의 고칠 점(조각 5 6단계)은 스프린트 리뷰의 답이 아니다
+      if (e.by !== "stakeholder" && !e.sample && s.waiting?.node === e.node && s.sprint === e.sprint) {
         s.waiting = null;
         s.status = "idle";
       }
@@ -253,6 +257,13 @@ export function reduce(prev: State, e: LedgerEvent): State {
         s.sprint_features = [];
         s.sprint_planned = false;
         resetUnit(s);
+      } else if (e.action === "retro" && !s.sprint) {
+        // 끝난 스프린트의 회고를 다시 함 (조각 5 9단계): 그 스프린트를 다시 열고 백로그를 마친 상태로 둔다
+        s.sprint = e.id;
+        s.sprint_features = [...e.features];
+        s.sprint_planned = true;
+        s.task = null;
+        resetUnit(s);
       }
       break;
     case "review":
@@ -275,6 +286,11 @@ export function reduce(prev: State, e: LedgerEvent): State {
         // 스토리: 스토리 줄 끝에 넣는다 (조각 4). 다시 받은 스토리(N01·N12가 기다림)는 그 기능의 대기를 푼다
         const f = e.feature;
         if (!f) break;
+        // 스파이크 (조각 5 7단계): 스토리 줄에 서지 않고, 다음 4dd run이 임시 폴더에서 돌린다. 하던 일과 기다림을 바꾸지 않는다
+        if (e.profile === "spike") {
+          s.spikes = [...(s.spikes ?? []).filter((x) => x !== f), f];
+          break;
+        }
         const retold = s.waiting !== null && (s.waiting.node === "N01" || s.waiting.node === "N12") && (s.planning === f || s.sprint_features.includes(f));
         s.approved = without(s.approved, f);
         if (s.sprint_features.includes(f)) s.sprint_features = without(s.sprint_features, f);
@@ -325,9 +341,13 @@ export function reduce(prev: State, e: LedgerEvent): State {
     case "project_done":
       s.project_done = true;
       break;
+    case "spike":
+      s.spikes = (s.spikes ?? []).filter((x) => x !== e.feature);
+      break;
     case "hook_run":
     case "commit":
     case "replay":
+    case "sample":
       break;
   }
   settlePlanning(s);

@@ -20,6 +20,7 @@ export const CAUSE_MEANING: Record<Cause, string> = {
   design_wrong: "프레임 자체가 틀려서 프레임대로는 구현할 수 없음",
   arch_wrong: "설계 스펙(design.md) 자체가 틀려서 설계대로는 구현할 수 없음",
   test_flaky: "테스트가 불안정함 (같은 코드인데 결과가 바뀜)",
+  test_wrong: "단위 테스트가 틀림. N23의 테스트가 스펙이나 기존 API 계약과 달라 테스트대로는 맞게 구현할 수 없음 (N24가 남기고 리뷰 세션이 확인, 조각 5)",
   env: "실행 환경 문제 (빌드 도구, 명령 실행 실패)",
   budget_exceeded: "횟수 제한 초과",
 };

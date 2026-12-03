@@ -9,7 +9,10 @@ import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
 import { z } from "zod";
 
-/** 실패 원인 통제 어휘 (workflow.md 「실패 원인」). 단어를 더하려면 회고에서 승인받는다. */
+/**
+ * 실패 원인 통제 어휘 (workflow.md 「실패 원인」). 단어를 더하려면 회고에서 승인받는다.
+ * test_wrong (조각 5, 2026-12-03 승인): 구현 노드(N24)가 앞 노드(N23)의 단위 테스트가 스펙이나 기존 API 계약과 다르다고 남긴 원인
+ */
 export const CAUSES = [
   "code_bug",
   "ui_mismatch",
@@ -19,6 +22,7 @@ export const CAUSES = [
   "design_wrong",
   "arch_wrong",
   "test_flaky",
+  "test_wrong",
   "env",
   "budget_exceeded",
 ] as const;
@@ -59,6 +63,8 @@ export const GATE_CHECKS = [
   "feedback_classified", "bug_scenario",
   // 조각 4 (Stage 4 회고: 줄마다 근거 ID가 원장에 있나 · 개선 항목이 후보로만 더해지고 이미 있는 학습 항목을 고치지 않았나)
   "retro_evidence", "learnings_append_only",
+  // 조각 5 (N44 거르기: 거를 후보마다 규칙·스펙에 둘 것·한 번뿐과 까닭, 규칙인 지시문 후보는 노드와 한 줄)
+  "triage_complete",
 ] as const;
 /** 검토 페이지에 넣을 수 있는 것 (조각 2) */
 export const REVIEW_ITEMS = ["story", "spec", "scenarios", "sprint", "design", "tasks", "review_results", "states", "frames", "design_system", "product", "retro"] as const;
@@ -73,8 +79,14 @@ const OnFailSchema = z.strictObject({
   when: z.union([CauseSchema, z.array(CauseSchema).min(1)]),
   goto: z.union([NodeId, z.literal("human")]),
   then: NodeId.optional(),
-  /** true면 goto가 노드여도 사람이 먼저 승인해야 간다 (앞 스테이지로 돌아가는 원인: 스펙·설계를 고치러 감) */
-  confirm: z.boolean().optional(),
+  /**
+   * true면 goto가 노드여도 사람이 먼저 승인해야 간다 (앞 스테이지로 돌아가는 원인: 스펙·설계를 고치러 감).
+   * reviewer: 작업 노드가 스스로 남긴 원인을 리뷰 세션(L1, 읽기 전용)이 맞다고 할 때만 간다 (조각 5: N24의 test_wrong → N23).
+   * 아니라고 하면 그 작업 노드를 다시 한다
+   */
+  confirm: z.union([z.boolean(), z.literal("reviewer")]).optional(),
+  /** confirm: reviewer일 때 확인하는 리뷰 세션의 지시문 (nodes.yaml 기준 경로) */
+  review: z.string().min(1).optional(),
 });
 
 /** 원인 단어 없이 실패했을 때 갈 곳 (N12 → N01처럼 원인을 가르지 않는 판단 노드) */
@@ -163,6 +175,15 @@ const NodeSchema = z.strictObject({
   otherwise: OtherwiseSchema.optional(),
   next: NodeId.optional(),
   budget: z.number().int().positive().optional(),
+  /**
+   * 사람 표본 자리 (조각 5 6단계: N12 통과, N29 작업 완료). 실행을 멈추지 않고, 정한 비율로 뽑은 것을 이미 있는 사람 페이지(page)에 카드로 붙인다
+   */
+  sample: z.strictObject({ page: NodeId }).optional(),
+  /**
+   * 이 노드가 도는 프로필 (조각 5 7단계). 없으면 full과 lite. lite가 건너뛰는 화면 Figma 노드(N03W·N03F·N26F·N31F)와
+   * 회고 노드(N41~N43, 스프린트 기능이 모두 lite일 때)는 [full], spike가 도는 N21~N25는 [full, lite, spike]
+   */
+  profiles: z.array(z.enum(["full", "lite", "spike"])).min(1).optional(),
 });
 
 const DefaultsSchema = z.strictObject({
@@ -263,7 +284,9 @@ export function parseNodes(text: string, dir: string): NodeSet {
       if (!n.gate && n.actor !== "reviewer" && n.actor !== "human") problems.push(`${id}: 판단 노드에는 관문(gate), 리뷰 세션, 사람 가운데 하나가 있어야 합니다`);
       if (n.on_fail.length === 0 && !n.otherwise) problems.push(`${id}: 판단 노드에는 실패했을 때 갈 곳(on_fail이나 otherwise)이 있어야 합니다`);
     }
-    if (n.kind === "work" && n.on_fail.length > 0) problems.push(`${id}: 작업 노드는 조건을 못 채우면 같은 노드를 다시 하므로 on_fail을 두지 않습니다`);
+    // 작업 노드는 조건을 못 채우면 같은 노드를 다시 한다. 다만 노드가 스스로 남기고 리뷰 세션이 확인하는 원인은 둘 수 있다 (조각 5: N24 test_wrong)
+    if (n.kind === "work" && n.on_fail.some((r) => r.confirm !== "reviewer")) problems.push(`${id}: 작업 노드는 조건을 못 채우면 같은 노드를 다시 하므로 on_fail을 두지 않습니다 (리뷰 세션이 확인하는 원인 confirm: reviewer만 둠)`);
+    if (n.kind === "decision" && n.on_fail.some((r) => r.confirm === "reviewer")) problems.push(`${id}: confirm: reviewer는 작업 노드가 스스로 남기는 원인에만 씁니다 (판단 노드의 원인은 관문·리뷰·분류가 정함)`);
     if (n.kind === "work" && n.otherwise) problems.push(`${id}: otherwise는 판단 노드에만 씁니다`);
     if (!!n.review !== !!n.approve) problems.push(`${id}: 사람 승인 노드에는 검토 페이지(review)와 승인(approve)이 함께 있어야 합니다`);
     if (n.actor === "human" && n.kind === "decision" && !n.approve) problems.push(`${id}: 사람이 판정하는 노드에는 승인(approve)이 있어야 합니다`);
@@ -283,6 +306,11 @@ export function parseNodes(text: string, dir: string): NodeSet {
     if (n.gate?.already_met && !exists(n.gate.already_met)) problems.push(`${id}: already_met ${n.gate.already_met}는 정의되지 않은 노드입니다`);
     if (n.gate?.checks?.includes("retro_evidence") && !n.gate.sections?.length) problems.push(`${id}: retro_evidence 검사에는 볼 회고 칸(sections)이 있어야 합니다`);
     if (n.gate?.sections && !n.gate.checks?.includes("retro_evidence")) problems.push(`${id}: sections는 retro_evidence 검사에만 씁니다`);
+    if (n.sample) {
+      if (!exists(n.sample.page)) problems.push(`${id}: 표본 카드를 붙일 페이지 ${n.sample.page}는 정의되지 않은 노드입니다`);
+      else if (!nodes[n.sample.page].approve && !nodes[n.sample.page].answer) problems.push(`${id}: 표본 카드는 사람이 보는 페이지(승인이나 답을 받는 노드)에만 붙입니다 (${n.sample.page})`);
+      if (n.actor !== "harness") problems.push(`${id}: 표본 자리는 하네스가 하는 노드입니다 (사람 승인을 줄이는 자리)`);
+    }
 
     const seen = new Set<string>();
     for (const r of n.on_fail) {
@@ -294,6 +322,11 @@ export function parseNodes(text: string, dir: string): NodeSet {
       if (r.then && !exists(r.then)) problems.push(`${id}: then ${r.then}는 정의되지 않은 노드입니다`);
       if (r.goto === "human" && !r.then) problems.push(`${id}: 사람에게 가는 경로에는 승인 뒤 갈 곳(then)이 있어야 합니다`);
       if (r.confirm && r.goto === "human") problems.push(`${id}: goto가 human이면 confirm은 필요 없습니다`);
+      if (r.confirm === "reviewer") {
+        if (!r.review) problems.push(`${id}: confirm: reviewer에는 확인할 리뷰 세션의 지시문(review)이 있어야 합니다`);
+        else if (!existsSync(join(dir, r.review))) problems.push(`${id}: 리뷰 지시문 파일이 없습니다 (${r.review})`);
+        if (r.goto !== "human" && exists(r.goto) && nodes[r.goto].stage !== n.stage) problems.push(`${id}: 리뷰 세션이 확인하는 원인은 같은 스테이지의 노드로만 갑니다 (${r.goto})`);
+      } else if (r.review) problems.push(`${id}: review는 confirm: reviewer에만 씁니다`);
       // 앞 스테이지로 돌아가는 경로는 다음 승인(패킷)에서 돌아올 곳(then)이 있어야 하고, 사람이 먼저 승인해야 한다
       if (r.goto !== "human" && exists(r.goto) && nodes[r.goto].stage < n.stage) {
         if (!r.then) problems.push(`${id}: 앞 스테이지(${r.goto})로 돌아가는 경로에는 승인 뒤 돌아올 곳(then)이 있어야 합니다`);
@@ -344,13 +377,15 @@ export interface Route {
   then?: string;
   /** 사람이 먼저 승인해야 감 */
   confirm?: boolean;
+  /** 작업 노드가 남긴 원인을 리뷰 세션이 확인한 뒤에 감 (그 리뷰 지시문, 조각 5) */
+  reviewer?: string;
 }
 
 /** 판단 노드가 이 원인으로 실패했을 때 갈 곳. 정의되지 않은 원인이면 null(사람이 정함). */
 export function failRoute(set: NodeSet, id: string, cause: Cause): Route | null {
   for (const r of getNode(set, id).on_fail) {
     const causes = Array.isArray(r.when) ? r.when : [r.when];
-    if (causes.includes(cause)) return { goto: r.goto, ...(r.then ? { then: r.then } : {}), ...(r.confirm ? { confirm: true } : {}) };
+    if (causes.includes(cause)) return { goto: r.goto, ...(r.then ? { then: r.then } : {}), ...(r.confirm === true ? { confirm: true } : {}), ...(r.confirm === "reviewer" && r.review ? { reviewer: r.review } : {}) };
   }
   return null;
 }
@@ -404,9 +439,16 @@ export function nodeFor(set: NodeSet, id: string, feature: string | null | undef
   return { ...n, writes: resolveWrites(n, feature ?? null) };
 }
 
-/** 이 노드에서 고를 수 있는 실패 원인 (분류 차례에서 에이전트에게 보여 줄 단어). */
+/** 이 노드에서 고를 수 있는 실패 원인 (분류 차례에서 에이전트에게 보여 줄 단어). 작업 노드가 스스로 남기는 원인(confirm: reviewer)은 빼낸다 */
 export function allowedCauses(set: NodeSet, id: string): Cause[] {
-  return getNode(set, id).on_fail.flatMap((r) => (Array.isArray(r.when) ? r.when : [r.when]));
+  return getNode(set, id).on_fail.filter((r) => r.confirm !== "reviewer").flatMap((r) => (Array.isArray(r.when) ? r.when : [r.when]));
+}
+
+/** 작업 노드가 스스로 남길 수 있는 원인과 그 확인 리뷰 지시문 (조각 5: N24의 test_wrong) */
+export function claimableCauses(set: NodeSet, id: string): { cause: Cause; review: string; goto: string }[] {
+  return getNode(set, id).on_fail.flatMap((r) =>
+    r.confirm === "reviewer" && r.review && r.goto !== "human" ? (Array.isArray(r.when) ? r.when : [r.when]).map((cause) => ({ cause, review: r.review!, goto: r.goto })) : [],
+  );
 }
 
 export function budgetFor(set: NodeSet, id: string): number {
@@ -416,4 +458,12 @@ export function budgetFor(set: NodeSet, id: string): number {
 export function instructionPath(set: NodeSet, id: string): string | null {
   const n = getNode(set, id);
   return n.instruction ? join(set.dir, n.instruction) : null;
+}
+
+export const PROFILES = ["full", "lite", "spike"] as const;
+export type Profile = (typeof PROFILES)[number];
+
+/** 이 노드가 도는 프로필 (없으면 full과 lite, 조각 5 7단계) */
+export function nodeProfiles(n: NodeDef): Profile[] {
+  return n.profiles ?? ["full", "lite"];
 }

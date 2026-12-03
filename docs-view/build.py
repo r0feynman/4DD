@@ -33,6 +33,7 @@ PAGES = [
     ("slice2.html", "조각 2"),
     ("slice3.html", "조각 3"),
     ("slice4.html", "조각 4"),
+    ("slice5.html", "조각 5"),
     ("glossary.html", "용어집"),
     ("changes.html", "변경 기록"),
 ]
@@ -505,8 +506,8 @@ def page_workflow(ctx):
         target = r["돌아가는 곳"].strip()
         n = ctx["by_id"].get(target)
         color = n["method"] if n else "human"
-        human = r["승인"].strip() == "사람"
-        approve = '<span class="badge c-human">사람 승인</span>' if human else '<span class="badge c-plain">에이전트</span>'
+        who = r["승인"].strip()
+        approve = '<span class="badge c-human">사람 승인</span>' if who == "사람" else '<span class="badge c-plain">리뷰 세션 확인</span>' if who == "리뷰 세션" else '<span class="badge c-plain">에이전트</span>'
         causes.append(
             f'<div class="cause c-{color}">{inline(r["실패 원인"])}<b>{inline(r["뜻"])}</b>'
             f'<span class="ex">예: {inline(r["예 (로그인)"])}</span>'
@@ -866,7 +867,7 @@ def page_harness(ctx):
 
 # ---------------------------------------------------------------- 페이지: 첫 구현 조각
 
-WHO = {"하네스": "w-h", "작업 세션": "w-w", "리뷰 세션": "w-r", "사람": "w-p", "디자인 세션": "w-d", "분류": "w-r"}
+WHO = {"하네스": "w-h", "작업 세션": "w-w", "리뷰 세션": "w-r", "사람": "w-p", "디자인 세션": "w-d", "분류": "w-r", "회고 세션": "w-w", "리뷰 세션 · 사람": "w-r"}
 
 
 # 구현 조각 명세(harness-slice*.md)는 같은 제목과 표 모양으로 씁니다. 아래 함수들이 두 페이지에서 같은 그림을 만듭니다.
@@ -1857,6 +1858,319 @@ def page_slice4(ctx):
     return subpage(ctx, "slice4.html", "4DD 조각 4", body)
 
 
+def slice5_counts():
+    """첫 페이지 카드: 조각 5가 명세 단계면 제안 수, 구현 중이면 끝낸 단계 수."""
+    sd = read("docs/harness-slice5.md")
+    rows = first_table(sd, "## 정한 것")
+    props = sum(1 for r in rows if not re.search(r"20[0-9]{2}-[0-9]{2}-[0-9]{2}", r["항목"]))
+    steps = len(first_table(sd, "## 구현 순서"))
+    done = len(steps_done(sd))
+    if props:
+        return {"slice5_stage": "명세", "slice5_label": f"제안 {props}개 · 오너 승인 전 · 구현 {steps}단계"}
+    if done == steps:
+        crit = sum(1 for l in section(sd, "## 완료 기준").splitlines() if l.startswith("- [x] "))
+        return {"slice5_stage": "끝", "slice5_label": f"구현 {done}/{steps}단계 끝 · 완료 기준 {crit}개"}
+    return {"slice5_stage": "구현", "slice5_label": f"구현 {done}/{steps}단계 끝"}
+
+
+def table_rows(ctx, sd, heading, cols, cls="c-plain"):
+    """표 하나를 카드로: 첫 칸은 머리, 둘째 칸은 제목, 나머지는 「칸 이름 · 내용」 줄."""
+    out = []
+    for r in first_table(sd, heading):
+        head, title, *rest = cols
+        extra = "".join(f'<span class="d"><b>{esc(c)}</b> · {chipify(ctx, r[c])}</span>' for c in rest)
+        out.append(f'<div class="card top {cls}"><span class="k">{inline(r[head])}</span><span class="t">{chipify(ctx, r[title])}</span>{extra}</div>')
+    return "".join(out)
+
+
+def page_slice5(ctx):
+    rel = "docs/harness-slice5.md"
+    sd = read(rel)
+    lead = slice_intro(sd, "조각 5")
+    rows = first_table(sd, "## 정한 것")
+    def is_owner(r):
+        return bool(re.search(r"20[0-9]{2}-[0-9]{2}-[0-9]{2}", r["항목"]))
+    decided = "".join(
+        f'<div class="card top {"c-human" if is_owner(r) else "c-plain prop"}"><span class="k">{"오너 결정" if is_owner(r) else "제안 · 승인 전"}{" · 새 용어" if "새 용어" in r["항목"] else ""}</span>'
+        f'<span class="t">{inline(re.sub(r" [(](?:새 용어, )?(20[0-9-]+|새 용어)[)]$", "", r["항목"]))}</span><span class="d">{chipify(ctx, r["결정"])}</span>'
+        + (f'<span class="d"><b>이유</b> · {chipify(ctx, r["이유"])}</span>' if r.get("이유", "").strip() not in ("", "—") else "")
+        + (f'<span class="d"><b>다른 안</b> · {chipify(ctx, r["다른 안"])}</span>' if r.get("다른 안", "").strip() not in ("", "—") else "")
+        + "</div>"
+        for r in rows
+    )
+    n_owner = sum(1 for r in rows if is_owner(r))
+    n_prop = len(rows) - n_owner
+    scope_html = slice_scope(ctx, sd)
+    lsteps, key_name = slice_pipeline(ctx, sd, "## 학습이 규칙이 되는 길")
+    # 4단계: 승격 차례 (더하는 길과 빼는 길 두 그림, 예산 점)
+    psec = section(sd, "### 승격 차례 (4단계)") if "### 승격 차례 (4단계)" in sd else ""
+    promote_flows = ""
+    for i, m in enumerate(re.finditer(r"```\n(.*?)```", psec, flags=re.S)):
+        cells = []
+        for name in (x.strip() for x in m.group(1).strip().split("─▶")):
+            if cells:
+                cells.append('<span class="sep" aria-hidden="true">→</span>')
+            who = "c-human" if ("사람" in name or "PO" in name) else ("g-key c-plain" if "L1" in name else "c-plain")
+            cells.append(f'<div class="step {who}"><b>{chipify(ctx, name)}</b></div>')
+        label = "더하는 길 · 리뷰 세션이 승인" if i == 0 else "빼는 길 · 사람이 승인 (실행은 기다리지 않음)"
+        promote_flows += f'<h3 class="sub">{esc(label)}</h3><div class="pipeline">{"".join(cells)}</div>'
+    budget_meter = (
+        '<div class="card top c-plain"><span class="k">노드마다 주의점 예산</span><span class="t">●●●●● 5줄 · 600자</span>'
+        '<span class="d">두 층(프로젝트 · 공통)을 합쳐 셉니다. 넘는 줄은 넣지 않고 정리 대상으로 알립니다</span></div>'
+        if psec else ""
+    )
+    promote_cards = bullet_cards(ctx, psec, "승격 차례") if psec else ""
+    # 5단계: 공통 층 (프로젝트 층 → 공통 층 → 다른 프로젝트)
+    csec = section(sd, "### 공통 층 (5단계)") if "### 공통 층 (5단계)" in sd else ""
+    common_flow = ""
+    for m in re.finditer(r"```\n(.*?)```", csec, flags=re.S):
+        cells = []
+        for name in (x.strip() for x in m.group(1).strip().split("─▶")):
+            if cells:
+                cells.append('<span class="sep" aria-hidden="true">→</span>')
+            who = "c-human" if "사람" in name else ("g-key c-plain" if "다시 견줌" in name else "c-plain")
+            cells.append(f'<div class="step {who}"><b>{chipify(ctx, name)}</b></div>')
+        common_flow += f'<div class="pipeline">{"".join(cells)}</div>'
+    common_cards = bullet_cards(ctx, csec, "공통 층") if csec else ""
+    promote_html = (
+        '<section>\n  <h2>승격 차례 (4단계)</h2>\n'
+        '  <p>N44 뒤 시험 다음에 하네스가 돕니다. 주의점을 더하는 것은 리뷰 세션이, 빼는 것은 사람이 정하고, 둘 다 다음 스프린트를 열 때부터 적용됩니다.</p>\n'
+        f'  {promote_flows}\n  <div class="cards onto-cards">{budget_meter}{promote_cards}</div>\n</section>'
+        if psec else ""
+    ) + (
+        '\n<section>\n  <h2>공통 층 (5단계)</h2>\n'
+        '  <p>한 프로젝트에서 배운 줄을 다른 프로젝트도 처음부터 씁니다. 공통 층은 하네스 저장소의 파일 하나이고, 사람이 승인할 때만 바뀝니다.</p>\n'
+        f'  {common_flow}\n  <div class="cards onto-cards">{common_cards}</div>\n</section>'
+        if csec else ""
+    )
+    grades = "".join(
+        f'<div class="less-row"><b>{inline(r["변경"])}</b><span class="before">{chipify(ctx, r["승인"])} · {chipify(ctx, r["조건"])}</span><span class="arrow" aria-hidden="true">→</span><span class="after">{chipify(ctx, r["이 조각에서"])}</span></div>'
+        for r in first_table(sd, "## 승격 등급")
+    )
+    parts_html = slice_parts(ctx, sd, "부림")
+    nrows = slice_nodes(ctx, sd)
+    node_notes = bullet_cards(ctx, section(sd, "## 노드마다 누가 무엇을").split("\n### ", 1)[0], "노드 규칙")
+    files = bullet_cards(ctx, section(sd, "### 파일 형식"), "파일 형식")
+    yaml_cards = bullet_cards(ctx, section(sd, "### `nodes.yaml`에 더하는 것"), "nodes.yaml")
+    instr_cards = bullet_cards(ctx, section(sd, "### 노드 지시문"), "노드 지시문")
+    ssec = section(sd, "## 사람 표본")
+    sample_flow = plain_flow(ctx, ssec, "사람 표본")
+    sample_rows = "".join(
+        f'<div class="less-row"><b>{chipify(ctx, r["표본 자리"])}</b><span class="before">{chipify(ctx, r["붙는 페이지"])} · {inline(r["카드에 보이는 것"])}</span><span class="arrow" aria-hidden="true">→</span><span class="after">{inline(r["고칠 점이면"])}</span></div>'
+        for r in first_table(sd, "## 사람 표본")
+    )
+    sample_cards = bullet_cards(ctx, ssec.split("\n### ", 1)[0], "표본")
+    # 6단계: 표본 카드 (그대로 · 고칠 점 두 길, 비율 사다리)
+    ksec = section(sd, "### 표본 카드 (6단계)") if "### 표본 카드 (6단계)" in sd else ""
+    card_flows = ""
+    for i, m in enumerate(re.finditer(r"```\n(.*?)```", ksec, flags=re.S)):
+        cells = []
+        for name in (x.strip() for x in m.group(1).strip().split("─▶")):
+            if cells:
+                cells.append('<span class="sep" aria-hidden="true">→</span>')
+            who = "c-human" if ("PO" in name or "개발자" in name) else ("g-key c-plain" if "버그로 분류" in name else "c-plain")
+            cells.append(f'<div class="step {who}"><b>{chipify(ctx, name)}</b></div>')
+        card_flows += f'<h3 class="sub">{"「그대로」" if i == 0 else "「고칠 점」"}</h3><div class="pipeline">{"".join(cells)}</div>'
+    rungs = [(100, "최대", "최근 10개에 고친 것이 셋 이상이면 두 배로"), (50, "처음", ""), (25, "", "고친 것이 없을 때마다 반으로"), (12.5, "", ""), (10, "최소", "더 내려가지 않음")]
+    ladder = (
+        '<div class="ladder">'
+        + "".join(f'<div class="rung{" start" if p == 50 else ""}"><b>{p:g}%</b><span class="bar"><i style="width:{p:g}%"></i></span><span class="note">{esc(" · ".join(x for x in (tag, note) if x))}</span></div>' for p, tag, note in rungs)
+        + "</div>"
+        if ksec else ""
+    )
+    card_cards = bullet_cards(ctx, ksec, "표본 카드") if ksec else ""
+    sample_card_html = (
+        '<h3 class="sub">표본 카드 (6단계)</h3>'
+        f'<p>{inline(next((p.strip() for p in ksec.split(chr(10) + chr(10)) if p.strip() and not p.lstrip().startswith(("```", "-"))), ""))}</p>'
+        f'{card_flows}<h3 class="sub">비율 사다리 (표본 자리마다 따로)</h3>{ladder}<div class="cards onto-cards">{card_cards}</div>'
+        if ksec else ""
+    )
+    profiles = table_rows(ctx, sd, "## 프로필", ["프로필", "쓰는 노드", "언제", "고르는 법"], "c-tdd")
+    psec_all = section(sd, "## 프로필")
+    profile_cards = bullet_cards(ctx, psec_all.split("\n### ", 1)[0], "프로필")
+    # 7단계: 프로필이 가는 길 (lite · spike 두 흐름)
+    wsec = section(sd, "### 프로필이 가는 길 (7단계)") if "### 프로필이 가는 길 (7단계)" in sd else ""
+    profile_flows = ""
+    for m in re.finditer(r"```\n(.*?)```", wsec, flags=re.S):
+        names = [x.strip() for x in m.group(1).strip().split("─▶")]
+        cells = []
+        for name in names:
+            if cells:
+                cells.append('<span class="sep" aria-hidden="true">→</span>')
+            skip = name.startswith("(") and "건너뜀" in name
+            who = "c-plain skipped" if skip else ("g-key c-plain" if ("임시 폴더" in name or "부품만 썼는지" in name) else "c-plain")
+            cells.append(f'<div class="step {who}"><b>{chipify(ctx, name)}</b></div>')
+        label = "lite · 화면 Figma 노드를 건너뜀 (점선)" if names[0].startswith("lite") else "spike · 임시 폴더에서 N21~N25만, 코드는 버림"
+        profile_flows += f'<h3 class="sub">{esc(label)}</h3><div class="pipeline">{"".join(cells)}</div>'
+    profile_way = (f'<h3 class="sub">프로필이 가는 길 (7단계)</h3>{profile_flows}<div class="cards onto-cards">{bullet_cards(ctx, wsec, "7단계")}</div>' if wsec else "")
+    isec = section(sd, "## 채팅 밖의 입력 통로 (이슈)")
+    issue_flow = plain_flow(ctx, isec, "이슈")
+    issue_cards = bullet_cards(ctx, isec.split("\n### ", 1)[0], "이슈 통로")
+    # 8단계: 답글이 달리는 때 (타임라인)
+    rsec = section(sd, "### 답글이 달리는 때 (8단계)") if "### 답글이 달리는 때 (8단계)" in sd else ""
+    reply_html = ""
+    if rsec:
+        names = [x.strip() for x in re.search(r"```\n(.*?)```", rsec, flags=re.S).group(1).strip().split("─▶")]
+        cells = []
+        for k, name in enumerate(names):
+            if cells:
+                cells.append('<span class="sep" aria-hidden="true">→</span>')
+            who = "c-human" if k == 0 else ("g-key c-plain" if "닫음" in name else "c-plain")
+            tag = "" if k == 0 else '<span class="d">하네스 답글</span>'
+            cells.append(f'<div class="step {who}"><b>{chipify(ctx, name)}</b>{tag}</div>')
+        reply_html = f'<h3 class="sub">답글이 달리는 때 (8단계)</h3><div class="pipeline">{"".join(cells)}</div><div class="cards onto-cards">{bullet_cards(ctx, rsec, "8단계", lambda k: "c-human" if "실제" in k else "c-plain")}</div>'
+    fx_sec = section(sd, "## 시험 프로젝트")
+    fixture = bullet_cards(ctx, fx_sec, "시험 프로젝트")
+    tree = re.search(r"```\n(.*?)```", fx_sec, flags=re.S)
+    runs = table_rows(ctx, sd, "## 실제 실행 계획", ["작업 세션", "실행", "무엇을 보나", "사람", "비용"], "c-scrum")
+    run_cards = bullet_cards(ctx, section(sd, "## 실제 실행 계획"), "실제 실행")
+    cmds_h, cmds_m = slice_cmds(sd)
+    events = slice_events(sd)
+    ev_intro = next((p.strip() for p in section(sd, "## 원장 이벤트").split("\n\n") if p.strip() and not p.lstrip().startswith("|")), "")
+    queries = "".join(
+        f'<div class="card top c-plain"><span class="k">질의</span><span class="t">{inline(r["질의"])}</span><span class="d">{inline(r["무엇을 보나"])}</span></div>'
+        for r in first_table(sd, "## 보고서에 더하는 것")
+    )
+    human = slice_human(sd)
+    done_steps = steps_done(sd)
+    n_steps, steps_html, order_note = slice_steps(ctx, sd, done_steps)
+    n_done, done_html = slice_done(ctx, sd)
+    verify = "".join(verify_card(ctx, k, v, subs) for k, v, subs in bold_bullets_nested(section(sd, "## 구현하며 확인할 것")))
+    after = bullet_cards(ctx, section(sd, "## 조각 5 뒤"), "조각 5 뒤", lambda k: "c-human" if "디자인" in k else "c-plain")
+    review = ""
+    for title in ("1차 검토에서 찾은 문제와 바꾼 점", "2차 검토에서 찾은 문제와 바꾼 점"):
+        review += f'<h3 class="sub">{esc(title)}</h3><div class="cards onto-cards">{bullet_cards(ctx, section(sd, "### " + title), title[:2] + " 검토")}</div>'
+    risks = "".join(f"<li>{chipify(ctx, l[2:].strip())}</li>" for l in section(sd, "### 남은 위험").splitlines() if l.startswith("- "))
+
+    body = f"""
+<header>
+  <h1>조각 5: 학습 승격과 공통 층</h1>
+  <p class="lead">{inline(lead)}</p>
+  <div class="stats">
+    <div class="stat"><b>{n_prop}</b><span>제안 (승인 전)</span></div>
+    <div class="stat"><b>{n_owner}</b><span>오너가 정한 것</span></div>
+    <div class="stat"><b>{len(first_table(sd, "## 승격 등급"))}</b><span>승격 등급 줄</span></div>
+    <div class="stat"><b>{len(done_steps)}/{n_steps}</b><span>구현 단계 끝</span></div>
+    <div class="stat"><b>{n_done}</b><span>완료 기준</span></div>
+  </div>
+</header>
+<section>
+  <h2>정한 것</h2>
+  <p>{"노랑은 오너가 정한 것, 점선은 이 명세의 제안(승인 전)입니다. 제안마다 이유와 다른 안을 함께 적었습니다." if n_prop else "모두 오너가 정했습니다."}</p>
+  <div class="cards onto-cards">{decided}</div>
+</section>
+<section>
+  <h2>범위</h2>
+  <div class="scope">{scope_html}</div>
+</section>
+<section>
+  <h2>학습이 규칙이 되는 길</h2>
+  <p>굵은 테두리의 {esc(key_name)}이 결정적인 자리입니다. 지금 규칙과 후보 규칙을 같은 작업으로 다시 돌려 견주고, 흔들림보다 크게 나아진 것만 규칙이 됩니다.</p>
+  <div class="pipeline">{lsteps}</div>
+</section>
+{promote_html}
+<section>
+  <h2>승격 등급</h2>
+  <p>무엇을 바꾸느냐에 따라 누가 승인하는지가 정해져 있습니다(설계 ⑥).</p>
+  <div class="less">{grades}</div>
+</section>
+<section>
+  <h2>구조</h2>
+  <div class="structure">{parts_html}</div>
+</section>
+<section>
+  <h2>노드마다 누가 무엇을</h2>
+  <p>모양이 누가 하는지를 나타냅니다: <span class="who w-p">사람</span> <span class="who w-h">하네스</span> <span class="who w-w">작업 세션 · 회고 세션</span> <span class="who w-r">리뷰 세션</span></p>
+  <div class="nflow">{"".join(nrows)}</div>
+  <div class="cards onto-cards">{node_notes}</div>
+  <h3 class="sub">파일 형식</h3>
+  <div class="cards onto-cards">{files}</div>
+  <h3 class="sub">nodes.yaml에 더하는 것</h3>
+  <div class="cards onto-cards">{yaml_cards}</div>
+  <h3 class="sub">노드 지시문</h3>
+  <div class="cards onto-cards">{instr_cards}</div>
+</section>
+<section>
+  <h2>사람 표본</h2>
+  <p>표본은 실행을 멈추지 않고, 사람이 이미 보는 페이지에 카드로 붙습니다. 사람이 고친 비율이 낮으면 표본이 줄어듭니다.</p>
+  <div class="pipeline">{sample_flow}</div>
+  <div class="less">{sample_rows}</div>
+  <div class="cards onto-cards">{sample_cards}</div>
+  {sample_card_html}
+</section>
+<section>
+  <h2>프로필</h2>
+  <div class="cards onto-cards">{profiles}</div>
+  <div class="cards onto-cards">{profile_cards}</div>
+  {profile_way}
+</section>
+<section>
+  <h2>채팅 밖의 입력 통로 (이슈)</h2>
+  <div class="pipeline">{issue_flow}</div>
+  <div class="cards onto-cards">{issue_cards}</div>
+  {reply_html}
+</section>
+<section>
+  <h2>시험 프로젝트</h2>
+  <div class="cards onto-cards">{fixture}</div>
+  {f'<pre class="tree">{esc(tree.group(1).rstrip())}</pre>' if tree else ""}
+</section>
+<section>
+  <h2>실제 실행 계획</h2>
+  <div class="cards onto-cards">{runs}</div>
+  <div class="cards onto-cards">{run_cards}</div>
+</section>
+<section>
+  <h2><code>4dd</code> 명령</h2>
+  <h3 class="sub">사람과 PO 창구가 부르는 것</h3>
+  <div class="cmds">{"".join(cmds_h)}</div>
+  <h3 class="sub">지휘 프로그램·훅이 부르는 것</h3>
+  <div class="cmds">{"".join(cmds_m)}</div>
+</section>
+<section>
+  <h2>원장 이벤트</h2>
+  <p>{inline(ev_intro)}</p>
+  <div class="evs">{events}</div>
+</section>
+<section>
+  <h2>보고서에 더하는 것</h2>
+  <div class="cards onto-cards">{queries}</div>
+</section>
+<section>
+  <h2>사람이 하는 일</h2>
+  <div class="less">{human}</div>
+</section>
+<section>
+  <h2>구현 순서</h2>
+  <div class="lsteps">{steps_html}</div>
+  <p class="route-note">{inline(order_note)}</p>
+</section>
+<section>
+  <h2>완료 기준</h2>
+  <ul class="chk">{done_html}</ul>
+</section>
+{slice_run(ctx, sd, "## 실제 실행 (9단계)", cards=(("### 승격과 공통 층", "승격과 공통 층 (첫 프로젝트 → 두 번째 프로젝트)"), ("### 찾아 고친 것", "찾아 고친 것")), compare=("### 두 프로젝트 견줌", "두 프로젝트 견줌 (4dd report --compare)"))}
+{slice_run(ctx, sd, "## 실제 실행 (10단계)", cards=(("### 명세와 달라진 점·판단", "명세와 달라진 점·판단"),), compare=("### Claude와 나란히", "Claude와 나란히 (첫 프로젝트 회고 다시)"))}
+<section>
+  <h2>구현하며 확인할 것</h2>
+  <div class="cards onto-cards">{verify}</div>
+</section>
+<section>
+  <h2>자기 검토</h2>
+  {review}
+  <h3 class="sub">남은 위험</h3>
+  <ul class="chk risks">{risks}</ul>
+</section>
+<section>
+  <h2>조각 5 뒤</h2>
+  <div class="cards onto-cards">{after}</div>
+  <p class="route-note">전체 조각과 순서는 <a href="slices.html">구현 조각</a> 페이지 한 곳에 있습니다.</p>
+</section>
+{source_block(rel)}
+"""
+    return subpage(ctx, "slice5.html", "4DD 조각 5", body)
+
+
 def spec_link(r):
     if r["page"]:
         return f'<a class="sc-link" href="{r["page"]}">명세 보기 →</a>'
@@ -2100,7 +2414,8 @@ def page_index(ctx):
       <a class="card top c-tdd" href="slice1.html"><span class="k">첫 구현 조각</span><span class="t">구현 {wf["slice_steps"]}단계 · 완료 기준 {wf["slice_done"]}개</span><span class="d">백엔드 기능 하나가 Stage 2를 사람 손 없이 도는 것부터</span></a>
       <a class="card top c-human" href="slice2.html"><span class="k">조각 2 · 끝</span><span class="t">구현 {wf["slice2_steps"]}단계 · 사람이 하는 노드 {wf["slice2_human"]}개</span><span class="d">PO가 채팅으로 스토리를 적고 검토 페이지에서 승인하면 Stage 0부터 끝까지</span></a>
       <a class="card top c-fig" href="slice3.html"><span class="k">조각 3 · 끝</span><span class="t">구현 {wf["slice3_steps"]}단계 · Figma 노드 4개</span><span class="d">Figma 디자인부터 앱 구현과 화면 비교까지, Android와 웹에서</span></a>
-      <a class="card top c-scrum" href="slice4.html"><span class="k">조각 4 · 구현</span><span class="t">구현 {wf["slice4_steps_done"]}/{wf["slice4_steps"]}단계 끝 · 완료 기준 {wf["slice4_done"]}개</span><span class="d">스프린트 한 바퀴를 Stage 0부터 4까지 돌고, 완성 조건을 모두 채우면 멈춤</span></a>
+      <a class="card top c-scrum" href="slice4.html"><span class="k">조각 4 · 끝</span><span class="t">구현 {wf["slice4_steps_done"]}/{wf["slice4_steps"]}단계 끝 · 완료 기준 {wf["slice4_done"]}개</span><span class="d">스프린트 한 바퀴를 Stage 0부터 4까지 돌고, 완성 조건을 모두 채우면 멈춤</span></a>
+      <a class="card top c-tdd" href="slice5.html"><span class="k">조각 5 · {esc(wf["slice5_stage"])}</span><span class="t">{wf["slice5_label"]}</span><span class="d">회고의 학습 후보가 시험을 거쳐 규칙이 되고, 비슷한 다른 프로젝트로 옮겨 감</span></a>
       <a class="card top c-scrum" href="glossary.html"><span class="k">용어집</span><span class="t">용어 {wf["terms"]}개</span><span class="d">노드 ID 읽는 법, 스테이지, 용어</span></a>
       <a class="card top c-fig" href="changes.html"><span class="k">변경 기록</span><span class="t">{wf["changes"]}건 · 최근 {esc(wf["latest"])}</span><span class="d">언제 무엇이 바뀌었나</span></a>
     </div>
@@ -2155,6 +2470,7 @@ def make_context():
         "slice4_steps": len(first_table(read("docs/harness-slice4.md"), "## 구현 순서")),
         "slice4_steps_done": len(steps_done(read("docs/harness-slice4.md"))),
         "slice4_done": sum(1 for l in section(read("docs/harness-slice4.md"), "## 완료 기준").splitlines() if l.startswith(("- [ ] ", "- [x] "))),
+        **slice5_counts(),
         "slices": len(load_slices()["rows"]),
         "slices_done": sum(1 for r in load_slices()["rows"] if r["status"] == "끝"),
         "slice2_human": sum(1 for r in first_table(read("docs/harness-slice2.md"), "## 노드마다 누가 무엇을") if "사람" in r["누가"]),
@@ -2177,6 +2493,7 @@ def build():
         "slice2.html": page_slice2(ctx),
         "slice3.html": page_slice3(ctx),
         "slice4.html": page_slice4(ctx),
+        "slice5.html": page_slice5(ctx),
         "glossary.html": page_glossary(ctx),
         "changes.html": page_changes(ctx),
     }

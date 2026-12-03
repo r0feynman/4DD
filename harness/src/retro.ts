@@ -14,6 +14,7 @@ import { parse, stringify } from "yaml";
 import { BY_WORD, KIND_WORD, readQuote } from "./feedback.ts";
 import { git } from "./git.ts";
 import { DIR, type FeedbackKind, type LedgerEvent } from "./ledger.ts";
+import { featureProfile } from "./profile.ts";
 import { CAUSES, type NodeSet } from "./nodes.ts";
 import { listItems, readText, sections } from "./plan.ts";
 import { conditionLinks, readProduct } from "./product.ts";
@@ -30,6 +31,8 @@ export const RETRO_SECTIONS = ["잘된 점", "아쉬운 점", "스펙과 화면 
 export const IMPROVEMENTS = "개선 항목";
 /** 학습 항목이 바꾸는 것의 종류 (설계 ⑥) */
 export const LEARNING_KINDS = ["instruction", "skill", "gate", "hook", "node"] as const;
+/** 지시문 개선 항목의 꼴: 「N24 지시문: <한 줄>」 (조각 5) */
+export const INSTRUCTION_CHANGE = /^(N\d[\dD][FW]?)\s*지시문\s*[:：]\s*(.+)$/;
 /** 근거로 쓰는 원장 ID: 노드 실행, 관문 실행, 훅 실행, 사람 개입, 피드백, 검토 페이지, 패킷 */
 const EVIDENCE = /\b(?:NR|GR|HR|HU|FB|RV|PK)\d+\b/g;
 
@@ -92,7 +95,8 @@ export function sprintScope(events: LedgerEvent[], nodes: NodeSet, sprint: strin
     ]),
   );
   const retroStart = opts.beforeRetro ? events.findIndex((e) => e.type === "node_start" && e.sprint === sprint && nodes.nodes[e.node]?.stage === 4) : -1;
-  const endAt = events.findIndex((e) => e.type === "sprint" && e.action === "end" && e.id === sprint);
+  // 회고를 다시 하면(4dd retro again) 끝이 둘이라 마지막 끝까지 본다 (조각 5 9단계)
+  const endAt = events.findLastIndex((e) => e.type === "sprint" && e.action === "end" && e.id === sprint);
   const end = retroStart >= 0 ? retroStart : endAt >= 0 ? endAt + 1 : events.length;
   // 1→2 패킷의 refs에는 다시 연 기능의 지난 작업(앞 스프린트나 하네스 전에 끝난 것)도 들어 있다. 이 스프린트 동안 노드가 돈 작업만
   // 이 스프린트의 작업으로 센다 (조각 4 9단계: SP2의 작업 4개가 다시 연 세 기능의 작업 17개로 세어져 작업당 지표가 작아졌음)
@@ -333,6 +337,84 @@ export interface Learning {
   verified_at: string;
   /** 어느 스프린트의 회고(N44)가 더했나 (조각 4) */
   sprint?: string;
+  // ---- 조각 5 (학습 승격). 하네스만 쓴다
+  /** 거르기 (N44): rule 규칙 · spec 스펙에 둘 것 · once 한 번뿐 */
+  triage?: "rule" | "spec" | "once";
+  /** 거른 까닭 (회고 세션이 쓴 글) */
+  triage_why?: string;
+  /** 어느 스프린트의 N44가 걸렀나 */
+  triage_sprint?: string;
+  /** 그 노드에 같은 뜻의 주의점이 이미 있어 하네스 변경으로 올림 */
+  escalate?: boolean;
+  /** 주의점을 넣을 노드와 그대로 넣을 한 줄 (규칙인 지시문 후보) */
+  node?: string;
+  line?: string;
+  /** 시험 결과 (3단계). 가장 최근 시험 */
+  trial?: Trial;
+  /** 시험한 차례 모두 (4단계: 「차이 없음」이 세 스프린트 이어지면 퇴역 제안) */
+  trials?: Trial[];
+  /** 승인 (4단계): L1이나 사람, 검토 ID, 승격할 때 열린 스프린트 */
+  approved?: { by: "L1" | "human"; review?: string; at?: string; sprint?: string };
+  /** 승격 리뷰(L1)가 승격하지 않음 (4단계): 그 시험 비교와 까닭. 다시 시험해야 다시 L1에 감 */
+  held?: { compare: string; why: string; sprint?: string };
+  /** 공통 층으로 올린 항목의 공통 층 ID (5단계, LC1) */
+  common_id?: string;
+  /** 사람이 공통 층으로 올리지 않기로 함 (5단계, 다시 제안하지 않음) */
+  common_declined?: boolean;
+  /** 사람이 정할 제안 (4단계: 퇴역, 5단계: 공통 층으로). 승격 검토 페이지에 보임 */
+  proposal?: { action: "retire" | "retrial" | "common" | "uncommon"; reason: string; why: string; sprint?: string };
+  /** 퇴역 까닭 */
+  retired?: { reason: string; why?: string; sprint?: string };
+  /** 승격할 때 그 노드 지시문의 해시 (4단계: 지시문이 바뀌면 넣지 않음) */
+  instruction_hash?: string;
+}
+
+/** 시험 한 차례 (조각 5 3단계) */
+export interface Trial {
+  compare: string;
+  verdict: string;
+  noise?: string;
+  sprint?: string;
+  usd?: number;
+}
+
+// ---- 조각 5: 거를 후보와 승격된 주의점 (회고 패킷이 보임, learn.ts가 씀)
+
+/** 아직 거르지 않은 후보: 회고(N44)가 거를 차례 */
+export function pendingCandidates(list: Learning[]): Learning[] {
+  return list.filter((l) => l.status === "candidate" && !l.triage);
+}
+
+/** 후보가 어디서 왔나 (회고 패킷에 보임) */
+export function candidateSource(l: Learning): string {
+  if (l.sprint) return `${l.sprint} 회고의 개선 항목`;
+  if (l.evidence.some((x) => /^RV\d+$/.test(x))) return "PO가 검토 페이지에서 되돌린 말";
+  return "횟수 초과 때 사람이 준 힌트";
+}
+
+/** 지금 승격된 주의점 (노드마다, 프로젝트 층) */
+export function promotedNotes(list: Learning[]): Learning[] {
+  return list.filter((l) => l.status === "promoted" && l.node && l.line);
+}
+
+/** 회고 패킷의 학습 칸 (조각 5): 거를 후보와 지금 승격된 주의점 */
+export function retroLearningSection(root: string): string[] {
+  const list = readLearnings(root);
+  const pending = pendingCandidates(list);
+  const L = ["", "## 거를 학습 후보 (N44가 「## 거르기」에 하나씩)"];
+  if (!pending.length) L.push("- 없음 (거르기 칸에 「- 없음」)");
+  for (const l of pending) L.push(`- ${l.id} [${l.kind}] 「${l.change.replace(/\s+/g, " ").slice(0, 200)}」 · 근거: ${l.evidence.join(", ") || "-"} · 출처: ${candidateSource(l)}`);
+  const promoted = promotedNotes(list);
+  L.push("", "## 지금 승격된 주의점 (같은 뜻의 후보는 「올림」)");
+  if (!promoted.length) L.push("- 없음");
+  for (const l of promoted) L.push(`- ${l.node} · ${l.id}: ${l.line}`);
+  return L;
+}
+
+/** 학습 항목 파일을 쓴다 (하네스만) */
+export function writeLearnings(root: string, list: Learning[]): void {
+  mkdirSync(dirname(join(root, LEARNINGS)), { recursive: true });
+  writeFileSync(join(root, LEARNINGS), stringify(list));
 }
 
 export function readLearnings(root: string): Learning[] {
@@ -380,10 +462,7 @@ export function appendLearnings(root: string, harness: string, sprint: string, i
     list.push({ id, scope: "project", kind: i.kind, change: i.change, evidence: i.evidence, metric: i.metric, status: "candidate", harness, verified_at: day, sprint });
     added.push(id);
   }
-  if (added.length) {
-    mkdirSync(dirname(join(root, LEARNINGS)), { recursive: true });
-    writeFileSync(join(root, LEARNINGS), stringify(list));
-  }
+  if (added.length) writeLearnings(root, list);
   return added;
 }
 
@@ -464,6 +543,7 @@ export function checkLearnings(root: string, sprint: string | null, events: Ledg
     if (!(LEARNING_KINDS as readonly string[]).includes(i.kind)) problems.push(`${where}: 종류는 ${LEARNING_KINDS.join(", ")} 가운데 하나입니다 (${i.kind})`);
     if (i.change.length > 200) problems.push(`${where}: 바꾸는 것은 하나만 짧게 씁니다 (200자 넘음)`);
     if (!(METRIC_NAMES as readonly string[]).includes(i.metric)) problems.push(`${where}: 잴 지표 ${i.metric}는 회고 패킷의 「잴 수 있는 지표」에 없습니다`);
+    if (i.kind === "instruction" && !INSTRUCTION_CHANGE.test(i.change)) problems.push(`${where}: [instruction]은 「<노드> 지시문: <다음 스프린트부터 그 지시문 뒤에 그대로 넣을 한 줄>」 꼴로 씁니다 (조각 5: 규칙으로 시험함)`);
     if (!i.evidence.length) problems.push(`${where}: 근거 ID가 없습니다`);
     const missing = i.evidence.filter((x) => !ids.has(x));
     if (missing.length) problems.push(`${where}: 근거 ${missing.join(", ")}가 원장에 없습니다`);
@@ -494,6 +574,9 @@ export function buildRetroPacket(root: string, events: LedgerEvent[], nodes: Nod
     "> 하네스가 원장으로 만든 파일입니다 (토큰을 쓰지 않음). 회고 세션은 원장 대신 이 파일을 읽습니다.",
     "> 괄호 안의 ID(NR 노드 실행, GR 관문, HR 훅, HU 사람 개입, FB 피드백, RV 검토 페이지, PK 패킷)는 원장에 있으니 회고의 근거로 그대로 씁니다.",
     "",
+    ...(m.features.length && m.features.every((f) => featureProfile(events, f) === "lite")
+      ? ["> 이 스프린트의 기능은 모두 lite 프로필이라 회고는 N44만 돕니다(조각 5). 「잘된 점」부터 「테스트 지표」까지는 쓰지 않고 「개선 항목」과 「거르기」만 씁니다.", ""]
+      : []),
     "## 이번 스프린트",
     `- 기능: ${m.features.join(", ") || "-"}`,
     `- 작업: ${m.tasks.join(", ") || "-"} (${m.report.tasks.filter((t) => t.done).length}개 끝남)`,
@@ -616,6 +699,9 @@ export function buildRetroPacket(root: string, events: LedgerEvent[], nodes: Nod
     L.push(`- ${c.id} 「${c.change}」 · \`${c.metric}\`: ${prevId} ${fmt(before)} → ${sprint} ${fmt(now)} (아직 후보: 개발 세션은 이 항목을 읽지 않았습니다)`);
   }
 
+  // 조각 5: N44가 거를 후보와 지금 승격된 주의점
+  L.push(...retroLearningSection(root));
+
   L.push("", "## 개선 항목에 쓸 수 있는 지표 이름", METRIC_NAMES.map((x) => `\`${x}\``).join(", "));
   return L.join("\n") + "\n";
 }
@@ -629,6 +715,33 @@ export function writeRetroPacket(root: string, events: LedgerEvent[], nodes: Nod
   mkdirSync(dirname(abs), { recursive: true });
   writeFileSync(abs, text, "utf8");
   return { file: rel, text };
+}
+
+// ---------------------------------------------------------------- 회고 다시 하기 (조각 5 9단계)
+
+/**
+ * 끝난 마지막 스프린트의 회고 노드(Stage 4의 마지막, N44)를 지금 하네스로 다시 하게 한다 (개발자의 `4dd retro again`).
+ * 하네스를 바꾸기 전에 끝난 프로젝트의 학습 후보를 지금 하네스의 거르기·시험·승격으로 다시 보기 위한 것이다(명세 「시험 프로젝트」).
+ * 스프린트를 다시 열고(원장 `sprint` `retro`), 회고 패킷을 지금 하네스로 다시 만든다. 다음 4dd run이 그 노드부터 돈다
+ */
+export function retroAgain(root: string, events: LedgerEvent[], nodes: NodeSet, open: { sprint: string | null; task: string | null; project_done: boolean; status: string }, sprint: string | undefined, append: (e: { type: "sprint"; id: string; action: "retro"; node: string; features: string[]; reason: string }) => void, reason: string): string {
+  if (open.sprint || open.task) throw new Error(`스프린트(${open.sprint ?? "-"})나 작업(${open.task ?? "-"})이 열려 있어 회고를 다시 할 수 없습니다`);
+  if (open.project_done) throw new Error("서비스 완성으로 끝난 프로젝트입니다");
+  if (open.status === "waiting_human" || open.status === "running") throw new Error(`지금 상태(${open.status})에서는 회고를 다시 할 수 없습니다`);
+  const last = sprintOrder(events).at(-1);
+  if (!last) throw new Error("끝난 스프린트가 없습니다");
+  const id = sprint ?? last;
+  if (id !== last) throw new Error(`마지막 스프린트(${last})의 회고만 다시 합니다`);
+  const node = nodes.order.filter((n) => nodes.nodes[n].stage === 4 && !nodes.nodes[n].repeat).at(-1);
+  if (!node) throw new Error("회고 노드가 없습니다");
+  const passed = events.some((e) => e.type === "node_end" && e.node === node && e.task === null && e.sprint === id && e.result === "pass");
+  if (!passed) throw new Error(`${id} 스프린트에서 ${node}가 통과한 적이 없습니다`);
+  if (!events.some((e) => e.type === "sprint" && e.action === "end" && e.id === id)) throw new Error(`${id} 스프린트가 아직 끝나지 않았습니다`);
+  const start = events.find((e): e is SprintEv => e.type === "sprint" && e.action === "start" && e.id === id)!;
+  if (!reason.trim()) throw new Error("까닭이 필요합니다: --reason \"<글>\"");
+  append({ type: "sprint", id, action: "retro", node, features: [...start.features], reason: reason.trim() });
+  const p = writeRetroPacket(root, events, nodes, id, true);
+  return `${id} 스프린트를 다시 열었습니다. 다음 4dd run이 ${node}부터 지금 하네스로 다시 합니다(거르기, 시험, 승격). 회고 패킷을 다시 만들었습니다: ${p.file}`;
 }
 
 // ---------------------------------------------------------------- 서비스 완성까지 남은 것

@@ -564,3 +564,15 @@ details.source[open] summary { margin-bottom: 12px; }
 .fmatrix .fm-c { display: flex; justify-content: center; }
 .dot.fig-on { background: var(--fig); border-color: var(--fig); }
 .tree { font-size: 12.5px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; overflow-x: auto; white-space: pre; }
+
+/* 조각 5 6단계: 표본 비율 사다리 */
+.ladder { display: grid; gap: 8px; margin-top: 8px; }
+.rung { display: grid; grid-template-columns: 56px minmax(0, 1fr); grid-template-areas: "p bar" ". note"; column-gap: 10px; row-gap: 2px; align-items: center; }
+.rung b { grid-area: p; font-family: var(--font-mono); font-size: 14px; }
+.rung .bar { grid-area: bar; height: 12px; background: var(--human-bg); border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.rung .bar i { display: block; height: 100%; background: var(--human); border-radius: 6px; }
+.rung .note { grid-area: note; font-size: 12.5px; color: var(--muted); }
+.rung.start b { color: var(--human); }
+
+/* 조각 5 7단계: 프로필 때문에 건너뛰는 노드 */
+.step.skipped { border-style: dashed; opacity: .7; }

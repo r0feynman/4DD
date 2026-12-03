@@ -65,6 +65,33 @@
 | 9 | Claude 실제 실행 (스프린트 두 바퀴) | 끝 (각본 PO로 SP1·SP2, 작업 12개, 완성 조건 4/4로 「서비스 완성」, $41.90, 각본 PO 밖 사람 개입 0번, 하네스 문제 네 가지 고침, 실제 에이전트의 시험 세트 첫 비교) |
 | 10 | 완료 기준 전체: Codex, 오너가 PO인 스프린트 리뷰 | 끝 (Codex로 SP1이 Stage 0~4, 작업 7개, 오너가 휴대폰 버튼·카드 댓글로 N15 승인과 N33 답(`channel: page`), 개발자 개입 4번과 그 원인 고침: 가상 기기 밀도 480, 픽스처가 Maestro에 시험 포트를 넘김) |
 
+### 조각 5 ([명세](../docs/harness-slice5.md))
+
+명세 승인 (2026-12-03). 10단계 모두 마쳤습니다 (조각 5 끝, 2026-12-03).
+
+| 단계 | 내용 | 상태 |
+|---|---|---|
+| 1 | 하네스 버전 관리, 원장 `learning` 이벤트, 보고서의 하네스 버전별·규칙 전후, `test_wrong` | 끝 (`4dd check version --staged`(pre-commit)·`--range`(CI), 버전 0.3.0, N24가 남긴 `test_wrong`을 확인 리뷰 세션(`N24.review.md`)이 맞다고 하면 N23으로) |
+| 2 | N44 후보 거르기 | 끝 (회고 패킷의 「거를 학습 후보」, `## 거르기` 칸과 관문 `triage_complete`, 규칙인 지시문 후보는 시험 중·하네스 변경·퇴역, `[instruction]` 개선 항목은 「<노드> 지시문: <한 줄>」, `4dd learn list`, 버전 0.4.0) |
+| 3 | 후보 시험과 `4dd learn trial` | 끝 (주의점 목록 `FOURDD_NOTES`와 맥락의 「승격된 주의점」 칸, 같은 하네스 커밋에 줄 하나를 더한 후보, 근거 작업을 더한 세트, 한 번 재는 흔들림, 비용 상한, N44 뒤 자동 차례, 버전 0.5.0) |
+| 4 | 승격과 적용 | 끝 (승격 차례: 나아진 줄을 예산 안일 때 승격 리뷰 L1에, `node_end` `part: promote`. 스프린트를 열 때 넣을 주의점 목록 `notes`, 넣기 직전 근거·지시문 해시·예산 확인, 퇴역·다시 시험 제안과 승격 검토 페이지 `4dd review --learn`, `4dd learn retire|keep`, 시험 임시 폴더 정리, 버전 0.6.0) |
+| 5 | 공통 층 | 끝 (`harness/learnings.yaml`과 `LC` ID, `from`(폴더 이름·첫 커밋), 쓰인 승격된 줄을 공통 층으로 제안, `4dd learn common`, 다른 프로젝트가 처음부터 넣음, 사본으로 그 줄을 뺀 것과 다시 견주고 판정을 뒤집음, 확정·빼기는 승격 검토 페이지, 공통 층을 바꾸면 버전 끝자리 올림, 버전 0.7.0) |
+| 6 | 사람 표본 | 끝 (`nodes.yaml` `sample: {page}`, N12 통과·N29 작업 완료를 해시로 뽑음, 원장 `sample`, 비율은 자리마다 최근 10개 답의 고친 비율로 반·두 배(10~100%), 기준이 바뀐 작업은 늘 뽑음, N15·N33 페이지의 표본 카드(개발자 칸), `4dd feedback --sample`·버튼 글 `표본 SM RV · <글>`, 고칠 점은 하네스가 버그로 분류해 N33 때 다시 연 스토리에, 보고서 「표본」, 버전 0.8.0) |
+| 7 | 프로필 `lite`·`spike` | 끝 (`4dd story --profile`, 원장 `human` `profile`, `nodes.yaml` `profiles`(없으면 full·lite), lite는 N03W·N03F·N26F·N31F와 모두 lite인 스프린트의 N41~N43을 건너뛰고 다음 노드의 `node_start` `skipped`에 남김, lite 화면 기능은 디자인 시스템이 있어야, 맥락·N04 페이지의 lite 안내, spike는 다음 `4dd run`이 임시 폴더에서 N21~N25만(`stopAfter`) 돌리고 `specs/spikes/<이름>.md`와 원장 `spike`만 남김, 보고서 「프로필과 입력 통로」, 버전 0.9.0) |
+| 8 | 이슈 입력 통로 | 끝 (`4dd intake`, 설정 `po.github`·`issues`(repo, label), `4dd run`이 시작할 때와 멈추기 전에 읽음, PO의 이슈는 스토리(원장 `channel: issue`·`issue`·`who` 해시), 다른 사람은 의견, 라벨로 유형·프로필, 답글(받음·의견·검토 페이지 주소·닫기), 「4dd 다시」, 하네스 답글은 「4DD 하네스」 머리로 가림, 비공개 시험 저장소 r0feynman/4dd-trials-issues로 실제 확인, 버전 0.10.0) |
+| 9 | Claude 실제 실행 | 끝 (첫 프로젝트에서 `4dd retro again`으로 N44를 다시: 거르기 → 시험(L4 나빠짐, L5 나아짐) → L5 승격 → SP2의 N22 `loaded`. 오너가 휴대폰 버튼으로 RV11 승인해 공통 층 LC1. 두 번째 프로젝트 한 스프린트(작업 13개): 이슈 #3이 스토리, lite·spike, 표본 카드, LC1을 처음부터 쓰고 다시 견줌(나아짐). `4dd report --compare`. 표시 가격 약 $80, 하네스 고침 여섯 가지, 0.15.0) |
+| 10 | 완료 기준 전체: Codex | 끝 (복사본 둘: 첫 프로젝트에서 거르기·시험(L4·L5·L6·L8·L10 모두 나빠짐, 승격 없음), 두 번째 프로젝트에서 LC1이 Codex 세션의 N22에 들어감. Codex는 같은 버전 두 번에 되돌림 0 → 8로 흔들림이 큼) |
+
+#### 하네스 버전 올리는 법 (조각 5)
+
+하네스 파일(`nodes/`, `src/`, `skills/`, `learnings.yaml`)을 바꾸는 커밋은 `nodes/nodes.yaml`의 `version`을 함께 올려야 합니다. 저장소의 pre-commit(`git config core.hooksPath .githooks`)과 CI가 `4dd check version`으로 막습니다. 시험(`test/`), 픽스처(`fixtures/`), README만 바꾸면 올리지 않습니다.
+
+| 바뀐 것 | 올릴 자리 | 예 |
+|---|---|---|
+| 지시문이나 주의점(공통 층)만 | 끝자리 | 0.3.0 → 0.3.1 |
+| 관문·노드·검사·코드, 원장 이벤트나 필드를 더함 | 가운데 자리 | 0.3.0 → 0.4.0 |
+| 원장 형식(`ledger.ts`의 `SCHEMA_VERSION`)이 바뀌어 이미 있는 이벤트를 다르게 읽어야 함 | 앞자리 | 0.4.0 → 1.0.0 |
+
 전체 조각과 순서는 [하네스 설계의 「구현 조각」](../docs/harness-design.md#구현-조각)에 있습니다.
 
 ## 폴더
@@ -103,6 +130,13 @@ src/review.ts               검토 페이지 HTML (N04 스펙·시나리오, N15
 src/feedback.ts             스프린트 리뷰 피드백: 분류 형식과 관문, 다음 스프린트의 스토리, 다시 연 기능 (N33, 조각 4)
 src/replay.ts               시험 세트: 쌓기(N29), 세트 고르기, 하네스 버전·프로젝트 꺼내기, 다시 돌리기, 흔들림과 비교 (4dd replay, 조각 4)
 src/retro.ts                회고: 스프린트의 기록과 지표, 회고 패킷, 회고·개선 항목 관문, 학습 후보, 서비스 완성까지 남은 것 (N41~N44, 조각 4)
+src/version.ts              하네스 버전 검사: 하네스 파일이 바뀌면 nodes.yaml의 version이 올랐나 (4dd check version, 조각 5)
+src/learn.ts                학습 승격: 하네스 버전별 지표와 규칙 전후, N44 거르기와 학습 항목 적기, 후보 시험(4dd learn trial), 4dd learn list (조각 5)
+src/notes.ts                승격된 주의점: 넣을 목록(FOURDD_NOTES), 맥락의 「승격된 주의점」 칸 (조각 5)
+src/sample.ts               사람 표본: 표본 자리(N12, N29)의 뽑기와 비율, 표본 카드, 보고서 칸 (조각 5)
+src/profile.ts              프로필: 기능의 프로필, 프로필로 건너뛰는 노드, 보고서 칸 (조각 5)
+src/spike.ts                스파이크: 임시 폴더에서 N21~N25만 돌리고 결과 보고 (조각 5)
+src/intake.ts               이슈 입력 통로: 라벨 이슈를 gh로 읽어 스토리·의견, 답글과 닫기 (4dd intake, 조각 5)
 nodes/nodes.yaml            노드 정의의 원본 (Stage 2)
 nodes/instructions/         작업 세션과 리뷰 세션이 받는 노드 지시문
 skills/4dd-po/              PO 창구 스킬 원본 (4dd init이 프로젝트의 .claude/skills/로 넣음)
@@ -122,6 +156,7 @@ npm install
 npm test
 npm run typecheck
 node src/cli.ts check trace fixtures/login-backend
+node src/cli.ts check version --staged          # 하네스 파일을 바꿨으면 버전을 올렸나 (pre-commit이 부름, CI는 --range)
 node src/cli.ts status <프로젝트 폴더>
 node src/cli.ts init <새 폴더>          # 시험 프로젝트를 새 git 저장소로
 node src/cli.ts check path specs/login/spec.md --node N22 --root <프로젝트 폴더>
@@ -132,6 +167,8 @@ node src/cli.ts setup codex                                              # 한 �
 node src/cli.ts run --agent claude --max-tasks 1 --root <프로젝트 폴더>   # 지휘 루프 (실제 에이전트, 사용량이 듦)
 node src/cli.ts human hint "<힌트>" --root <프로젝트 폴더>                 # 사람을 기다릴 때
 node src/cli.ts replay list --root <프로젝트 폴더>                         # 쌓인 시험 세트와 작은 세트
+node src/cli.ts learn list --root <프로젝트 폴더>                          # 학습 항목: 후보·시험 중·승격·퇴역, 거르기
+node src/cli.ts learn trial L5 --root <프로젝트 폴더>                       # 시험 중인 줄을 시험 세트로 견줌 (실제 에이전트, 사용량이 듦)
 node src/cli.ts replay --set small --base <커밋> --candidate <커밋> --root <프로젝트 폴더>   # 하네스 두 버전 비교 (실제 에이전트, 사용량이 듦. 같은 커밋 둘이면 흔들림 재기)
 ```
 

@@ -13,16 +13,25 @@ import { GATE_DIR, runGate, taskPlatforms, taskScenarios } from "./gate.ts";
 import { git } from "./git.ts";
 import { appendEvent, nextId, readEvents, type LedgerEvent } from "./ledger.ts";
 import { baselineDiff, computeBaseline, writeBaseline } from "./lock.ts";
-import { budgetFor, getNode, loadNodes, resolveWrites, type Cause, type NodeSet } from "./nodes.ts";
+import { budgetFor, failRoute, getNode, loadNodes, resolveWrites, type Cause, type NodeSet } from "./nodes.ts";
 import { matchesAny } from "./glob.ts";
 import { featureOfTask, featurePath, featureWorkType, openQuestions, readSprint, readText } from "./plan.ts";
 import { DeviceError, deviceDown, deviceSettings, deviceUp } from "./device.ts";
 import { decideNext, firstReviewNode, productTurn, sprintPlanning, sprintTag } from "./route.ts";
 import { demoLivePlatforms, runDemoNode, runFeedbackNode, runSideNode, runVerifyNode, type Stage3Outcome } from "./stage3.ts";
 import { poAnswered } from "./feedback.ts";
-import { appendLearnings, completionLeft, IMPROVEMENTS, parseImprovements, readRetro, writeRetroPacket } from "./retro.ts";
+import { completionLeft, writeRetroPacket } from "./retro.ts";
+import { applyRetroLearnings, runTrials, trialQueue, TRIAL_WORD, type TrialOptions } from "./learn.ts";
+import { activeNotes, ISSUE_WORD } from "./notes.ts";
+import { pendingProposals, proposalWord, proposeUsedCommon, runPromotion } from "./promote.ts";
+import { readLearnings } from "./retro.ts";
 import { readProduct } from "./product.ts";
 import { recordReplayTask } from "./replay.ts";
+import { criteriaChanged, drawSample } from "./sample.ts";
+import { featureProfile, profileSkipsBetween, sprintNodeRuns, skippedByProfile } from "./profile.ts";
+import { runSpike, type SpikeOptions } from "./spike.ts";
+import { carrySkipped } from "./ledger.ts";
+import { closeIssuesForSprint, intakeEnabled, intakeIssues } from "./intake.ts";
 import { loadState, type State } from "./state.ts";
 import { localDay, progressDay, writeProgress, PROGRESS_FILE } from "./progress.ts";
 import { checkProject, type FeatureTrace, type Task } from "./trace.ts";
@@ -38,6 +47,17 @@ export interface RunOptions {
   maxSteps?: number;
   /** 노드마다 한 줄씩 알린다 */
   log?: (line: string) => void;
+  /**
+   * 회고(N44) 뒤 학습 후보 시험 (조각 5). 4dd run(CLI)이 켠다. 시험은 하네스 버전·러너·설치를 바꿔 끼울 수 있다.
+   * 없으면 시험하지 않는다 (지휘 루프 시험, 다시 돌리는 실행)
+   */
+  trials?: Pick<TrialOptions, "version" | "runner" | "install" | "timeoutMin">;
+  /** 이 노드를 통과하면 멈춘다 (조각 5 7단계: 스파이크는 N25까지) */
+  stopAfter?: string;
+  /** 스파이크를 돌리는 법 (조각 5 7단계). 시험은 의존 패키지를 링크로 넣는다 */
+  spike?: Pick<SpikeOptions, "install">;
+  /** 이슈 통로 (조각 5 8단계): 시작할 때와 멈추기 전에 라벨 이슈를 읽는다. 4dd run(CLI)이 켠다 (설정에 po.github가 있어야 돎) */
+  intake?: { env?: NodeJS.ProcessEnv };
 }
 
 export interface RunOutcome {
@@ -60,6 +80,7 @@ export function waitingMessage(s: State): string {
       '  4dd feedback --review <RV…> --quote "<PO의 말>" [--fill P3]          PO의 답 (「의견 없음」도 답). 고칠 점이 여럿이면 하나씩',
       '  4dd feedback --review <RV…> --by stakeholder --who <이름> --quote "<말>"   이해관계자의 말 (기다림을 풀지 않음)',
       '  버튼 글(「피드백 RV… · <글>」)과 카드 댓글은 --channel page --who <보낸 사람> --comment <댓글 ID>를 붙여 그대로 옮김 (설정의 PO가 아니면 이해관계자의 말)',
+      '  표본 카드(「표본 SM… RV… · 그대로 | <고칠 점>」)는 같은 4dd feedback으로 옮김 (채팅이면 --sample SM… --answer keep|fix). 표본 답은 스프린트 리뷰의 답이 아님',
     ].join("\n");
   }
   if (w?.reason === "review" && loadNodes().nodes[w.node]?.approve?.packet === "done") {
@@ -81,6 +102,7 @@ export function waitingMessage(s: State): string {
       '  4dd human approve --review <RV…> --quote "<PO의 말>"',
       '  4dd human reject --review <RV…> (--cause <원인> | --to <노드>) --quote "<PO의 말>"',
       '  버튼 글(「승인 RV… · 해시 8자」, 「고칠 점 RV… · <글>」)은 --channel page --who <보낸 사람> --comment <댓글 ID>를 붙여 그대로 옮김 (설정의 PO만 승인)',
+      '  표본 카드(「표본 SM… RV… · 그대로 | <고칠 점>」)는 4dd feedback --review <RV…> --channel page …로 옮김 (승인과 따로, 실행은 기다리지 않음)',
     ].join("\n");
   }
   if (w?.reason === "story") {
@@ -171,6 +193,12 @@ function completeTask(root: string, nodes: NodeSet, config: Config, task: string
     recordReplayTask(root, nodes, config, task);
   } catch {
     // 시험 세트에 쌓지 못해도 작업은 끝낸다 (다음 작업을 막지 않음)
+  }
+  // 사람 표본 (조각 5 6단계): 스프린트의 작업 완료를 비율로 뽑아 N33 스프린트 리뷰 페이지에 카드로 붙인다 (실행은 멈추지 않음)
+  const sprint = loadState(root).state.sprint;
+  if (sprint && getNode(nodes, "N29").sample) {
+    const after = readEvents(root).events;
+    drawSample(root, nodes.version, config, after, { point: "N29", target: task, sprint, run: runId, ...(criteriaChanged(after, task, featureOfTask(root, task)) ? { forced: "criteria" as const } : {}) });
   }
   commitNode(root, nodes, "N29", task, runId, "작업 완료 체크", config);
   return runId;
@@ -264,10 +292,35 @@ export function runLoop(opts: RunOptions): RunOutcome {
   const log = opts.log ?? (() => {});
   const maxSteps = opts.maxSteps ?? 200;
 
+  // 이슈 통로 (조각 5 8단계): 시작할 때 라벨 이슈를 읽어 스토리·의견으로 남긴다. gh가 안 되면 알리고 하던 일은 그대로
+  const intakeLines: string[] = [];
+  const readIssues = (when: string) => {
+    if (!opts.intake || !intakeEnabled(config)) return;
+    const r = attempt(() => intakeIssues(root, opts.intake!.env ?? process.env));
+    for (const l of r instanceof Error ? [`이슈를 읽지 못했습니다 (${when}): ${r.message}`] : r.lines) {
+      intakeLines.push(l);
+      log(l);
+    }
+  };
+  readIssues("시작");
   let state = loadState(root).state;
-  if (state.project_done && state.product !== "asked" && !state.sprint) return { reason: "done", message: doneMessage(root), run: null };
-  if (state.status === "waiting_human") return { reason: "wait_human", message: waitingMessage(state), run: null };
-  if (state.status === "stopped") return { reason: "stopped", message: "중단된 상태입니다. 원인을 고친 뒤 4dd human approve로 다시 시작합니다", run: null };
+  // 스파이크 (조각 5 7단계): spike 스토리는 Stage 0·1 없이 임시 폴더에서 N21~N25를 돌리고 결과 보고만 남긴다.
+  // 프로젝트의 하던 일과 상관없으므로, 사람을 기다리는 중이어도 먼저 돌린다
+  const spikeLines: string[] = [];
+  for (const f of state.spikes ?? []) {
+    log(`스파이크 ${f}를 임시 폴더에서 돌립니다 (N21~N25, 코드는 버림)`);
+    const r = attempt(() => runSpike({ root, nodes, config, feature: f, adapter, agent, log: (l) => log(`  [spike ${f}] ${l}`), ...(opts.spike ?? {}) }));
+    spikeLines.push(r instanceof Error ? `스파이크 ${f}를 돌리지 못했습니다: ${r.message}` : r.message);
+    log(spikeLines.at(-1)!);
+  }
+  if (spikeLines.length) state = loadState(root).state;
+  const withSpikes = (o: RunOutcome): RunOutcome => {
+    const head = [...intakeLines, ...spikeLines];
+    return head.length ? { ...o, message: `${head.join("\n")}\n${o.message}` } : o;
+  };
+  if (state.project_done && state.product !== "asked" && !state.sprint) return withSpikes({ reason: "done", message: doneMessage(root), run: null });
+  if (state.status === "waiting_human") return withSpikes({ reason: "wait_human", message: waitingMessage(state), run: null });
+  if (state.status === "stopped") return withSpikes({ reason: "stopped", message: "중단된 상태입니다. 원인을 고친 뒤 4dd human approve로 다시 시작합니다", run: null });
 
   const run = nextId(readEvents(root).events, "RUN");
   // 일감이 아직 없으면 다음에 고를 작업의 기능 (첫 기능이 아니라)
@@ -298,10 +351,20 @@ export function runLoop(opts: RunOptions): RunOutcome {
       }
       deviceStarted = false;
     }
+    // 이슈 통로 (조각 5 8단계): 멈추기 전에 한 번 더 읽는다 (받은 스토리는 다음 실행에서 돎)
+    readIssues("멈추기 전");
     appendEvent(root, H, { type: "run_end", run, reason });
     loadState(root);
     const progress = repeatNode("run_end") ? summarize(reason) : null;
-    return { reason, message: progress ? `${message}\n진행 요약: ${progress} (PO에게 전할 말이 맨 위에 있습니다)` : message, run };
+    // 조각 5: 사람이 정할 학습 항목 제안이 있으면 알린다 (실행은 기다리지 않음)
+    let learnLine = "";
+    try {
+      const pend = pendingProposals(root);
+      if (pend.length) learnLine = `\n승격 검토: 사람이 정할 학습 항목 ${pend.length}개 (${pend.map((l) => `${l.id} ${proposalWord(l.proposal!, l.scope)}`).join(", ")}). PO 창구가 4dd review --learn으로 페이지를 만듭니다`;
+    } catch {
+      // 학습 항목을 못 읽어도 실행 결과는 그대로
+    }
+    return withSpikes({ reason, message: (progress ? `${message}\n진행 요약: ${progress} (PO에게 전할 말이 맨 위에 있습니다)` : message) + learnLine, run });
   };
   /** 사람 대기를 원장에 남기고 끝낸다 (기다리며 돌지 않음) */
   const awaitHuman = (node: string, reason: "review" | "story" | "not_ready", task: string | null, feature: string | null): RunOutcome => {
@@ -319,12 +382,21 @@ export function runLoop(opts: RunOptions): RunOutcome {
     const product = productTurn(state);
     const unitF = product ? null : unitFeature(root, state);
     const asking = !!unitF && !state.task && openQuestions(readText(root, featurePath(unitF, "spec.md")) ?? "").length > 0;
-    // 스프린트 리뷰(Stage 3) 노드는 스프린트 기능의 작업 유형에 켜질 때만 (N31F는 화면 기능이 있는 스프린트만, 조각 4)
-    const sprintTypes = state.sprint ? state.sprint_features.map((f) => featureWorkType(root, f, config.work_type)) : [];
+    // 스프린트 리뷰(Stage 3)와 회고(Stage 4) 노드는 작업 유형과 프로필이 맞는 기능이 스프린트에 있을 때만
+    // (N31F는 프레임이 있는 화면 기능, N41~N43은 lite가 아닌 기능, 조각 4·5)
+    const sprintFeats = state.sprint ? state.sprint_features.map((f) => ({ type: featureWorkType(root, f, config.work_type), profile: featureProfile(events, f) })) : [];
+    const unitType = featureWorkType(root, unitF, config.work_type);
+    const unitProfile = featureProfile(events, unitF);
+    const late = (n: string) => (nodes.nodes[n]?.stage ?? 0) >= 3 && !!state.sprint;
+    // 프로필 때문에 건너뛰는 노드 (조각 5 7단계): 작업 유형으로는 도는데 프로필이 맞지 않음
+    const profileSkip = (n: string) =>
+      !!nodes.nodes[n] &&
+      (late(n)
+        ? sprintFeats.some((f) => nodes.nodes[n].applies_to.includes(f.type)) && !sprintNodeRuns(nodes, n, sprintFeats)
+        : !!unitF && nodes.nodes[n].applies_to.includes(unitType) && skippedByProfile(nodes, n, unitProfile));
     const hold = (n: string) =>
-      (asking && nodes.nodes[n]?.stage === 0 && nodes.nodes[n]?.method === "figma") ||
-      ((nodes.nodes[n]?.stage ?? 0) >= 3 && !!state.sprint && !sprintTypes.some((t) => nodes.nodes[n].applies_to.includes(t)));
-    let step = decideNext(events, nodes, featureWorkType(root, unitF, config.work_type), state, hold);
+      (asking && nodes.nodes[n]?.stage === 0 && nodes.nodes[n]?.method === "figma") || (late(n) && !sprintNodeRuns(nodes, n, sprintFeats)) || profileSkip(n);
+    let step = decideNext(events, nodes, unitType, state, hold);
     const task = state.task;
     const feature = unitF;
 
@@ -347,14 +419,26 @@ export function runLoop(opts: RunOptions): RunOutcome {
     // 조각 4: N04에서 승인된 기능을 모두 묶어 스프린트를 연다 (Stage 0에 남은 기능이 없을 때)
     if (step.kind === "sprint") {
       const id = nextId(events, "SP");
-      appendEvent(root, H, { type: "sprint", id, action: "start", features: state.approved });
+      // 조각 5: 이 스프린트에 넣을 승격된 주의점을 정해 남긴다. 스프린트 안에서는 이 목록만 넣는다 (규칙이 바뀌지 않음)
+      const act = activeNotes(root, nodes, undefined, events);
+      appendEvent(root, H, { type: "sprint", id, action: "start", features: state.approved, notes: act.notes.map((n) => n.id) });
       log(`${id} 스프린트를 열었습니다: ${state.approved.join(", ")}`);
+      if (act.notes.length) log(`${id}에 넣는 승격된 주의점: ${act.notes.map((n) => `${n.node} ${n.id}`).join(", ")}`);
+      // 쓰이기 시작한 승격된 줄은 공통 층으로 올릴지 바로 사람에게 묻는다 (조각 5 9단계)
+      const common = proposeUsedCommon(root, nodes, id);
+      if (common.length) log(`공통 층으로 올릴지 사람이 정할 줄: ${common.join(", ")} (PO 창구가 4dd review --learn으로 승격 검토 페이지를 만듦)`);
+      if (act.issues.length) log(`넣지 않는 주의점 (정리 대상, 4dd learn list): ${act.issues.map((i) => `${i.id} ${ISSUE_WORD[i.reason]}`).join(", ")}`);
       continue;
     }
     if (step.kind === "complete") return finish("done", doneMessage(root));
     if (step.kind === "end_sprint") {
       if (state.sprint) appendEvent(root, H, { type: "sprint", id: state.sprint, action: "end", reason: step.reason });
       log(`${state.sprint} 스프린트를 닫았습니다: ${step.reason}`);
+      // 이슈 통로 (조각 5 8단계): 스프린트가 끝나면 그 기능의 이슈를 닫는다
+      if (opts.intake && state.sprint) {
+        const closed = closeIssuesForSprint(root, state.sprint, state.sprint_features, step.reason, opts.intake.env ?? process.env);
+        if (closed.length) log(`이슈를 닫았습니다: ${closed.join(", ")}`);
+      }
       continue;
     }
 
@@ -382,6 +466,9 @@ export function runLoop(opts: RunOptions): RunOutcome {
 
     const nodeId = step.node;
     const node = getNode(nodes, nodeId);
+    // 프로필 때문에 건너뛴 노드를 이 노드의 시작에 남긴다 (조각 5 7단계)
+    const prev = lastNodeEnd(events);
+    carrySkipped(root, nodeId, profileSkipsBetween(nodes, prev?.type === "node_end" ? prev.node : null, nodeId, profileSkip));
     // 스프린트의 Stage 1에서 기능마다 도는 노드는 그 기능으로 (조각 4). N11·N15는 기능 없이 스프린트로
     const nodeFeature = step.feature ?? feature;
     const unit = task ?? nodeFeature ?? (!task && state.sprint ? state.sprint : null) ?? (product ? "제품 목표" : null);
@@ -476,6 +563,11 @@ export function runLoop(opts: RunOptions): RunOutcome {
       const r = runHarnessDecision(root, nodes, config, nodeId, task, nodeFeature, adapter, state.session);
       ({ runId, passed, cause, summary } = r);
       stop = undefined;
+      // 사람 표본 (조각 5 6단계): 스프린트에서 준비 확인(N12)을 통과한 기능을 비율로 뽑아 N15 검토 페이지에 카드로 붙인다
+      if (passed && node.sample && !task && nodeFeature && state.sprint) {
+        const d = drawSample(root, H, config, readEvents(root).events, { point: nodeId, target: nodeFeature, sprint: state.sprint, run: runId });
+        if (d.picked) log(`${nodeId} ${nodeFeature} 표본으로 뽑혔습니다 (${d.id}, 비율 ${Math.round(d.rate! * 100)}%): ${node.sample.page} 페이지에 카드로 붙습니다`);
+      }
       log(`${nodeId} ${unit} ${passed ? "통과" : `실패${cause ? ` (${cause})` : ""}`}`);
       if (!passed && r.needsHuman && cause !== "env") return finish("wait_human", `${summary}\n${waitingMessage(loadState(root).state)}`);
     }
@@ -485,14 +577,43 @@ export function runLoop(opts: RunOptions): RunOutcome {
       return finish("wait_human", `${summary}\n${waitingMessage(loadState(root).state)}`);
     }
     if (passed && !task && state.sprint && node.gate?.checks?.includes("learnings_append_only")) {
-      // N44 (조각 4): 관문을 통과한 개선 항목을 학습 후보로만 더한다 (세션은 .4dd/를 쓰지 못함). 노드 커밋에 함께 들어간다
-      const added = appendLearnings(root, H, state.sprint, parseImprovements(readRetro(root, state.sprint)?.get(IMPROVEMENTS)).items);
-      if (added.length) log(`${nodeId} 개선 항목을 학습 후보로 더했습니다: ${added.join(", ")} (.4dd/learnings.yaml)`);
+      // N44 (조각 4·5): 거르기를 학습 항목에 적고, 관문을 통과한 개선 항목을 후보로 더해 규칙으로 받는다 (세션은 .4dd/를 쓰지 못함).
+      // 규칙인 지시문 후보는 시험 중이 된다. 노드 커밋에 함께 들어간다
+      const l = applyRetroLearnings(root, H, state.sprint, nodes);
+      if (l.added.length) log(`${nodeId} 개선 항목을 학습 후보로 더했습니다: ${l.added.join(", ")} (.4dd/learnings.yaml)`);
+      if (l.trial.length || l.retired.length || l.harness.length) log(`${nodeId} 거르기: 시험 중 ${l.trial.join(", ") || "-"} · 하네스 변경 ${l.harness.join(", ") || "-"} · 퇴역 ${l.retired.join(", ") || "-"}`);
     }
     if (passed) {
       // 커밋이 막히면(pre-commit이 잠금 위반을 찾음) 하네스가 모르는 변경이 섞인 것이다. 멈추고 사람에게 알린다.
       const sha = attempt(() => commitNode(root, nodes, nodeId, task, runId, node.name, config, nodeFeature));
       if (sha instanceof Error) return finish("stopped", `${nodeId} 커밋이 막혔습니다: ${sha.message}`);
+      // 스파이크 (조각 5 7단계): 정한 노드(N25)를 통과하면 멈춘다
+      if (opts.stopAfter && nodeId === opts.stopAfter) return finish("paused", `${nodeId}를 통과해 멈췄습니다 (--stop-after)`);
+      // 회고(N44) 뒤 학습 후보 시험 (조각 5): 시험 중인 줄을 시험 세트로 견준다. 시험하는 동안 다음 스프린트는 기다린다
+      if (!task && state.sprint && opts.trials && node.gate?.checks?.includes("triage_complete") && trialQueue(readLearnings(root)).length) {
+        log(`${nodeId} 학습 후보를 시험합니다: ${trialQueue(readLearnings(root)).slice(0, config.learn?.max_candidates ?? 2).map((l) => l.id).join(", ")} (시험 세트, 다음 스프린트는 기다림)`);
+        const t = attempt(() => runTrials({ root, config, sprint: state.sprint, agent, ...opts.trials, log }));
+        if (t instanceof Error) log(`${nodeId} 학습 후보 시험이 멈췄습니다: ${t.message}. 4dd learn trial로 다시 할 수 있습니다`);
+        else {
+          log(`${nodeId} ${t.text.split("\n").join(" · ")}`);
+          const done = t.results.filter((x) => x.verdict).map((x) => `${x.id} ${TRIAL_WORD[x.verdict!]}`);
+          const c2 = attempt(() => commitNode(root, nodes, nodeId, null, runId, `학습 후보 시험${done.length ? `: ${done.join(", ")}` : ""}`, config, null));
+          if (c2 instanceof Error) return finish("stopped", `${nodeId} 시험 결과 커밋이 막혔습니다: ${c2.message}`);
+        }
+      }
+      // 승격 차례 (조각 5 4단계): 「나아짐」인 줄을 승격 리뷰(L1)에 보내 승격하고, 퇴역·다시 시험은 사람에게 제안한다.
+      // 승격은 다음 스프린트를 열 때부터 적용된다
+      if (!task && state.sprint && node.gate?.checks?.includes("triage_complete")) {
+        const p = attempt(() => runPromotion({ root, adapter, nodes, sprint: state.sprint, log }));
+        if (p instanceof Error) log(`${nodeId} 승격 차례가 멈췄습니다: ${p.message}`);
+        else {
+          log(`${nodeId} ${p.text.split("\n").join(" · ")}`);
+          if (p.promoted.length || p.held.length || p.proposed.length) {
+            const c3 = attempt(() => commitNode(root, nodes, nodeId, null, p.runId ?? runId, `학습 승격${p.promoted.length ? `: ${p.promoted.join(", ")}` : ""}`, config, null));
+            if (c3 instanceof Error) return finish("stopped", `${nodeId} 승격 결과 커밋이 막혔습니다: ${c3.message}`);
+          }
+        }
+      }
       continue;
     }
     // 실패: 실행 환경 문제면 사람, 아니면 횟수 제한을 본다. 리뷰 세션의 사람 원인(arch_wrong)은 runReviewNode가 이미 기다리게 했다.
@@ -502,7 +623,9 @@ export function runLoop(opts: RunOptions): RunOutcome {
     }
     const s = loadState(root).state;
     if (s.status === "waiting_human") return finish("wait_human", `${summary}\n${waitingMessage(s)}`);
-    if ((s.fails[nodeId] ?? 0) >= budgetFor(nodes, nodeId) || s.task_backtracks >= nodes.defaults.task_budget) {
+    // 리뷰 세션이 확인한 작업 노드의 원인(N24의 test_wrong)은 그 노드의 잘못이 아니라 다른 노드로 고치러 가는 것이므로 노드 횟수로 멈추지 않는다 (작업 전체 횟수는 봄, 조각 5)
+    const routedAway = node.kind === "work" && !!cause && !!failRoute(nodes, nodeId, cause)?.reviewer;
+    if ((!routedAway && (s.fails[nodeId] ?? 0) >= budgetFor(nodes, nodeId)) || s.task_backtracks >= nodes.defaults.task_budget) {
       needHuman(root, nodes, runId, nodeId, "budget_exceeded");
       return finish("wait_human", `횟수 제한을 넘었습니다 (${nodeId} 연속 ${s.fails[nodeId] ?? 0}번, ${task ? "작업" : "기능"} 전체 ${s.task_backtracks}번)\n${summary}\n${waitingMessage(loadState(root).state)}`);
     }

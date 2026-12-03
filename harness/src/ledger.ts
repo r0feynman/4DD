@@ -8,6 +8,21 @@ import { join } from "node:path";
 import { z } from "zod";
 import { CAUSES, NODE_ID, PACKETS } from "./nodes.ts";
 
+/** 학습 항목이 바뀐 일 (조각 5): 거르기, 시험, 승격, 퇴역, 공통 층으로 올림 */
+export const LEARNING_ACTIONS = ["triage", "trial", "promote", "hold", "retire", "common"] as const;
+/** 학습 항목 ID: 프로젝트 층 L5, 공통 층 LC1 (조각 5 5단계: 공통 층은 하네스 저장소에 따로 번호를 매겨 프로젝트의 L 번호와 겹치지 않음) */
+export const LEARNING_ID = /^L(C)?\d+$/;
+/**
+ * 학습 항목 판정 (조각 5). 거르기: rule(규칙) · spec(스펙에 둘 것) · once(한 번뿐)
+ * · 시험: better(흔들림보다 크게 나아짐) · same(차이 없음) · worse(나빠짐) · incomplete(다 돌지 못함)
+ */
+export const LEARNING_VERDICTS = ["rule", "spec", "once", "better", "same", "worse", "incomplete"] as const;
+/**
+ * 퇴역이나 미룸의 까닭 (조각 5): spec·once(거르기) · worse(시험에서 나빠짐) · no_gain(세 스프린트 동안 나아지지 않음)
+ * · budget(크기 예산을 넘음) · stale(지시문이 승격 때와 다름) · no_evidence(근거가 원장에 없음) · human(사람이 정함) · cost(시험 비용 상한)
+ */
+export const LEARNING_REASONS = ["spec", "once", "worse", "no_gain", "budget", "stale", "no_evidence", "human", "cost"] as const;
+
 /** 스프린트 리뷰 피드백의 분류 (조각 4 N33): 새 요구, 화면 수정, 버그, 의견 */
 export const FEEDBACK_KINDS = ["new", "screen", "bug", "opinion"] as const;
 export type FeedbackKind = (typeof FEEDBACK_KINDS)[number];
@@ -43,7 +58,21 @@ const Loaded = z.strictObject({
 
 export const EventSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("run_start"), ...Common, run: Id("RUN"), agent: z.enum(["claude", "codex"]), feature: z.string().min(1), stage: z.number().int().min(0).max(4).optional() }),
-  z.strictObject({ type: z.literal("node_start"), ...Common, id: Id("NR"), node: Node, task: Task.nullable(), feature: Feature.optional(), sprint: Sprint.optional(), session: z.string().min(1).nullable() }),
+  z.strictObject({
+    type: z.literal("node_start"),
+    ...Common,
+    id: Id("NR"),
+    node: Node,
+    task: Task.nullable(),
+    feature: Feature.optional(),
+    sprint: Sprint.optional(),
+    session: z.string().min(1).nullable(),
+    /**
+     * 이 노드 바로 앞에서 프로필 때문에 건너뛴 노드 (조각 5 7단계: lite는 N03W·N03F·N26F·N31F, 스프린트 기능이 모두 lite면 N41~N43).
+     * 건너뛴 노드마다 node_end를 쓰면 첫 통과율 같은 지표에 섞이므로, 그다음에 도는 노드의 시작에 남긴다
+     */
+    skipped: z.array(z.strictObject({ node: Node, reason: z.enum(["profile"]) })).min(1).optional(),
+  }),
   z.strictObject({
     type: z.literal("node_end"),
     ...Common,
@@ -77,6 +106,8 @@ export const EventSchema = z.discriminatedUnion("type", [
     review_session: z.string().min(1).optional(),
     /** Figma 도구를 부른 수 (조각 3: 하루 읽기 한도 안에 드는지) */
     figma_calls: z.strictObject({ read: z.number().int().min(0), write: z.number().int().min(0) }).optional(),
+    /** 노드 안의 다른 차례 (조각 5 4단계): promote = N44 뒤 승격 리뷰(L1). 노드의 통과·실패와 상관없이 그 차례의 비용만 남긴다 */
+    part: z.enum(["promote"]).optional(),
   }),
   z.strictObject({
     type: z.literal("gate_run"),
@@ -157,8 +188,10 @@ export const EventSchema = z.discriminatedUnion("type", [
     review: Id("RV").optional(),
     /** po: PO의 말을 창구가 옮김 · dev: 개발자가 직접 · script: 각본 PO (사람 개입 수에 넣지 않음) */
     by: z.enum(["po", "dev", "script"]).optional(),
-    /** page: 검토 페이지의 버튼(아티팩트 댓글의 Claude에게 보내기)으로 온 답 (조각 4 7단계) */
-    channel: z.enum(["chat", "terminal", "page"]).optional(),
+    /** page: 검토 페이지의 버튼(아티팩트 댓글의 Claude에게 보내기)으로 온 답 (조각 4 7단계) · issue: GitHub 이슈로 온 스토리·의견 (조각 5 8단계) */
+    channel: z.enum(["chat", "terminal", "page", "issue"]).optional(),
+    /** 이슈로 온 스토리·의견의 이슈 번호 (조각 5 8단계). 같은 이슈는 한 번만 받는다 */
+    issue: z.number().int().positive().optional(),
     /** 보낸 사람 이름의 해시 (조각 4 7단계: 버튼과 댓글) */
     who: z.string().min(1).optional(),
     /** 버튼 글이나 댓글의 아티팩트 댓글 ID (나중에 대조할 수 있게) */
@@ -169,6 +202,8 @@ export const EventSchema = z.discriminatedUnion("type", [
     to: Node.optional(),
     /** 스프린트의 Stage 1에서 한 개입 (조각 4) */
     sprint: Sprint.optional(),
+    /** 스토리의 프로필 (조각 5 7단계): full(기본) · lite(화면 Figma 노드를 건너뜀) · spike(임시 폴더에서 N21~N25만 돌고 결과 보고만 남김) */
+    profile: z.enum(["full", "lite", "spike"]).optional(),
   }),
   /** 사람 승인이나 스토리를 기다리기 시작함 (조각 2). 기다리는 동안 지휘 프로그램은 돌지 않는다 */
   z.strictObject({ type: z.literal("await_human"), ...Common, node: Node, task: Task.nullable(), feature: Feature.optional(), sprint: Sprint.optional(), reason: z.enum(["review", "story", "not_ready"]) }),
@@ -188,6 +223,8 @@ export const EventSchema = z.discriminatedUnion("type", [
     files: z.array(FileHash).default([]),
     hash: z.string().min(1),
     url: z.string().url().optional(),
+    /** 승격 검토 페이지 (조각 5 4단계): 사람 대기 없이 만드는 N44의 페이지. 서비스 완성 검토와 따로 센다 */
+    page: z.enum(["learn"]).optional(),
   }),
   /** 스테이지 패킷: 승인된 산출물의 해시와 ID를 고정함 (설계 ②, 조각 2) */
   z.strictObject({
@@ -206,15 +243,19 @@ export const EventSchema = z.discriminatedUnion("type", [
   }),
   /**
    * 스프린트 (조각 4). start: N04에서 승인된 기능을 모두 묶어 Stage 1을 시작함 · drop: 기능이 스프린트에서 빠짐(보류, 스토리를 다시 받음)
-   * · end: 스프린트가 끝남
+   * · end: 스프린트가 끝남 · retro: 끝난 스프린트의 회고 노드(node)를 지금 하네스로 다시 함 (조각 5 9단계, 개발자의 `4dd retro again`)
    */
   z.strictObject({
     type: z.literal("sprint"),
     ...Common,
     id: Sprint,
-    action: z.enum(["start", "drop", "end"]),
+    action: z.enum(["start", "drop", "end", "retro"]),
+    /** retro: 다시 할 회고 노드 */
+    node: Node.optional(),
     features: z.array(Feature).default([]),
     reason: z.string().min(1).optional(),
+    /** 스프린트를 열 때 넣기로 정한 승격된 주의점 (조각 5 4단계). 스프린트 안에서는 이 목록만 넣는다 */
+    notes: z.array(z.string().regex(LEARNING_ID)).optional(),
   }),
   /** 가상 기기를 띄우거나 끔 (조각 3) */
   z.strictObject({
@@ -252,7 +293,8 @@ export const EventSchema = z.discriminatedUnion("type", [
     node: Node,
     sprint: Sprint,
     review: Id("RV"),
-    by: z.enum(["po", "stakeholder", "script"]),
+    /** dev: 설정의 개발자가 작업 완료 표본 카드에 단 고칠 점 (조각 5 6단계) */
+    by: z.enum(["po", "stakeholder", "script", "dev"]),
     who: z.string().min(1).optional(),
     quote_hash: z.string().min(1),
     on: z.string().regex(/^[RSTP]\d+$/).optional(),
@@ -260,7 +302,36 @@ export const EventSchema = z.discriminatedUnion("type", [
     channel: z.enum(["chat", "terminal", "page"]),
     /** 버튼 글이나 카드 댓글의 아티팩트 댓글 ID (조각 4 7단계) */
     comment: z.string().min(1).optional(),
+    /** 표본 카드의 고칠 점 (조각 5 6단계): 하네스가 바로 버그로 분류하고, 스프린트 리뷰의 기다림을 풀지 않는다 */
+    sample: Id("SM").optional(),
   }),
+  /**
+   * 사람 표본 (조각 5 6단계). 표본 자리(N12 통과, N29 작업 완료)마다 비율로 뽑고(picked), 이미 있는 사람 페이지(N15, N33)에 카드로 붙인다.
+   * 뽑기: run(그 자리의 노드 실행), rate(그때 비율), picked, forced(criteria: 기준 변경이 있었던 작업은 비율과 상관없이 늘 뽑음)
+   * · 답: review(카드가 붙은 페이지), answer(keep 그대로 · fix 고칠 점), feedback(고칠 점이면 하네스가 버그로 분류한 FB), 보낸 사람
+   */
+  z
+    .strictObject({
+      type: z.literal("sample"),
+      ...Common,
+      id: Id("SM"),
+      point: Node,
+      /** 기능(N12)이나 작업(N29) */
+      target: z.string().regex(/^(T\d+|[a-z0-9][a-z0-9-]*)$/),
+      sprint: Sprint,
+      run: Id("NR").optional(),
+      rate: z.number().min(0).max(1).optional(),
+      picked: z.boolean().optional(),
+      forced: z.enum(["criteria"]).optional(),
+      review: Id("RV").optional(),
+      answer: z.enum(["keep", "fix"]).optional(),
+      feedback: Id("FB").optional(),
+      by: z.enum(["po", "dev", "script"]).optional(),
+      channel: z.enum(["chat", "terminal", "page"]).optional(),
+      who: z.string().min(1).optional(),
+      comment: z.string().min(1).optional(),
+    })
+    .refine((e) => (e.answer ? e.picked === undefined && !!e.review : e.picked !== undefined && e.rate !== undefined), { message: "표본은 뽑기(rate, picked)나 답(answer, review) 가운데 하나만 씁니다" }),
   /**
    * 서비스 완성 (조각 4). 완성 조건을 모두 채우고 열린 버그가 없는 스프린트의 회고(N44) 뒤 PO가 승인함.
    * 그 뒤 4dd run은 「서비스 완성」이라 답하고 돌지 않는다. PO가 제품 목표를 다시 말하면(4dd product) 다시 연다
@@ -290,6 +361,56 @@ export const EventSchema = z.discriminatedUnion("type", [
     stopped: z.number().int().min(0),
     agent: z.enum(["claude", "codex"]).optional(),
     from: Id("RP").optional(),
+    /** 이 실행에 넣은 승격된 주의점 목록의 해시 (조각 5: 같은 하네스 커밋에 줄 하나만 더한 후보와 견줄 때). 없으면 주의점 없이 돎 */
+    notes: z.string().regex(/^[0-9a-f]{8,}$/).optional(),
+    /** 후보가 시험한 학습 항목 (조각 5, 후보 역할에만) */
+    learning: z.string().regex(LEARNING_ID).optional(),
+  }),
+  /**
+   * 학습 항목의 상태가 바뀜 (조각 5, 명세 「원장 이벤트」). 항목의 글은 .4dd/learnings.yaml에 있고 원장에는 ID와 판정만.
+   * triage: 회고(N44)가 거름 (verdict rule·spec·once, escalate: 그 노드에 같은 뜻의 주의점이 이미 있어 하네스 변경으로 올림)
+   * · trial: 시험 세트로 지금 규칙과 견줌 (compare, verdict) · promote: 승격된 주의점이 됨 (grade L1·human)
+   * · retire: 퇴역 (reason) · common: 공통 층으로 올림 (layer common)
+   */
+  z.strictObject({
+    type: z.literal("learning"),
+    ...Common,
+    id: z.string().regex(LEARNING_ID, "L숫자나 LC숫자 꼴이어야 합니다"),
+    action: z.enum(LEARNING_ACTIONS),
+    /** 주의점을 넣을 노드 */
+    node: Node.optional(),
+    layer: z.enum(["project", "common"]).default("project"),
+    grade: z.enum(["L1", "human"]).optional(),
+    compare: Id("RP").optional(),
+    verdict: z.enum(LEARNING_VERDICTS).optional(),
+    review: Id("RV").optional(),
+    reason: z.enum(LEARNING_REASONS).optional(),
+    escalate: z.boolean().optional(),
+    /** 어느 스프린트의 회고에서 (거르기, 시험) */
+    sprint: Sprint.optional(),
+    /** 사람이 승격 검토 페이지에서 정함 (조각 5 4단계): 경로, 보낸 사람(해시), 댓글 ID, 남긴 말(.4dd/human/) */
+    channel: z.enum(["chat", "terminal", "page"]).optional(),
+    who: z.string().min(1).optional(),
+    comment: z.string().min(1).optional(),
+    text_hash: z.string().min(1).optional(),
+  }),
+  /**
+   * 스파이크 결과 (조각 5 7단계). spike 스토리를 임시 폴더에서 N21~N25로 돌리고 코드는 버린다. 프로젝트에는 이 이벤트와 결과 보고(report)만 남는다.
+   * result: done(N25까지 통과) · stopped(사람이 필요해지거나 횟수를 넘어 멈춤) · error(하네스 오류) · tokens: 입력+출력
+   */
+  z.strictObject({
+    type: z.literal("spike"),
+    ...Common,
+    feature: Feature,
+    task: Task,
+    result: z.enum(["done", "stopped", "error"]),
+    minutes: z.number().min(0),
+    tokens: z.number().int().min(0),
+    cost_usd: z.number().min(0).optional(),
+    report: z.string().min(1),
+    /** 멈춘 노드 */
+    node: Node.optional(),
+    review: Id("HU").optional(),
   }),
   z.strictObject({ type: z.literal("commit"), ...Common, sha: z.string().regex(/^[0-9a-f]{7,40}$/), node: Node, task: Task.nullable() }),
   /** paused: 작업 수 한도로 잠시 멈춤 (그대로 다시 돌리면 됨) · stopped: 사람이 고치고 승인해야 다시 감 · error: 하네스 오류 */
@@ -313,9 +434,20 @@ function describe(err: z.ZodError): string {
   return err.issues.map((i) => `${i.path.join(".") || "(맨 위)"}: ${i.message}`).join("; ");
 }
 
+/**
+ * 다음 node_start에 붙일 「프로필 때문에 건너뛴 노드」 (조각 5 7단계). 지휘 프로그램이 노드를 돌리기 직전에 정하고,
+ * 그 노드의 시작을 쓰는 곳(작업 세션, 리뷰 세션, 하네스 판단, 스프린트 리뷰)이 따로 넘기지 않아도 붙는다
+ */
+let pendingSkips: { root: string; node: string; skipped: { node: string; reason: "profile" }[] } | null = null;
+export function carrySkipped(root: string, node: string, skipped: string[]): void {
+  pendingSkips = skipped.length ? { root, node, skipped: skipped.map((n) => ({ node: n, reason: "profile" as const })) } : null;
+}
+
 /** 원장에 한 줄을 추가한다. 형식이 틀리면 쓰지 않고 던진다. */
 export function appendEvent(root: string, harness: string, event: NewEvent): LedgerEvent {
-  const full = { ts: new Date().toISOString(), schema_version: SCHEMA_VERSION, harness, ...event };
+  const carry = event.type === "node_start" && pendingSkips && pendingSkips.root === root && pendingSkips.node === event.node ? { skipped: pendingSkips.skipped } : {};
+  if (event.type === "node_start" && pendingSkips?.root === root) pendingSkips = null;
+  const full = { ts: new Date().toISOString(), schema_version: SCHEMA_VERSION, harness, ...event, ...carry };
   const parsed = EventSchema.safeParse(full);
   if (!parsed.success) throw new LedgerError(`원장에 쓸 수 없는 이벤트입니다 (${(event as { type?: string }).type ?? "?"}): ${describe(parsed.error)}`);
   mkdirSync(join(root, DIR), { recursive: true });
@@ -372,9 +504,10 @@ const ID_FIELDS: Record<string, (e: LedgerEvent) => string | undefined> = {
   SP: (e) => (e.type === "sprint" && e.action === "start" ? e.id : undefined),
   FB: (e) => (e.type === "feedback" ? e.id : undefined),
   RP: (e) => (e.type === "replay" ? e.compare : undefined),
+  SM: (e) => (e.type === "sample" && e.picked !== undefined ? e.id : undefined),
 };
 
-/** 원장에서 이 종류의 다음 ID를 정한다 (RUN, NR, GR, HR, HU, RV, PK, SP, FB, RP). */
+/** 원장에서 이 종류의 다음 ID를 정한다 (RUN, NR, GR, HR, HU, RV, PK, SP, FB, RP, SM). */
 export function nextId(events: LedgerEvent[], prefix: keyof typeof ID_FIELDS): string {
   const pick = ID_FIELDS[prefix];
   let max = 0;

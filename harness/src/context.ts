@@ -3,6 +3,7 @@
 // 파일 전체가 아니라 ID로 찾은 조각만 넣는다. 원장에는 넣은 지시문의 ID와 해시만 남긴다(loaded).
 
 import { createHash } from "node:crypto";
+import { notesFor, notesSection } from "./notes.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadConfig } from "./config.ts";
@@ -11,6 +12,7 @@ import { taskPlatforms, taskStartRef, GATE_DIR } from "./gate.ts";
 import { git } from "./git.ts";
 import { globsText } from "./glob.ts";
 import { DIR, readEvents, type LedgerEvent } from "./ledger.ts";
+import { featureProfile, LITE_NOTE } from "./profile.ts";
 import { getNode, instructionPath, resolveWrites, type NodeDef, type NodeSet } from "./nodes.ts";
 import { e2eFile, featureFiles, featureIds, featurePath, readSprint, readText, SPRINT_FILE } from "./plan.ts";
 import { checkProject, featureNames, nextIds, parseSpec, parseTasks, scenariosForTask, type FeatureTrace } from "./trace.ts";
@@ -116,6 +118,12 @@ export function buildContext(opts: ContextOptions): BuiltContext {
     const text = readFileSync(ipath, "utf8");
     parts.push(text.trim());
     loaded.push({ kind: "instruction", id: opts.instruction ? `${nodeId}.review` : nodeId, hash: shortHash(text) });
+    // 승격된 주의점 (조각 5): 그 노드의 지시문 뒤에. 관문·확인 리뷰(다른 지시문)에는 넣지 않는다
+    const notes = opts.instruction ? [] : notesFor(nodeId, process.env, root, nodes);
+    if (notes.length) {
+      parts.push(notesSection(notes));
+      for (const n of notes) loaded.push({ kind: "learning", id: n.id, hash: shortHash(n.line) });
+    }
   }
 
   if (productLevel) {
@@ -161,6 +169,8 @@ export function buildContext(opts: ContextOptions): BuiltContext {
       const screens = screenWork(root, trace, task, node.id);
       if (screens) work.push(screens);
     }
+    // 프로필 lite (조각 5 7단계): 프레임 없이 디자인 시스템 부품만. 화면 비교(N26F)를 하지 않으므로 리뷰가 부품만 썼는지 본다
+    if (featureProfile(readEvents(root).events, trace.dir.split("/").pop() ?? null) === "lite") work.push(LITE_NOTE);
   }
 
   const { events } = readEvents(root);

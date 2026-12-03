@@ -55,7 +55,40 @@ const ConfigSchema = z.strictObject({
    * PO 한 사람 (조각 4 7단계). 검토 페이지의 버튼(Claude에게 보내기)으로 온 승인은 보낸 사람이 이 이름일 때만 받는다.
    * 다른 사람의 글은 의견(N00·N04·N15·N44)이나 이해관계자 피드백(N33)으로만 남는다
    */
-  po: z.strictObject({ name: z.string().min(1) }).optional(),
+  /** name: 검토 페이지의 버튼 답을 견주는 이름 (조각 4) · github: 이슈를 쓰는 PO의 GitHub 이름 (조각 5 8단계: 이 사람의 이슈만 스토리가 됨) */
+  po: z.strictObject({ name: z.string().min(1), github: z.string().min(1).optional() }).optional(),
+  /**
+   * 채팅 밖의 입력 통로 (조각 5 8단계). repo: 이슈를 읽을 저장소(없으면 프로젝트의 git 원격으로 gh가 정함), label: 스토리로 읽을 라벨 (기본 4dd).
+   * po.github가 있어야 켜진다
+   */
+  issues: z.strictObject({ repo: z.string().regex(/^[\w.-]+\/[\w.-]+$/).optional(), label: z.string().min(1).default("4dd") }).optional(),
+  /**
+   * 개발자 한 사람 (조각 5 6단계). 있으면 스프린트 리뷰 페이지의 작업 완료 표본(코드가 보임)이 「개발자 칸」으로 따로 보이고,
+   * 버튼 답은 PO와 이 사람이 할 수 있다
+   */
+  dev: z.strictObject({ name: z.string().min(1) }).optional(),
+  /**
+   * 사람 표본 (조각 5 6단계). 사람이 정하는 기준값이라 잠긴 설정에 둔다. start: 처음 비율, min: 가장 낮은 비율.
+   * 표본 자리(N12 통과, N29 작업 완료)마다 최근 표본 10개에서 고친 것이 없으면 반으로, 고친 것이 20%를 넘으면 두 배로(최대 100%)
+   */
+  sample: z
+    .strictObject({
+      start: z.number().min(0).max(1).default(0.5),
+      min: z.number().min(0).max(1).default(0.1),
+    })
+    .optional(),
+  /**
+   * 학습 승격 (조각 5). 사람이 정하는 기준값이라 잠긴 설정에 둔다. max_candidates: 회고 뒤 스프린트마다 시험할 후보 수,
+   * max_usd: 그 시험의 표시 가격 상한 (Codex는 표시 가격이 없어 후보 수로만 막음), budget_lines·budget_chars: 노드마다 주의점 크기 예산 (4단계)
+   */
+  learn: z
+    .strictObject({
+      max_candidates: z.number().int().min(0).default(2),
+      max_usd: z.number().min(0).default(30),
+      budget_lines: z.number().int().min(1).default(5),
+      budget_chars: z.number().int().min(50).default(600),
+    })
+    .optional(),
   /** 가상 기기 (조각 3, 모바일). avd 이름, SDK 경로(없으면 ANDROID_HOME, ~/Android/Sdk), 부팅 기다리는 시간 */
   device: z
     .strictObject({

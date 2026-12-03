@@ -1,0 +1,28 @@
+# 4DD 공통 층 (조각 5 5단계). 모든 프로젝트의 4dd context가 함께 읽는 승격된 주의점입니다.
+# 사람이 승인할 때만 바뀌고(4dd learn common, 승격 검토 페이지), 바꾸면 nodes.yaml의 version 끝자리를 올립니다. 손으로 고치지 않습니다.
+- id: LC1
+  scope: common
+  kind: instruction
+  change: "N22 지시문: 판단 노드를 모두 첫 차례에 통과하고 되돌림 없이 끝난 작업을 다음 작업의 계획 예시로 참조하게 한다"
+  evidence:
+    - NR38
+    - NR119
+    - NR128
+    - NR110
+  metric: first_pass_rate
+  status: trial
+  harness: 0.13.0
+  verified_at: 2026-12-03
+  triage: rule
+  node: N22
+  line: 판단 노드를 모두 첫 차례에 통과하고 되돌림 없이 끝난 작업을 다음 작업의 계획 예시로 참조한다
+  from:
+    project: s4-codex
+    root_commit: 9ace6898e5ea000d3503b1ec1c8b4ac8dc8b20f7
+    id: L5
+    harness: 0.13.0
+  approved:
+    by: human
+    at: 2026-12-03T07:18:28.523Z
+    review: RV11
+  instruction_hash: 4b80269ebd1a

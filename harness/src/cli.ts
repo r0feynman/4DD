@@ -9,7 +9,7 @@ import { buildContext } from "./context.ts";
 import { runGate } from "./gate.ts";
 import { humanAction, type HumanKind } from "./human.ts";
 import { writeReport } from "./report.ts";
-import { renderSprintReport, sprintOrder, writeRetroPacket } from "./retro.ts";
+import { renderSprintReport, retroAgain, sprintOrder, writeRetroPacket } from "./retro.ts";
 import { describeReplaySet, renderReplayReport, runReplay, type ReplaySet } from "./replay.ts";
 import { sprintProgress } from "./sprintreview.ts";
 import { runLoop } from "./run.ts";
@@ -18,33 +18,49 @@ import { runSessionNode } from "./turn.ts";
 import { checkCommit, checkDiff } from "./guard.ts";
 import { runHook, type Tool } from "./hooks.ts";
 import { initProject } from "./init.ts";
-import { DIR, readEvents } from "./ledger.ts";
+import { appendEvent, DIR, readEvents } from "./ledger.ts";
 import { bashViolation, canSessionWrite } from "./lock.ts";
 import { CAUSES, getNode, loadNodes, type Cause } from "./nodes.ts";
 import { loadState, type State } from "./state.ts";
 import { checkProject, formatIssues, nextIds } from "./trace.ts";
-import { approveReview, buildReview, recordFeedback, recordOpinion, recordPublished, rejectReview, tellProduct, tellStory, type Speaker } from "./po.ts";
+import { answerSample, approveReview, buildLearnReview, buildReview, decideLearnings, recordFeedback, recordOpinion, recordPublished, rejectReview, tellProduct, tellStory, type Speaker } from "./po.ts";
 import { checkProductLinks, readProduct } from "./product.ts";
 import { writeProgress } from "./progress.ts";
 import { featureOfTask, STORY_TYPES, type StoryType } from "./plan.ts";
 import { bootedSerial, DeviceError, deviceDown, deviceSettings, deviceUp } from "./device.ts";
 import { figmaAccess, figmaCheck, figmaSetupHint } from "./figma.ts";
+import { checkRange, checkStaged, VersionError } from "./version.ts";
+import { describeLearnings, renderLearningFlow, renderLearningReport, runTrials } from "./learn.ts";
+import { runPromotion } from "./promote.ts";
+import { renderSampleReport } from "./sample.ts";
+import { renderProfileReport } from "./profile.ts";
+import { IntakeError, intakeIssues } from "./intake.ts";
+import { projectSide, renderProjectCompare } from "./compare.ts";
 
 const USAGE = `사용법: 4dd <명령>
 
   run [--agent claude|codex] [--max-tasks N] [--root 폴더]   지휘 루프. 끝나거나 사람이 필요할 때까지 돈다 (0 끝 · 3 사람 대기 · 1 오류)
   human <approve|hint|reclassify|hold> [글|원인] [--minutes N] [--by po|dev] [--to <노드>] [--root 폴더]   사람 개입을 남기고 다시 시작할 수 있게 한다. approve --to는 같은 노드를 다시 하지 않고 그 노드부터 이어 감
   product "<PO의 말>" [--by po|dev|script] [--channel chat|terminal]   N00: PO가 말한 만들 서비스를 받는다. 스토리보다 먼저 제품 목표와 완성 조건을 쓰고 PO 승인을 받는다. 완성 조건을 바꿀 때도 같은 명령 (PO 창구, 조각 4)
-  story --feature <이름> [--type mobile|web|backend] "<PO의 말>" [--by po|dev|script] [--channel chat|terminal]   N01: 스토리를 받아 줄에 세운다. 차례가 오면 그 기능의 Stage 0을 돌고, N04 승인을 받은 기능은 한 스프린트로 묶인다 (PO 창구). --type은 「기능 단위」 프로젝트에서 기능의 작업 유형
+  story --feature <이름> [--type mobile|web|backend] [--profile lite|spike] "<PO의 말>" [--by po|dev|script] [--channel chat|terminal]   N01: 스토리를 받아 줄에 세운다. 차례가 오면 그 기능의 Stage 0을 돌고, N04 승인을 받은 기능은 한 스프린트로 묶인다 (PO 창구). --type은 「기능 단위」 프로젝트에서 기능의 작업 유형. --profile lite는 화면 Figma 노드를 건너뜀(디자인 시스템 부품만), spike는 다음 4dd run이 임시 폴더에서 N21~N25만 돌리고 결과 보고(specs/spikes/)만 남김 (조각 5)
   review [--url <주소> [--id RV…]] [--root 폴더]   기다리는 승인(N00, N04, N15)의 검토 페이지나 스프린트 리뷰 페이지(N33)를 만든다. --url은 게시한 주소를 남긴다 (PO 창구)
+  review --learn [--root 폴더]                  사람이 정할 학습 항목 제안(퇴역, 다시 시험, 공통 층)을 한 장에 모은 승격 검토 페이지를 만든다. 실행은 기다리지 않음. 승인은 4dd human approve --review (PO 창구, 조각 5)
   feedback --review <RV…> --quote "<말>" [--by po|stakeholder|script] [--who <이름>] [--on <카드 ID>] [--fill P3]   N33: 스프린트 리뷰에서 PO와 이해관계자의 말을 그대로 남긴다. PO의 답(「의견 없음」도 답)이 오면 4dd run이 분류해 다음 스프린트의 스토리로 만든다. --fill은 PO가 「채움」이라고 한 완성 조건 (PO 창구, 조각 4)
+  feedback --review <RV…> --sample <SM…> --answer keep|fix --quote "<그대로 | 고칠 점>" [--channel page --who <보낸 사람> --comment <댓글 ID>]   표본 카드(N15의 N12 표본, N33의 작업 완료 표본)의 답. 고칠 점은 하네스가 버그로 분류해 다음 스프린트에서 그 기능을 다시 엶. 버튼 글 「표본 SM3 RV7 · <글>」은 --sample 없이 그대로 (PO 창구, 조각 5)
   human approve --review <RV…> --quote "<PO의 말>" [--channel page --who <보낸 사람> --comment <댓글 ID>]   검토 해시를 확인하고 승인, 스테이지 패킷을 남긴다 (PO 창구). --channel page는 검토 페이지의 버튼 글(「승인 RV7 · 해시 8자」): 설정의 PO가 보낸 것만 승인, 다른 사람의 글은 의견으로 남고 거부 (조각 4)
   human opinion --review <RV…> --who <이름> [--on <카드 ID>] --comment <댓글 ID> --quote "<댓글 그대로>"   승인 페이지의 카드 댓글을 의견으로 남긴다. 승인·되돌림이 아님 (PO 창구, 조각 4)
   human reject --review <RV…> (--cause <원인> | --to <노드> [--feature <기능>]) --quote "<PO의 말>"   되돌린다. PO의 말은 다음 차례의 힌트와 학습 후보가 된다 (PO 창구). 스프린트의 N15를 N13·N14로 되돌릴 때 기능이 여럿이면 --feature
-  report [--sprint SP…] [--root 폴더]          원장만으로 개선 지표와 반복 실수·비효율 질의 결과, 스프린트별 지표 (.4dd/report.md). --sprint는 그 스프린트의 회고 패킷도 다시 만듦 (조각 4)
+  report [--sprint SP…] [--compare <다른 프로젝트 폴더>] [--root 폴더]          원장만으로 개선 지표와 반복 실수·비효율 질의 결과, 스프린트별 지표 (.4dd/report.md). --sprint는 그 스프린트의 회고 패킷도 다시 만듦 (조각 4)
   sprint [--root 폴더]                         지금 스프린트, 묶인 기능, 스테이지, 완성 조건 진행도 (조각 4)
   replay --set small|large --base <하네스 커밋> --candidate <하네스 커밋> [--agent claude|codex] [--tasks T3,T5] [--timeout-min 120] [--reuse-base] [--keep] [--root 폴더]   시험 세트: 쌓인 작업을 시작 커밋으로 꺼내 하네스 두 버전으로 Stage 2를 사람 없이 돌리고 비교표를 남김 (.4dd/replay/runs/). 같은 커밋 둘이면 흔들림 재기 (0 · 1 나빠짐 · 2 환경, 조각 4)
   replay list [--root 폴더]                    쌓인 작업(.4dd/replay/), 다시 돌릴 수 있는지, 작은 세트
+  retro again [--sprint SP…] --reason "<글>" [--root 폴더]   끝난 마지막 스프린트의 회고(N44)를 지금 하네스로 다시 함: 스프린트를 다시 열고 회고 패킷을 다시 만듦. 다음 4dd run이 N44부터 거르기·시험·승격을 돎 (개발자, 조각 5)
+  learn list [--root 폴더]                     학습 항목: 상태(후보·시험 중·승격·퇴역), 거르기, 노드와 줄, 시험 결과 (조각 5)
+  learn trial [L5 L6 …] [--agent claude|codex] [--max-usd 30] [--timeout-min 120] [--root 폴더]   시험 중인 줄을 시험 세트로 견줌: 같은 하네스 커밋에 지금 주의점(기준)과 그 줄을 더한 것(후보). 줄을 주지 않으면 기다리는 줄을 설정의 수만큼. 그다음 승격 차례(나아진 줄은 승격 리뷰 L1, 퇴역은 사람에게 제안). 4dd run도 회고 뒤에 부름 (0 · 1 나빠짐 · 2 환경, 실제 에이전트라 사용량이 듦)
+  learn retire <L…> --reason "<PO의 말>" [--review RV…] [--channel page --who <이름> --comment <댓글 ID>]   사람이 정한 퇴역 (PO 창구, 조각 5)
+  learn keep <L…> --reason "<PO의 말>" [--review RV…] [...]   사람이 제안(퇴역, 다시 시험, 공통 층)을 따르지 않기로 함: 제안을 지우고 그대로 둠 (PO 창구, 조각 5)
+  learn common <L…> --reason "<PO의 말>" [--review RV…] [...]   프로젝트 층의 승격된 주의점을 공통 층(시험 중, harness/learnings.yaml)으로 올림. 하네스 버전 끝자리를 올림 (PO 창구, 조각 5)
+  intake [--root 폴더]                         이슈 통로: 라벨(기본 4dd)이 붙은 열린 GitHub 이슈를 gh로 읽어, 설정의 PO(po.github)가 쓴 것은 스토리, 다른 사람 것은 의견으로 남기고 답글을 닮. 4dd run도 시작할 때와 멈추기 전에 부름 (0 · 2 환경, 조각 5)
   progress [--root 폴더]                       N2D: 원장만으로 진행 요약을 만듦 (.4dd/progress.md). 4dd run도 멈출 때마다 만든다. 맨 위 두세 줄을 창구가 PO에게 전함 (조각 4)
   init <폴더> [--from <원본>] [--no-install]   시험 프로젝트를 새 git 저장소로 만들고 훅과 기준 해시를 건다
   setup codex [--codex-home 폴더]               Codex 사용자 설정(~/.codex/hooks.json)에 4DD 훅을 한 번 넣는다
@@ -58,6 +74,7 @@ const USAGE = `사용법: 4dd <명령>
   check hook --tool <claude|codex>             훅 입구 (표준 입력의 훅 JSON을 읽음)
   check commit                                 git pre-commit 입구
   check diff --node <노드> [--run NR..] [--revert]  마지막 커밋 뒤 이 노드에서 고칠 수 없는 곳이 바뀌었는지
+  check version [--staged | --range <기준>..<끝>]  하네스 파일(nodes/, src/, skills/, learnings.yaml)이 바뀌었는데 nodes.yaml의 version을 올리지 않았으면 막음. pre-commit은 --staged, CI는 --range (0 · 2 막음, 조각 5)
   gate <노드> --task <작업> [--run NR..] [--root 폴더]  관문을 돌리고 원장에 남긴다 (0 통과 · 1 실패)
   context <노드> --task <작업> [--root 폴더]   세션에 보낼 지시문과 「이번 작업」을 출력
   turn <노드> --task <작업> [--agent claude|codex] [--root 폴더]  작업 세션 노드 한 차례만 돌린다 (점검용)
@@ -215,6 +232,30 @@ function check(sub: string | undefined, args: string[]): number {
       err(r.message);
       return r.exitCode;
     }
+    case "version": {
+      // 하네스 버전 검사 (조각 5): 하네스 저장소에서 부른다 (pre-commit, CI)
+      try {
+        const range = str(opt.range);
+        let r;
+        if (range) {
+          const [base, head] = range.split("..");
+          if (head === undefined) break;
+          r = checkRange(base, head || "HEAD");
+        } else r = checkStaged();
+        if (r.ok) {
+          out(r.detail);
+          return 0;
+        }
+        err(`[4DD] ${r.detail}`);
+        return 2;
+      } catch (e) {
+        if (e instanceof VersionError) {
+          err(`[4DD] ${e.message}`);
+          return 1;
+        }
+        throw e;
+      }
+    }
     case "diff": {
       const nodeId = str(opt.node);
       if (!nodeId) break;
@@ -309,11 +350,27 @@ function main(argv: string[]): number {
         root: resolve(str(opt.root) ?? "."),
         ...(str(opt.agent) ? { agent: str(opt.agent) as Agent } : {}),
         ...(str(opt["max-tasks"]) ? { maxTasks: Number(str(opt["max-tasks"])) } : {}),
+        // 회고 뒤 학습 후보 시험 (조각 5). 시험 세트가 다시 돌리는 실행(FOURDD_REPLAY)에서는 하지 않는다
+        ...(process.env.FOURDD_REPLAY ? {} : { trials: {}, intake: {} }),
         log: (line) => out(`[4DD] ${line}`),
       });
       const fine = r.reason === "done" || r.reason === "paused";
       (fine ? out : err)(r.message);
       return fine ? 0 : r.reason === "error" ? 1 : 3;
+    }
+    if (cmd === "intake") {
+      const { pos, opt } = parseArgs(rest);
+      try {
+        const r = intakeIssues(resolve(str(opt.root) ?? pos[0] ?? "."));
+        out(r.lines.join("\n") || "새로 받을 이슈가 없습니다");
+        return 0;
+      } catch (e) {
+        if (e instanceof IntakeError) {
+          err(e.message);
+          return e.code;
+        }
+        throw e;
+      }
     }
     if (cmd === "progress") {
       const { pos, opt } = parseArgs(rest);
@@ -346,7 +403,12 @@ function main(argv: string[]): number {
         err(`--type은 ${STORY_TYPES.join(", ")} 가운데 하나입니다`);
         return 1;
       }
-      out(tellStory(resolve(str(opt.root) ?? "."), feature, pos.join(" "), { ...speaker(opt), ...(type ? { type: type as StoryType } : {}) }));
+      const profile = str(opt.profile);
+      if (profile && !["full", "lite", "spike"].includes(profile)) {
+        err("--profile은 full, lite, spike 가운데 하나입니다");
+        return 1;
+      }
+      out(tellStory(resolve(str(opt.root) ?? "."), feature, pos.join(" "), { ...speaker(opt), ...(type ? { type: type as StoryType } : {}), ...(profile ? { profile: profile as "full" | "lite" | "spike" } : {}) }));
       return 0;
     }
     if (cmd === "review") {
@@ -355,6 +417,11 @@ function main(argv: string[]): number {
       const url = str(opt.url);
       if (url) {
         out(recordPublished(root, url, str(opt.id)));
+        return 0;
+      }
+      if (opt.learn) {
+        const r = buildLearnReview(root);
+        out(`${r.id} 승격 검토 페이지를 만들었습니다: ${r.file}\n제목: ${r.title} · 해시 ${r.hash.slice(0, 12)}\n아티팩트로 게시한 뒤 4dd review --url <주소> --id ${r.id}로 주소를 남기고, PO가 승인하면 4dd human approve --review ${r.id} --quote "<PO의 말>"로 옮깁니다. 일부만 따르면 4dd learn retire|keep <L…> --review ${r.id} --reason "<PO의 말>"`);
         return 0;
       }
       const r = buildReview(root);
@@ -369,6 +436,16 @@ function main(argv: string[]): number {
       const { pos, opt } = parseArgs(rest);
       const reviewId = str(opt.review);
       const quote = str(opt.quote) ?? pos.join(" ");
+      // 표본 카드의 답 (조각 5 6단계): --sample SM3 --answer keep|fix, 또는 버튼 글 「표본 SM3 RV7 · <글>」
+      if (reviewId && quote && (str(opt.sample) || /^\s*표본\s+SM\d+/.test(quote))) {
+        const answer = str(opt.answer);
+        if (answer && !["keep", "fix"].includes(answer)) {
+          err("--answer는 keep(그대로)이나 fix(고칠 점)입니다");
+          return 1;
+        }
+        out(answerSample(resolve(str(opt.root) ?? "."), reviewId, str(opt.sample) ?? null, quote, { ...speaker(opt), ...(answer ? { answer: answer as "keep" | "fix" } : {}) }));
+        return 0;
+      }
       if (!reviewId || !quote) {
         err('사용법: 4dd feedback --review <RV…> --quote "<말>" [--by po|stakeholder|script] [--who <이름>] [--on <카드 ID>] [--fill P3,P4] [--channel chat|terminal]');
         return 1;
@@ -441,7 +518,10 @@ function main(argv: string[]): number {
       const { opt } = parseArgs(rest);
       const root = resolve(str(opt.root) ?? ".");
       const nodes = loadNodes();
-      const r = writeReport(root, nodes, (events) => [renderSprintReport(root, events, nodes), renderReplayReport(events)].filter(Boolean).join("\n"));
+      // 조각 5 9단계: --compare <다른 프로젝트>면 두 프로젝트의 작업당 되돌림과 사람 개입을 견준 칸을 더한다
+      const other = str(opt.compare);
+      const compare = other ? renderProjectCompare(projectSide(resolve(other), nodes), projectSide(root, nodes)) : "";
+      const r = writeReport(root, nodes, (events) => [renderSprintReport(root, events, nodes), renderReplayReport(events), renderLearningReport(events, nodes), renderLearningFlow(root), renderSampleReport(events, nodes, loadConfig(root)), renderProfileReport(events, (t) => featureOfTask(root, t)), compare].filter(Boolean).join("\n"));
       const sprint = str(opt.sprint);
       if (sprint) {
         // 조각 4: 그 스프린트의 회고 패킷 (하네스가 원장으로 만듦, 회고 노드가 시작하기 전까지의 기록)
@@ -573,6 +653,60 @@ function main(argv: string[]): number {
       const { pos, opt } = parseArgs(rest);
       const n = nextIds(resolve(str(opt.root) ?? pos[0] ?? "."));
       out(opt.json ? JSON.stringify(n) : `다음 ID: R${n.R} · S${n.S} · T${n.T}`);
+      return 0;
+    }
+    if (cmd === "retro" && rest[0] === "again") {
+      // 조각 5 9단계: 끝난 마지막 스프린트의 회고(N44)를 지금 하네스로 다시 함 (개발자)
+      const { opt } = parseArgs(rest.slice(1));
+      const root = resolve(str(opt.root) ?? ".");
+      const nodes = loadNodes();
+      const { state: s } = loadState(root);
+      try {
+        out(retroAgain(root, readEvents(root).events, nodes, s, str(opt.sprint), (e) => appendEvent(root, nodes.version, e), str(opt.reason) ?? ""));
+        loadState(root);
+        return 0;
+      } catch (e) {
+        err((e as Error).message);
+        return 1;
+      }
+    }
+    if (cmd === "learn" && rest[0] === "list") {
+      const { opt } = parseArgs(rest.slice(1));
+      out(describeLearnings(resolve(str(opt.root) ?? ".")));
+      return 0;
+    }
+    if (cmd === "learn" && rest[0] === "trial") {
+      const { pos, opt } = parseArgs(rest.slice(1));
+      const root = resolve(str(opt.root) ?? ".");
+      const agent = str(opt.agent);
+      if (agent && agent !== "claude" && agent !== "codex") {
+        err(USAGE);
+        return 1;
+      }
+      const config = loadConfig(root);
+      const sprint = loadState(root).state.sprint;
+      const t = runTrials({
+        root,
+        config,
+        ids: pos.filter((x) => /^LC?\d+$/.test(x)),
+        sprint,
+        ...(agent ? { agent: agent as Agent } : {}),
+        ...(str(opt["max-usd"]) ? { maxUsd: Number(str(opt["max-usd"])) } : {}),
+        ...(str(opt["timeout-min"]) ? { timeoutMin: Number(str(opt["timeout-min"])) } : {}),
+        log: (l) => err(l),
+      });
+      out(t.text);
+      // 승격 차례 (조각 5 4단계): 나아진 줄은 승격 리뷰(L1), 퇴역·다시 시험은 사람에게 제안. 결과는 학습 항목에 (커밋은 다음 노드 커밋에 함께)
+      const p = runPromotion({ root, adapter: adapterFor((agent as Agent | undefined) ?? config.agent), sprint, log: (l) => err(l) });
+      out(p.text);
+      return t.code;
+    }
+    if (cmd === "learn" && (rest[0] === "retire" || rest[0] === "keep" || rest[0] === "common")) {
+      const { pos, opt } = parseArgs(rest.slice(1));
+      const root = resolve(str(opt.root) ?? ".");
+      const ids = pos.filter((x) => /^LC?\d+$/.test(x));
+      const reason = str(opt.reason) ?? str(opt.quote) ?? "";
+      out(decideLearnings(root, rest[0], ids, reason, { ...speaker(opt), ...(str(opt.review) ? { review: str(opt.review) } : {}) }));
       return 0;
     }
     if (cmd === "check") return check(rest[0], rest.slice(1));

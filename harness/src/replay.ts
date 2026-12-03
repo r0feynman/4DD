@@ -5,6 +5,7 @@
 // 돌리기: 4dd replay가 시험 프로젝트를 시작 커밋으로 임시 폴더에 꺼내고, 하네스 버전(커밋)마다 그 작업의 Stage 2를 사람 없이 돌린다.
 //       사람이 필요해지면 그 자리에서 멈추고 「멈춤」으로 센다. 결과는 원장의 replay 이벤트와 비교표(.4dd/replay/runs/RP1.md)로 남는다.
 // 흔들림: 같은 버전을 두 번 돌린 비교(base = candidate)가 지표마다 흔들림 폭을 정한다. 그보다 작은 차이는 나아짐·나빠짐으로 치지 않는다.
+// 조각 5: 같은 하네스 커밋에 넣는 승격된 주의점 목록(notes)만 다르게 두 번 돌려 학습 후보를 시험한다. 주의점까지 같아야 흔들림 재기다.
 
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -23,6 +24,7 @@ import { loadNodes, type NodeSet } from "./nodes.ts";
 import { featureOfTask, featurePath, featureWorkType, PLATFORMS, STORY_TYPES, type Platform } from "./plan.ts";
 import { ownCosts, taskMetrics } from "./report.ts";
 import { checkProject } from "./trace.ts";
+import { NOTES_ENV, notesHash, writeNotesFile, type Note } from "./notes.ts";
 
 export const REPLAY_DIR = `${DIR}/replay`;
 /** 비교표 (원장으로 다시 만들 수 있어 git에 올리지 않음) */
@@ -382,6 +384,8 @@ export interface RunnerArgs {
   task: string;
   agent?: Agent;
   timeoutMs: number;
+  /** 그 실행에 넘길 환경 (조각 5: 넣을 주의점 목록 FOURDD_NOTES) */
+  env?: Record<string, string>;
 }
 /** code: 0 끝·잠시 멈춤 · 3 사람 대기 · 1 오류 (4dd run과 같음) */
 export interface RunnerResult {
@@ -392,8 +396,9 @@ export interface RunnerResult {
 export type Runner = (a: RunnerArgs) => RunnerResult;
 
 /** 그 버전의 4dd run을 작업 하나만 돌린다 (--max-tasks 1). 작업을 끝내면 다음 작업을 고르기 전에 멈춘다 */
-export const spawnRunner: Runner = ({ version, root, agent, timeoutMs }) => {
-  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(VITEST|FOURDD_)/.test(k)));
+export const spawnRunner: Runner = ({ version, root, agent, timeoutMs, env: extra }) => {
+  // FOURDD_REPLAY: 다시 돌리는 실행에서는 회고 뒤 시험을 다시 부르지 않는다 (조각 5)
+  const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(VITEST|FOURDD_)/.test(k))), FOURDD_REPLAY: "1", ...(extra ?? {}) };
   const r = spawnSync(process.execPath, [join(version.dir, "src", "cli.ts"), "run", "--root", root, "--max-tasks", "1", ...(agent ? ["--agent", agent] : [])], {
     encoding: "utf8",
     timeout: timeoutMs,
@@ -465,6 +470,8 @@ export interface Comparison {
   unfinished: string[];
   /** 흔들림 폭을 가져온 비교 */
   noiseFrom: string | null;
+  /** 후보가 시험한 학습 항목 (조각 5: 같은 하네스 커밋에 주의점 한 줄을 더함) */
+  learning: string | null;
   verdict: "나빠짐" | "나아짐" | "차이 없음" | "끝까지 감" | "흔들림을 잼" | "다 돌지 못함";
   notes: string[];
 }
@@ -488,7 +495,14 @@ export function totalsOf(runs: ReplayEvent[]): Totals {
 }
 
 const metricOf = (t: Totals, k: MetricKey): number | null => (k === "rate" ? t.rate : t[k]);
-const taskKey = (rows: { task: string; platforms: string[] }[]) => rows.map((r) => `${r.task}:${[...r.platforms].sort().join("+")}`).sort().join(",");
+const rowKey = (r: { task: string; platforms: string[] }) => `${r.task}:${[...r.platforms].sort().join("+")}`;
+const taskKey = (rows: { task: string; platforms: string[] }[]) => rows.map(rowKey).sort().join(",");
+/** 같은 하네스 커밋, 같은 주의점으로 두 번 돌렸나 (흔들림 재기) */
+const isNoise = (runs: ReplayEvent[]) => {
+  const b = runs.find((r) => r.role === "base");
+  const c = runs.find((r) => r.role === "candidate");
+  return !!b && !!c && b.harness_commit === c.harness_commit && (b.notes ?? "") === (c.notes ?? "");
+};
 
 /** 원장의 replay 이벤트를 비교마다 묶는다 */
 export function comparisonsOf(events: LedgerEvent[]): Map<string, ReplayEvent[]> {
@@ -523,24 +537,28 @@ export function compareRuns(events: LedgerEvent[], id: string): Comparison | nul
   const first = runs[0];
   const base = runs.find((r) => r.role === "base")?.harness_commit ?? "";
   const candidate = runs.find((r) => r.role === "candidate")?.harness_commit ?? "";
-  const noise = !!base && base === candidate;
+  const baseNotes = runs.find((r) => r.role === "base")?.notes ?? "";
+  const learning = runs.find((r) => r.role === "candidate" && r.learning)?.learning ?? null;
+  const noise = !!base && isNoise(runs);
   const totals = { base: totalsOf(rows.flatMap((r) => (r.base ? [r.base] : []))), candidate: totalsOf(rows.flatMap((r) => (r.candidate ? [r.candidate] : []))) };
   const notes: string[] = [];
   const unfinished = rows.filter((r) => r.candidate && r.candidate.result !== "done").map((r) => r.task);
 
-  // 흔들림 폭: 이 비교보다 앞의 흔들림 재기
+  // 흔들림 폭: 이 비교보다 앞의 흔들림 재기. 이 비교의 작업을 모두 담은 흔들림 재기면 그 작업들로만 잰다 (조각 5: 후보마다 세트가 조금씩 다름).
+  // 주의점을 넣어 돌린 비교는 같은 주의점(기준)으로 잰 흔들림만 쓴다
   const order = [...all.keys()];
   const before = order.slice(0, order.indexOf(id));
   let noiseFrom: string | null = null;
   let bands: Partial<Record<MetricKey, number>> | null = null;
   if (!noise) {
+    const want = new Set(rows.map(rowKey));
     for (const nid of [...before].reverse()) {
       const nr = all.get(nid)!;
-      const nrows = rowsOf(nr);
-      const nb = nr.find((r) => r.role === "base")?.harness_commit;
-      const nc = nr.find((r) => r.role === "candidate")?.harness_commit;
-      if (!nb || nb !== nc || nr[0].set !== first.set || !complete(nrows)) continue;
-      if (taskKey(nrows) !== taskKey(rows)) {
+      const allRows = rowsOf(nr);
+      if (!isNoise(nr) || nr[0].set !== first.set || !complete(allRows)) continue;
+      if ((nr.find((r) => r.role === "base")?.notes ?? "") !== baseNotes) continue;
+      const nrows = allRows.filter((r) => want.has(rowKey(r)));
+      if (nrows.length !== want.size) {
         notes.push(`가장 가까운 흔들림 재기(${nid})는 작업이 달라 쓰지 않았습니다`);
         break;
       }
@@ -572,7 +590,7 @@ export function compareRuns(events: LedgerEvent[], id: string): Comparison | nul
   else if (judged.some((j) => j.verdict === "나아짐")) verdict = "나아짐";
   else verdict = "차이 없음";
   if (!noise && !bands && complete(rows)) notes.push("흔들림을 아직 재지 않아 지표 차이는 판정하지 않았습니다. 같은 세트를 --base와 --candidate에 같은 커밋으로 먼저 돌립니다");
-  return { id, set: first.set, base, candidate, noise, rows, totals, judged, unfinished, noiseFrom, verdict, notes };
+  return { id, set: first.set, base, candidate, noise, rows, totals, judged, unfinished, noiseFrom, learning, verdict, notes };
 }
 
 const fmt = (k: MetricKey | "done", v: number | null | undefined): string => {
@@ -590,8 +608,14 @@ export function renderComparison(c: Comparison): string {
   const lines = [
     `# 시험 세트 비교 ${c.id} (${c.set === "small" ? "작은 세트" : "큰 세트"})`,
     "",
-    `- 기준: 하네스 ${short(c.base)} · 후보: 하네스 ${short(c.candidate)}${c.noise ? " (같은 버전: 흔들림 재기)" : ""}`,
+    c.learning
+      ? c.learning.startsWith("LC")
+        ? // 공통 층 사본 (조각 5 5단계): 그 줄은 이미 기준에 있어 후보가 그 줄을 뺀 것이다 (9단계 실제 실행에서 「더함」으로 잘못 적혔음)
+          `- 기준: 하네스 ${short(c.base)}와 지금 주의점(공통 층 ${c.learning} 포함) · 후보: 같은 하네스에서 공통 층 줄 ${c.learning}을 뺌`
+        : `- 기준: 하네스 ${short(c.base)}와 지금 주의점 · 후보: 같은 하네스에 시험 중인 주의점 ${c.learning} 한 줄을 더함`
+      : `- 기준: 하네스 ${short(c.base)} · 후보: 하네스 ${short(c.candidate)}${c.noise ? " (같은 버전: 흔들림 재기)" : ""}`,
     `- 판정: **${c.verdict}**${c.unfinished.length ? ` (후보가 끝까지 가지 못한 작업: ${c.unfinished.join(", ")})` : ""}`,
+    ...(c.learning?.startsWith("LC") ? [`- 공통 층 줄 ${c.learning}로 읽으면 판정을 뒤집습니다: 후보(그 줄을 뺀 것)가 나빠졌으면 그 줄은 나아짐입니다`] : []),
     ...(c.noiseFrom ? [`- 흔들림 폭: ${c.noiseFrom}에서 잰 값 (이보다 작은 차이는 나아짐·나빠짐으로 치지 않음)`] : []),
     ...c.notes.map((n) => `- ${n}`),
     "",
@@ -623,7 +647,7 @@ export function renderReplayReport(events: LedgerEvent[]): string {
     const tb = c.totals.base;
     const tc = c.totals.candidate;
     lines.push(
-      `| ${id} | ${c.set === "small" ? "작은" : "큰"} | ${short(c.base)} → ${short(c.candidate)} | ${c.rows.length} | ${tb.done} → ${tc.done} | ${arrow(fmt("rate", tb.rate), fmt("rate", tc.rate))} | ${arrow(String(tb.backtracks), String(tc.backtracks))} | ${arrow(fmt("tokens", tb.tokens), fmt("tokens", tc.tokens))} | ${arrow(fmt("minutes", tb.minutes), fmt("minutes", tc.minutes))} | ${c.verdict} |`,
+      `| ${id} | ${c.set === "small" ? "작은" : "큰"} | ${c.learning ? `${short(c.base)} + ${c.learning}` : `${short(c.base)} → ${short(c.candidate)}`} | ${c.rows.length} | ${tb.done} → ${tc.done} | ${arrow(fmt("rate", tb.rate), fmt("rate", tc.rate))} | ${arrow(String(tb.backtracks), String(tc.backtracks))} | ${arrow(fmt("tokens", tb.tokens), fmt("tokens", tc.tokens))} | ${arrow(fmt("minutes", tb.minutes), fmt("minutes", tc.minutes))} | ${c.verdict} |`,
     );
   }
   lines.push("", "- 흔들림 재기(같은 버전 두 번)보다 작은 차이는 나아짐·나빠짐으로 치지 않습니다. 후보가 한 작업이라도 끝까지 가지 못하면 나빠짐입니다.", "");
@@ -644,6 +668,10 @@ export interface ReplayOptions {
   keep?: boolean;
   /** 기준 버전의 결과가 같은 세트·작업으로 앞 비교에 있으면 다시 돌리지 않고 씀 */
   reuseBase?: boolean;
+  /** 역할마다 넣을 승격된 주의점 (조각 5). 없으면 주의점 없이 돎 */
+  notes?: { base: Note[]; candidate: Note[] };
+  /** 후보가 시험하는 학습 항목 (조각 5) */
+  learning?: string;
   /** 시험: 버전 꺼내기, 돌리기, 설치를 바꿔 끼움 */
   versions?: { base: HarnessVersion; candidate: HarnessVersion };
   runner?: Runner;
@@ -702,7 +730,18 @@ export function runReplay(opts: ReplayOptions): ReplayOutcome {
       if (e instanceof ReplayError) return fail(e.code, e.message);
       throw e;
     }
-    const noise = versions.base.sha === versions.candidate.sha;
+    const noteHash = { base: notesHash(opts.notes?.base), candidate: notesHash(opts.notes?.candidate) };
+    const noise = versions.base.sha === versions.candidate.sha && noteHash.base === noteHash.candidate;
+    // 역할마다 넣을 주의점 목록 파일 (다시 돌리는 실행의 4dd context가 읽음)
+    const noteEnv: Record<"base" | "candidate", Record<string, string>> = { base: {}, candidate: {} };
+    for (const role of ["base", "candidate"] as const) {
+      // 목록이 비어도 파일을 넘긴다: 넘기지 않으면 꺼낸 프로젝트의 승격된 주의점(두 층)이 들어가 기준이 달라진다 (조각 5 4단계)
+      const list = opts.notes?.[role];
+      if (!list) continue;
+      const file = join(work, `notes-${role}.yaml`);
+      writeNotesFile(file, list);
+      noteEnv[role] = { [NOTES_ENV]: file };
+    }
     const before = readEvents(root).events;
 
     // 큰 세트는 작은 세트를 통과한 후보만 (명세)
@@ -714,12 +753,21 @@ export function runReplay(opts: ReplayOptions): ReplayOutcome {
     const compare = nextId(before, "RP");
     const timeoutMs = (opts.timeoutMin ?? 120) * 60_000;
     const runner = opts.runner ?? spawnRunner;
-    log(`${compare}: ${opts.set === "small" ? "작은" : "큰"} 세트 ${items.map((i) => i.entry.task).join(", ")}를 하네스 ${short(versions.base.sha)}(기준)와 ${short(versions.candidate.sha)}(후보)로 돌립니다${noise ? " (같은 버전: 흔들림 재기)" : ""}`);
+    log(
+      opts.learning
+        ? `${compare}: 작은 세트 ${items.map((i) => i.entry.task).join(", ")}를 하네스 ${short(versions.base.sha)}에 지금 주의점(기준)과 주의점 ${opts.learning}을 더한 것(후보)으로 돌립니다`
+        : `${compare}: ${opts.set === "small" ? "작은" : "큰"} 세트 ${items.map((i) => i.entry.task).join(", ")}를 하네스 ${short(versions.base.sha)}(기준)와 ${short(versions.candidate.sha)}(후보)로 돌립니다${noise ? " (같은 버전: 흔들림 재기)" : ""}`,
+    );
 
     // 기준 결과 다시 쓰기: 같은 세트·작업·플랫폼으로 기준 버전이 돈 가장 최근 결과
     const reuse = (task: string, platforms: string[]): ReplayEvent | undefined =>
       opts.reuseBase && !noise
-        ? before.filter((e): e is ReplayEvent => e.type === "replay" && e.harness_commit === versions.base.sha && e.task === task && e.set === opts.set && [...e.platforms].sort().join() === [...platforms].sort().join()).at(-1)
+        ? before
+            .filter(
+              (e): e is ReplayEvent =>
+                e.type === "replay" && e.harness_commit === versions.base.sha && (e.notes ?? "") === (noteHash.base ?? "") && !e.learning && e.task === task && e.set === opts.set && [...e.platforms].sort().join() === [...platforms].sort().join(),
+            )
+            .at(-1)
         : undefined;
 
     for (const role of ["base", "candidate"] as const) {
@@ -728,7 +776,7 @@ export function runReplay(opts: ReplayOptions): ReplayOutcome {
         const task = item.entry.task;
         const old = role === "base" ? reuse(task, item.platforms) : undefined;
         if (old) {
-          const { ts: _ts, schema_version: _v, harness: _h, ...rest } = old;
+          const { ts: _ts, schema_version: _v, harness: _h, learning: _l, ...rest } = old;
           appendEvent(root, H, { ...rest, compare, role, from: old.compare });
           log(`${compare} ${role === "base" ? "기준" : "후보"} ${task}: ${old.compare}의 결과를 다시 씀`);
           continue;
@@ -741,7 +789,7 @@ export function runReplay(opts: ReplayOptions): ReplayOutcome {
           throw e;
         }
         const t0 = Date.now();
-        const r = runner({ version, root: prepared.root, task, ...(opts.agent ? { agent: opts.agent } : {}), timeoutMs });
+        const r = runner({ version, root: prepared.root, task, ...(opts.agent ? { agent: opts.agent } : {}), timeoutMs, env: noteEnv[role] });
         const m = measureRun(prepared.root, prepared.startEvents, nodes, task, r);
         appendEvent(root, H, {
           type: "replay",
@@ -760,6 +808,8 @@ export function runReplay(opts: ReplayOptions): ReplayOutcome {
           minutes: m.minutes,
           stopped: m.stopped,
           ...(opts.agent ? { agent: opts.agent } : {}),
+          ...(noteHash[role] ? { notes: noteHash[role] } : {}),
+          ...(role === "candidate" && opts.learning ? { learning: opts.learning } : {}),
         });
         const wall = round((Date.now() - t0) / 60_000, 1);
         log(`${compare} ${role === "base" ? "기준" : "후보"} ${task}: ${m.result === "done" ? "끝까지 감" : m.result === "stopped" ? `멈춤${r.timedOut ? " (시간 초과)" : ""}` : "오류"} · 첫 통과 ${m.first_pass}/${m.decisions} · 되돌림 ${m.backtracks} · ${fmt("tokens", m.tokens)} 토큰 · ${wall}분${m.result !== "done" && r.output ? `\n  ${r.output.split("\n").slice(-3).join("\n  ")}` : ""}`);

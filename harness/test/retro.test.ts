@@ -113,9 +113,13 @@ describe("회고와 서비스 완성 (조각 4 6단계)", () => {
     expect(r.reason, r.message).toBe("wait_human");
     recordFeedback(root, buildReview(root, ENV).id, "좋아요", SCRIPT, ENV);
     const lines: string[] = [];
-    r = runLoop({ root, adapter: agent, log: (l) => lines.push(l) });
+    // 회고 뒤 학습 후보 시험을 켠다 (조각 5 3단계). 이 시험 프로젝트에는 쌓인 작업이 없어 시험하지 못하고 미룬다
+    r = runLoop({ root, adapter: agent, log: (l) => lines.push(l), trials: {} });
     expect(r.reason, r.message).toBe("done");
     expect(ends("SP1")).toEqual(["N31:pass", "N32:pass", "N33:wait", "N33:pass", "N41:fail", "N41:pass", "N42:pass", "N43:pass", "N44:pass"]);
+    expect(lines).toContain("N44 학습 후보를 시험합니다: L1 (시험 세트, 다음 스프린트는 기다림)");
+    expect(lines.some((l) => l.includes("L1: 미룸 (시험 세트가 비었음)"))).toBe(true);
+    expect(git(root, ["log", "-1", "--format=%s", "--grep", "학습 후보 시험"])).toContain("N44: 학습 후보 시험");
     // 첫 N41은 근거 없는 줄이라 관문이 막고, 다시 할 때 지난 관문 결과를 받는다
     const fail = readEvents(root).events.find((e) => e.type === "node_end" && e.node === "N41" && e.result === "fail");
     expect(readFileSync(join(root, `.4dd/gates/${fail?.type === "node_end" ? fail.id : ""}.summary.md`), "utf8")).toContain("근거 ID(NR, GR, HR, HU, FB, RV, PK)가 없습니다");
@@ -133,9 +137,12 @@ describe("회고와 서비스 완성 (조각 4 6단계)", () => {
     const packet = readFileSync(join(root, ".4dd/sprint/SP1/retro-packet.md"), "utf8");
     expect(packet).not.toMatch(/N41 /);
     expect(packet).toContain("- 첫 스프린트라 지난 후보가 없습니다");
-    // 개선 항목은 하네스가 후보로만 더함
+    // 개선 항목은 하네스가 후보로 더하고, 회고가 규칙으로 쓴 지시문 줄이라 시험 중으로 받는다 (조각 5 2단계)
     const learnings = parse(readFileSync(join(root, ".4dd/learnings.yaml"), "utf8"));
-    expect(learnings).toEqual([expect.objectContaining({ id: "L1", scope: "project", kind: "instruction", metric: "first_pass_rate", status: "candidate", sprint: "SP1", change: "N32 지시문: 시연 결과를 요구사항마다 먼저 표로 정리한다" })]);
+    expect(learnings).toEqual([
+      expect.objectContaining({ id: "L1", scope: "project", kind: "instruction", metric: "first_pass_rate", status: "trial", triage: "rule", node: "N32", line: "시연 결과를 요구사항마다 먼저 표로 정리한다", sprint: "SP1", change: "N32 지시문: 시연 결과를 요구사항마다 먼저 표로 정리한다" }),
+    ]);
+    expect(readEvents(root).events.some((e) => e.type === "learning" && e.id === "L1" && e.action === "triage" && e.verdict === "rule" && e.node === "N32")).toBe(true);
     expect(lines).toContain("N44 개선 항목을 학습 후보로 더했습니다: L1 (.4dd/learnings.yaml)");
     // 개발 세션은 학습 후보를 읽지 않는다
     expect(agent.calls.some((c) => c.prompt.includes("시연 결과를 요구사항마다 먼저 표로 정리한다") && !/^N4/.test(c.node))).toBe(false);

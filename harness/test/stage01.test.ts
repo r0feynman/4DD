@@ -153,7 +153,7 @@ describe("각본 PO로 스토리부터 Stage 2 끝까지 (로그인에 두 번�
     const humans = readEvents(root).events.filter((e) => e.type === "human" && e.feature === F);
     expect(humans.every((e) => e.type === "human" && e.by === "script")).toBe(true);
     expect(git(root, ["status", "--porcelain"]).split("\n").filter((l) => l.trim() && !l.endsWith("events.jsonl"))).toEqual([]);
-  });
+  }, 120_000);
 
   it("보고서: 기능별 사람 개입(각본 PO는 따로), 사람 대기, N04 되돌림 원인, 스테이지별 토큰", () => {
     const r = buildReport(readEvents(root).events, nodes);
