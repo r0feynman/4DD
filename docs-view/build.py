@@ -506,8 +506,8 @@ def page_workflow(ctx):
         target = r["돌아가는 곳"].strip()
         n = ctx["by_id"].get(target)
         color = n["method"] if n else "human"
-        human = r["승인"].strip() == "사람"
-        approve = '<span class="badge c-human">사람 승인</span>' if human else '<span class="badge c-plain">에이전트</span>'
+        who = r["승인"].strip()
+        approve = '<span class="badge c-human">사람 승인</span>' if who == "사람" else '<span class="badge c-plain">리뷰 세션 확인</span>' if who == "리뷰 세션" else '<span class="badge c-plain">에이전트</span>'
         causes.append(
             f'<div class="cause c-{color}">{inline(r["실패 원인"])}<b>{inline(r["뜻"])}</b>'
             f'<span class="ex">예: {inline(r["예 (로그인)"])}</span>'
@@ -1862,7 +1862,7 @@ def slice5_counts():
     """첫 페이지 카드: 조각 5가 명세 단계면 제안 수, 구현 중이면 끝낸 단계 수."""
     sd = read("docs/harness-slice5.md")
     rows = first_table(sd, "## 정한 것")
-    props = sum(1 for r in rows if "(20" not in r["항목"])
+    props = sum(1 for r in rows if not re.search(r"20[0-9]{2}-[0-9]{2}-[0-9]{2}", r["항목"]))
     steps = len(first_table(sd, "## 구현 순서"))
     done = len(steps_done(sd))
     if props:
@@ -1886,10 +1886,10 @@ def page_slice5(ctx):
     lead = slice_intro(sd, "조각 5")
     rows = first_table(sd, "## 정한 것")
     def is_owner(r):
-        return "(20" in r["항목"]
+        return bool(re.search(r"20[0-9]{2}-[0-9]{2}-[0-9]{2}", r["항목"]))
     decided = "".join(
         f'<div class="card top {"c-human" if is_owner(r) else "c-plain prop"}"><span class="k">{"오너 결정" if is_owner(r) else "제안 · 승인 전"}{" · 새 용어" if "새 용어" in r["항목"] else ""}</span>'
-        f'<span class="t">{inline(re.sub(r" [(](20[0-9-]+|새 용어)[)]$", "", r["항목"]))}</span><span class="d">{chipify(ctx, r["결정"])}</span>'
+        f'<span class="t">{inline(re.sub(r" [(](?:새 용어, )?(20[0-9-]+|새 용어)[)]$", "", r["항목"]))}</span><span class="d">{chipify(ctx, r["결정"])}</span>'
         + (f'<span class="d"><b>이유</b> · {chipify(ctx, r["이유"])}</span>' if r.get("이유", "").strip() not in ("", "—") else "")
         + (f'<span class="d"><b>다른 안</b> · {chipify(ctx, r["다른 안"])}</span>' if r.get("다른 안", "").strip() not in ("", "—") else "")
         + "</div>"
