@@ -303,6 +303,10 @@ export const EventSchema = z.discriminatedUnion("type", [
     stopped: z.number().int().min(0),
     agent: z.enum(["claude", "codex"]).optional(),
     from: Id("RP").optional(),
+    /** 이 실행에 넣은 승격된 주의점 목록의 해시 (조각 5: 같은 하네스 커밋에 줄 하나만 더한 후보와 견줄 때). 없으면 주의점 없이 돎 */
+    notes: z.string().regex(/^[0-9a-f]{8,}$/).optional(),
+    /** 후보가 시험한 학습 항목 (조각 5, 후보 역할에만) */
+    learning: Id("L").optional(),
   }),
   /**
    * 학습 항목의 상태가 바뀜 (조각 5, 명세 「원장 이벤트」). 항목의 글은 .4dd/learnings.yaml에 있고 원장에는 ID와 판정만.

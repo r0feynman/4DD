@@ -21,7 +21,8 @@ import { decideNext, firstReviewNode, productTurn, sprintPlanning, sprintTag } f
 import { demoLivePlatforms, runDemoNode, runFeedbackNode, runSideNode, runVerifyNode, type Stage3Outcome } from "./stage3.ts";
 import { poAnswered } from "./feedback.ts";
 import { completionLeft, writeRetroPacket } from "./retro.ts";
-import { applyRetroLearnings } from "./learn.ts";
+import { applyRetroLearnings, runTrials, trialQueue, TRIAL_WORD, type TrialOptions } from "./learn.ts";
+import { readLearnings } from "./retro.ts";
 import { readProduct } from "./product.ts";
 import { recordReplayTask } from "./replay.ts";
 import { loadState, type State } from "./state.ts";
@@ -39,6 +40,11 @@ export interface RunOptions {
   maxSteps?: number;
   /** 노드마다 한 줄씩 알린다 */
   log?: (line: string) => void;
+  /**
+   * 회고(N44) 뒤 학습 후보 시험 (조각 5). 4dd run(CLI)이 켠다. 시험은 하네스 버전·러너·설치를 바꿔 끼울 수 있다.
+   * 없으면 시험하지 않는다 (지휘 루프 시험, 다시 돌리는 실행)
+   */
+  trials?: Pick<TrialOptions, "version" | "runner" | "install" | "timeoutMin">;
 }
 
 export interface RunOutcome {
@@ -496,6 +502,18 @@ export function runLoop(opts: RunOptions): RunOutcome {
       // 커밋이 막히면(pre-commit이 잠금 위반을 찾음) 하네스가 모르는 변경이 섞인 것이다. 멈추고 사람에게 알린다.
       const sha = attempt(() => commitNode(root, nodes, nodeId, task, runId, node.name, config, nodeFeature));
       if (sha instanceof Error) return finish("stopped", `${nodeId} 커밋이 막혔습니다: ${sha.message}`);
+      // 회고(N44) 뒤 학습 후보 시험 (조각 5): 시험 중인 줄을 시험 세트로 견준다. 시험하는 동안 다음 스프린트는 기다린다
+      if (!task && state.sprint && opts.trials && node.gate?.checks?.includes("triage_complete") && trialQueue(readLearnings(root)).length) {
+        log(`${nodeId} 학습 후보를 시험합니다: ${trialQueue(readLearnings(root)).slice(0, config.learn?.max_candidates ?? 2).map((l) => l.id).join(", ")} (시험 세트, 다음 스프린트는 기다림)`);
+        const t = attempt(() => runTrials({ root, config, sprint: state.sprint, agent, ...opts.trials, log }));
+        if (t instanceof Error) log(`${nodeId} 학습 후보 시험이 멈췄습니다: ${t.message}. 4dd learn trial로 다시 할 수 있습니다`);
+        else {
+          log(`${nodeId} ${t.text.split("\n").join(" · ")}`);
+          const done = t.results.filter((x) => x.verdict).map((x) => `${x.id} ${TRIAL_WORD[x.verdict!]}`);
+          const c2 = attempt(() => commitNode(root, nodes, nodeId, null, runId, `학습 후보 시험${done.length ? `: ${done.join(", ")}` : ""}`, config, null));
+          if (c2 instanceof Error) return finish("stopped", `${nodeId} 시험 결과 커밋이 막혔습니다: ${c2.message}`);
+        }
+      }
       continue;
     }
     // 실패: 실행 환경 문제면 사람, 아니면 횟수 제한을 본다. 리뷰 세션의 사람 원인(arch_wrong)은 runReviewNode가 이미 기다리게 했다.

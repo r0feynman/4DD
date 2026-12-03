@@ -7,9 +7,17 @@
 //        통과하면 하네스가 학습 항목에 적는다: 규칙인 지시문 후보는 시험 중(trial), 스펙에 둘 것·한 번뿐은 퇴역(retired).
 //        회고의 개선 항목은 회고 세션이 규칙으로 쓴 것이라 하네스가 규칙으로 받는다(지시문이면 「<노드> 지시문: <한 줄>」에서 노드와 줄).
 //        관문·훅·노드·스킬을 바꾸자는 규칙과 「올림」 표시는 하네스 변경 칸으로 간다(자동으로 시험·승격하지 않음).
+// 3단계: 시험. 시험 중인 줄마다 같은 하네스 커밋으로 「지금 주의점」(기준)과 「지금 주의점 + 그 줄」(후보)을 시험 세트로 견준다.
+//        세트는 작은 세트에 그 후보의 근거 작업(되돌림·멈춤·사람 개입이 있었던 작업)을 더한 것이고, Android 대신 웹과 백엔드로만 돈다.
+//        같은 세트로 흔들림을 먼저 재고(한 번에 모든 후보의 세트를 담아), 그보다 크게 나아진 것만 「나아짐」이다.
+//        N44 뒤 하네스가 사람 없이 부르고(스프린트마다 후보 둘까지, 표시 가격 상한 안), 개발자도 4dd learn trial로 부를 수 있다.
 
-import { appendEvent, type LedgerEvent } from "./ledger.ts";
-import type { NodeSet } from "./nodes.ts";
+import type { Agent } from "./adapters.ts";
+import type { Config } from "./config.ts";
+import { appendEvent, readEvents, type LedgerEvent } from "./ledger.ts";
+import { loadNodes, type NodeSet } from "./nodes.ts";
+import { notesHash as notesHashImpl, type Note } from "./notes.ts";
+import { checkEntry, compareRuns, comparisonsOf, harnessCommit, pickSet, readReplayEntries, runReplay, type HarnessVersion, type ReplayEntry, type Runner, type SetItem } from "./replay.ts";
 import { listItems } from "./plan.ts";
 import { compareVersions } from "./version.ts";
 import { taskMetrics, ownCosts } from "./report.ts";
@@ -356,3 +364,212 @@ export function renderLearningFlow(root: string): string {
   L.push("", "### 하네스 변경 (관문·훅·노드·스킬, 올림: 개발자가 고치고 시험 세트로 견줌)", ...(change.length ? change.map((l) => `- ${l.id} [${l.kind}]${l.escalate ? " 올림" : ""} ${l.change.replace(/\s+/g, " ").slice(0, 160)} · 근거: ${l.evidence.join(", ")}`) : ["- 없음"]), "");
   return L.join("\n");
 }
+
+// ---------------------------------------------------------------- 시험 (3단계)
+
+const TRIAL_VERDICT: Record<string, "better" | "same" | "worse" | "incomplete"> = { 나아짐: "better", "차이 없음": "same", 나빠짐: "worse" };
+export const TRIAL_WORD = { better: "나아짐", same: "차이 없음", worse: "나빠짐", incomplete: "다 돌지 못함" } as const;
+
+/** 학습 항목을 주의점으로 */
+export const toNote = (l: Learning): Note => ({ id: l.id, node: l.node!, line: l.line!, layer: l.scope === "common" ? "common" : "project" });
+
+/** 시험을 기다리는 줄: 시험 중이고 아직 시험하지 않았으며 노드와 줄이 있음. 오래된 것부터 */
+export function trialQueue(list: Learning[]): Learning[] {
+  return list.filter((l) => l.status === "trial" && !l.trial && l.node && l.line).sort((a, b) => Number(a.id.slice(1)) - Number(b.id.slice(1)));
+}
+
+/** 근거 ID(NR, GR, HU, HR)가 가리키는 작업 */
+export function evidenceTasks(events: LedgerEvent[], evidence: string[]): string[] {
+  const want = new Set(evidence);
+  const runTask = new Map<string, string>();
+  for (const e of events) if ((e.type === "node_start" || e.type === "node_end") && e.task) runTask.set(e.id, e.task);
+  const out = new Set<string>();
+  for (const e of events) {
+    if ((e.type === "node_start" || e.type === "node_end") && want.has(e.id) && e.task) out.add(e.task);
+    if (e.type === "gate_run" && want.has(e.id) && (e.task ?? runTask.get(e.run))) out.add((e.task ?? runTask.get(e.run))!);
+    if (e.type === "human" && want.has(e.id) && e.task) out.add(e.task);
+    if (e.type === "hook_run" && want.has(e.id) && e.run && runTask.get(e.run)) out.add(runTask.get(e.run)!);
+  }
+  return [...out].sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)));
+}
+
+/** 근거 작업 가운데 시험 세트에 넣을 것: 쌓여 있고, 다시 돌릴 수 있고, 처음 실행에 되돌림·멈춤·사람 개입이 있었고, 웹이나 백엔드로 돌 수 있음 */
+function evidenceItems(root: string, entries: ReplayEntry[], events: LedgerEvent[], l: Learning, notes: string[]): SetItem[] {
+  const out: SetItem[] = [];
+  for (const t of evidenceTasks(events, l.evidence)) {
+    const e = entries.find((x) => x.task === t);
+    if (!e) {
+      notes.push(`${l.id}의 근거 작업 ${t}는 시험 세트에 쌓이지 않아 넣지 못했습니다`);
+      continue;
+    }
+    const f = e.first_run;
+    if (!f.backtracks && !f.stopped && !(f.humans ?? 0)) continue;
+    const bad = checkEntry(root, e);
+    if (bad) {
+      notes.push(`${l.id}의 근거 작업 ${t}를 넣지 못했습니다: ${bad}`);
+      continue;
+    }
+    if (e.type !== "backend" && !e.platforms.includes("web")) {
+      notes.push(`${l.id}의 근거 작업 ${t}는 웹으로 돌릴 수 없는 화면 작업이라 넣지 못했습니다`);
+      continue;
+    }
+    out.push({ entry: e, platforms: e.type === "backend" ? [] : ["web"] });
+  }
+  return out;
+}
+
+export interface TrialOptions {
+  root: string;
+  config: Config;
+  /** 시험할 줄 (4dd learn trial L5). 없으면 기다리는 줄을 오래된 것부터 maxCandidates개 */
+  ids?: string[];
+  sprint?: string | null;
+  agent?: Agent;
+  maxCandidates?: number;
+  maxUsd?: number;
+  timeoutMin?: number;
+  /** 시험: 하네스 버전, 러너, 설치를 바꿔 끼움 */
+  version?: HarnessVersion;
+  runner?: Runner;
+  install?: (root: string) => void;
+  log?: (line: string) => void;
+}
+
+export interface TrialResult {
+  id: string;
+  compare?: string;
+  verdict?: "better" | "same" | "worse" | "incomplete";
+  /** 시험하지 못하고 넘김 (비용 상한, 세트 없음) */
+  deferred?: string;
+}
+
+export interface TrialOutcome {
+  /** 0 시험함(또는 할 것이 없음) · 1 나빠진 후보가 있음 · 2 환경 (세트를 못 꺼냄, 하네스 커밋을 모름) */
+  code: 0 | 1 | 2;
+  results: TrialResult[];
+  noise: string | null;
+  usd: number;
+  text: string;
+}
+
+/** 이 비교들의 표시 가격 합 (다시 쓴 결과는 빼고) */
+const spentOn = (events: LedgerEvent[], compares: Set<string>) =>
+  events.reduce((n, e) => n + (e.type === "replay" && compares.has(e.compare) && !e.from ? (e.cost_usd ?? 0) : 0), 0);
+
+/**
+ * 시험 중인 줄을 시험 세트로 견준다 (조각 5 3단계). 기준은 지금 승격된 주의점, 후보는 거기에 그 줄 하나를 더한 것 (같은 하네스 커밋).
+ * 흔들림은 모든 후보의 세트를 담은 세트로 한 번 잰다 (같은 하네스 커밋·같은 주의점으로 잰 것이 이미 있으면 다시 씀).
+ * 결과는 학습 항목의 trial과 원장의 learning(trial)에 남는다. 승격은 4단계
+ */
+export function runTrials(opts: TrialOptions): TrialOutcome {
+  const { root, config } = opts;
+  const log = opts.log ?? (() => {});
+  const H = loadNodes().version;
+  const agent = opts.agent ?? config.agent;
+  const list = readLearnings(root);
+  const learn = config.learn ?? { max_candidates: 2, max_usd: 30, budget_lines: 5, budget_chars: 600 };
+  const maxCandidates = opts.maxCandidates ?? learn.max_candidates;
+  const maxUsd = opts.maxUsd ?? learn.max_usd;
+  const results: TrialResult[] = [];
+  const notes: string[] = [];
+  const out = (code: TrialOutcome["code"], noise: string | null, usd: number, head: string): TrialOutcome => ({
+    code,
+    results,
+    noise,
+    usd,
+    text: [head, ...results.map((r) => `- ${r.id}: ${r.verdict ? `${TRIAL_WORD[r.verdict]} (${r.compare})` : `미룸 (${r.deferred})`}`), ...notes.map((n) => `- ${n}`)].join("\n"),
+  });
+
+  let queue: Learning[];
+  if (opts.ids?.length) {
+    queue = [];
+    for (const id of opts.ids) {
+      const l = list.find((x) => x.id === id);
+      if (!l) notes.push(`${id}는 학습 항목에 없습니다`);
+      else if (l.status !== "trial" || !l.node || !l.line) notes.push(`${id}는 시험 중인 지시문 줄이 아닙니다 (${l.status}${l.triage ? `, ${TRIAGE_WORD[l.triage]}` : ""})`);
+      else queue.push(l);
+    }
+  } else queue = trialQueue(list).slice(0, maxCandidates);
+  if (!queue.length) return out(0, null, 0, "시험할 줄이 없습니다");
+
+  const sha = opts.version?.sha ?? harnessCommit().sha;
+  if (!sha) return out(2, null, 0, "하네스 커밋을 알 수 없어 시험하지 못했습니다 (하네스가 git 저장소 밖에 있음)");
+  if (!opts.version && harnessCommit().dirty) notes.push("하네스에 커밋하지 않은 변경이 있습니다. 시험은 마지막 커밋으로 돕니다");
+  const versions = opts.version ? { base: opts.version, candidate: opts.version } : undefined;
+
+  const events = readEvents(root).events;
+  const { entries, notes: readNotes } = readReplayEntries(root);
+  notes.push(...readNotes);
+  const ok = entries.filter((e) => !checkEntry(root, e));
+  const small = pickSet(ok, "small");
+  notes.push(...small.notes);
+  const sets = new Map<string, SetItem[]>();
+  for (const l of queue) {
+    const ev = evidenceItems(root, ok, events, l, notes);
+    const items = [...small.items];
+    for (const it of ev) if (!items.some((x) => x.entry.task === it.entry.task)) items.push(it);
+    sets.set(l.id, items);
+  }
+  const union: SetItem[] = [];
+  for (const items of sets.values()) for (const it of items) if (!union.some((x) => x.entry.task === it.entry.task)) union.push(it);
+  if (!union.length) {
+    for (const l of queue) results.push({ id: l.id, deferred: "시험 세트가 비었음" });
+    return out(2, null, 0, "시험 세트에 다시 돌릴 작업이 없습니다 (작업을 끝낼 때마다 쌓입니다)");
+  }
+  const tasksOf = (items: SetItem[]) => items.map((i) => i.entry.task).sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)));
+  const base: Note[] = list.filter((l) => l.status === "promoted" && l.node && l.line).map(toNote);
+  const common = { root, set: "small" as const, base: sha, candidate: sha, ...(opts.agent ? { agent: opts.agent } : {}), ...(opts.timeoutMin ? { timeoutMin: opts.timeoutMin } : {}), ...(versions ? { versions } : {}), ...(opts.runner ? { runner: opts.runner } : {}), ...(opts.install ? { install: opts.install } : {}), log };
+  const round = new Set<string>();
+
+  // 1. 흔들림: 모든 후보의 세트를 담은 세트를 같은 하네스·같은 주의점으로 두 번
+  const baseHashTasks = new Set(union.map((i) => `${i.entry.task}:${i.platforms.join("+")}`));
+  const prior = [...comparisonsOf(events).keys()]
+    .map((id) => compareRuns(events, id)!)
+    .filter((c) => c.noise && c.set === "small" && c.base === sha && c.rows.every((r) => r.base && r.candidate))
+    .filter((c) => {
+      const keys = new Set(c.rows.map((r) => `${r.task}:${[...r.platforms].sort().join("+")}`));
+      const runs = events.filter((e): e is Extract<LedgerEvent, { type: "replay" }> => e.type === "replay" && e.compare === c.id && e.role === "base");
+      return [...baseHashTasks].every((k) => keys.has(k)) && runs.every((r) => (r.notes ?? "") === (notesHashOf(base) ?? ""));
+    })
+    .at(-1);
+  let noise = prior?.id ?? null;
+  if (noise) log(`흔들림은 ${noise}에서 잰 것을 씁니다 (같은 하네스·같은 주의점)`);
+  else {
+    const r = runReplay({ ...common, tasks: tasksOf(union), notes: { base, candidate: base } });
+    if (!r.compare) return out(r.code === 1 ? 1 : 2, null, 0, `흔들림을 재지 못했습니다: ${r.text.split("\n")[0]}`);
+    noise = r.compare;
+    round.add(r.compare);
+  }
+
+  // 2. 후보마다: 기준은 흔들림 재기의 결과를 다시 쓰고 후보만 돌린다
+  let worse = false;
+  for (const l of queue) {
+    const spent = spentOn(readEvents(root).events, round);
+    // Codex는 표시 가격이 없어 후보 수로만 막는다
+    if (agent !== "codex" && spent >= maxUsd) {
+      results.push({ id: l.id, deferred: `표시 가격 상한 $${maxUsd}에 닿음 ($${Math.round(spent * 100) / 100})` });
+      appendEvent(root, H, { type: "learning", id: l.id, action: "trial", node: l.node!, reason: "cost", ...(opts.sprint ? { sprint: opts.sprint } : {}) });
+      continue;
+    }
+    const r = runReplay({ ...common, tasks: tasksOf(sets.get(l.id)!), notes: { base, candidate: [...base, toNote(l)] }, learning: l.id, reuseBase: true });
+    if (!r.compare) {
+      results.push({ id: l.id, deferred: r.text.split("\n")[0] });
+      continue;
+    }
+    round.add(r.compare);
+    const c = compareRuns(readEvents(root).events, r.compare)!;
+    const verdict = TRIAL_VERDICT[c.verdict] ?? "incomplete";
+    if (verdict === "worse") worse = true;
+    results.push({ id: l.id, compare: r.compare, verdict });
+    const now = readLearnings(root);
+    const item = now.find((x) => x.id === l.id)!;
+    const usd = Math.round(spentOn(readEvents(root).events, new Set([r.compare])) * 1000) / 1000;
+    item.trial = { compare: r.compare, verdict, noise: noise!, ...(opts.sprint ? { sprint: opts.sprint } : {}), usd };
+    writeLearnings(root, now);
+    appendEvent(root, H, { type: "learning", id: l.id, action: "trial", node: l.node!, compare: r.compare, verdict, ...(opts.sprint ? { sprint: opts.sprint } : {}) });
+  }
+  const usd = Math.round(spentOn(readEvents(root).events, round) * 100) / 100;
+  return out(worse ? 1 : 0, noise, usd, `학습 후보 시험 (흔들림 ${noise}, 표시 가격 $${usd}):`);
+}
+
+const notesHashOf = (notes: Note[]) => (notes.length ? notesHashImpl(notes) : undefined);

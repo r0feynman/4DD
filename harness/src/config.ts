@@ -56,6 +56,18 @@ const ConfigSchema = z.strictObject({
    * 다른 사람의 글은 의견(N00·N04·N15·N44)이나 이해관계자 피드백(N33)으로만 남는다
    */
   po: z.strictObject({ name: z.string().min(1) }).optional(),
+  /**
+   * 학습 승격 (조각 5). 사람이 정하는 기준값이라 잠긴 설정에 둔다. max_candidates: 회고 뒤 스프린트마다 시험할 후보 수,
+   * max_usd: 그 시험의 표시 가격 상한 (Codex는 표시 가격이 없어 후보 수로만 막음), budget_lines·budget_chars: 노드마다 주의점 크기 예산 (4단계)
+   */
+  learn: z
+    .strictObject({
+      max_candidates: z.number().int().min(0).default(2),
+      max_usd: z.number().min(0).default(30),
+      budget_lines: z.number().int().min(1).default(5),
+      budget_chars: z.number().int().min(50).default(600),
+    })
+    .optional(),
   /** 가상 기기 (조각 3, 모바일). avd 이름, SDK 경로(없으면 ANDROID_HOME, ~/Android/Sdk), 부팅 기다리는 시간 */
   device: z
     .strictObject({

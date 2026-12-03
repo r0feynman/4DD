@@ -3,6 +3,7 @@
 // 파일 전체가 아니라 ID로 찾은 조각만 넣는다. 원장에는 넣은 지시문의 ID와 해시만 남긴다(loaded).
 
 import { createHash } from "node:crypto";
+import { notesFor, notesSection } from "./notes.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadConfig } from "./config.ts";
@@ -116,6 +117,12 @@ export function buildContext(opts: ContextOptions): BuiltContext {
     const text = readFileSync(ipath, "utf8");
     parts.push(text.trim());
     loaded.push({ kind: "instruction", id: opts.instruction ? `${nodeId}.review` : nodeId, hash: shortHash(text) });
+    // 승격된 주의점 (조각 5): 그 노드의 지시문 뒤에. 관문·확인 리뷰(다른 지시문)에는 넣지 않는다
+    const notes = opts.instruction ? [] : notesFor(nodeId);
+    if (notes.length) {
+      parts.push(notesSection(notes));
+      for (const n of notes) loaded.push({ kind: "learning", id: n.id, hash: shortHash(n.line) });
+    }
   }
 
   if (productLevel) {

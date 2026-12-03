@@ -113,9 +113,13 @@ describe("회고와 서비스 완성 (조각 4 6단계)", () => {
     expect(r.reason, r.message).toBe("wait_human");
     recordFeedback(root, buildReview(root, ENV).id, "좋아요", SCRIPT, ENV);
     const lines: string[] = [];
-    r = runLoop({ root, adapter: agent, log: (l) => lines.push(l) });
+    // 회고 뒤 학습 후보 시험을 켠다 (조각 5 3단계). 이 시험 프로젝트에는 쌓인 작업이 없어 시험하지 못하고 미룬다
+    r = runLoop({ root, adapter: agent, log: (l) => lines.push(l), trials: {} });
     expect(r.reason, r.message).toBe("done");
     expect(ends("SP1")).toEqual(["N31:pass", "N32:pass", "N33:wait", "N33:pass", "N41:fail", "N41:pass", "N42:pass", "N43:pass", "N44:pass"]);
+    expect(lines).toContain("N44 학습 후보를 시험합니다: L1 (시험 세트, 다음 스프린트는 기다림)");
+    expect(lines.some((l) => l.includes("L1: 미룸 (시험 세트가 비었음)"))).toBe(true);
+    expect(git(root, ["log", "-1", "--format=%s", "--grep", "학습 후보 시험"])).toContain("N44: 학습 후보 시험");
     // 첫 N41은 근거 없는 줄이라 관문이 막고, 다시 할 때 지난 관문 결과를 받는다
     const fail = readEvents(root).events.find((e) => e.type === "node_end" && e.node === "N41" && e.result === "fail");
     expect(readFileSync(join(root, `.4dd/gates/${fail?.type === "node_end" ? fail.id : ""}.summary.md`), "utf8")).toContain("근거 ID(NR, GR, HR, HU, FB, RV, PK)가 없습니다");
