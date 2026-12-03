@@ -609,9 +609,13 @@ export function renderComparison(c: Comparison): string {
     `# 시험 세트 비교 ${c.id} (${c.set === "small" ? "작은 세트" : "큰 세트"})`,
     "",
     c.learning
-      ? `- 기준: 하네스 ${short(c.base)}와 지금 주의점 · 후보: 같은 하네스에 시험 중인 주의점 ${c.learning} 한 줄을 더함`
+      ? c.learning.startsWith("LC")
+        ? // 공통 층 사본 (조각 5 5단계): 그 줄은 이미 기준에 있어 후보가 그 줄을 뺀 것이다 (9단계 실제 실행에서 「더함」으로 잘못 적혔음)
+          `- 기준: 하네스 ${short(c.base)}와 지금 주의점(공통 층 ${c.learning} 포함) · 후보: 같은 하네스에서 공통 층 줄 ${c.learning}을 뺌`
+        : `- 기준: 하네스 ${short(c.base)}와 지금 주의점 · 후보: 같은 하네스에 시험 중인 주의점 ${c.learning} 한 줄을 더함`
       : `- 기준: 하네스 ${short(c.base)} · 후보: 하네스 ${short(c.candidate)}${c.noise ? " (같은 버전: 흔들림 재기)" : ""}`,
     `- 판정: **${c.verdict}**${c.unfinished.length ? ` (후보가 끝까지 가지 못한 작업: ${c.unfinished.join(", ")})` : ""}`,
+    ...(c.learning?.startsWith("LC") ? [`- 공통 층 줄 ${c.learning}로 읽으면 판정을 뒤집습니다: 후보(그 줄을 뺀 것)가 나빠졌으면 그 줄은 나아짐입니다`] : []),
     ...(c.noiseFrom ? [`- 흔들림 폭: ${c.noiseFrom}에서 잰 값 (이보다 작은 차이는 나아짐·나빠짐으로 치지 않음)`] : []),
     ...c.notes.map((n) => `- ${n}`),
     "",

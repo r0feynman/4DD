@@ -14,7 +14,7 @@ import { evidenceTasks, runTrials, trialQueue } from "../src/learn.ts";
 import { appendEvent, nextId, readEvents } from "../src/ledger.ts";
 import { loadNodes } from "../src/nodes.ts";
 import { COMMON_ENV, NOTES_ENV, notesFor, notesHash, writeNotesFile } from "../src/notes.ts";
-import { compareRuns, type HarnessVersion, type Runner } from "../src/replay.ts";
+import { compareRuns, renderComparison, type HarnessVersion, type Runner } from "../src/replay.ts";
 import { readLearnings, type Learning } from "../src/retro.ts";
 import { runLoop } from "../src/run.ts";
 
@@ -232,6 +232,10 @@ describe("학습 후보 시험 (조각 5 3단계)", () => {
       expect(t.results).toEqual([{ id: "LC1", compare: expect.stringMatching(/^RP\d+$/), verdict: "better" }]);
       const c = compareRuns(readEvents(source).events, t.results[0].compare!)!;
       expect(c.verdict).toBe("나빠짐");
+      // 비교표는 후보가 그 줄을 뺀 것이라고 적고, 뒤집어 읽는 법을 함께 적는다 (9단계 실제 실행에서 「더함」으로 잘못 적혔음)
+      const md = renderComparison(c);
+      expect(md).toContain("후보: 같은 하네스에서 공통 층 줄 LC1을 뺌");
+      expect(md).toContain("공통 층 줄 LC1로 읽으면 판정을 뒤집습니다");
       const mirror = readLearnings(source).find((l) => l.id === "LC1")!;
       expect(mirror).toMatchObject({ scope: "common", status: "trial", trial: { verdict: "better" } });
       expect(readEvents(source).events.filter((e) => e.type === "learning").at(-1)).toMatchObject({ id: "LC1", action: "trial", layer: "common", verdict: "better" });
