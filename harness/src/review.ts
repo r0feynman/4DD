@@ -16,6 +16,7 @@ import { allRequirements, conditionLinks, hasProduct, NO_CONDITION, readProduct,
 import { latestVerdicts, poFills, readDemo, readSide, readVerify, sprintProgress, type DemoItem } from "./sprintreview.ts";
 import { IMPROVEMENTS, parseImprovements, readRetro, RETRO_SECTIONS, sprintOrder } from "./retro.ts";
 import { learnReviewBody } from "./promote.ts";
+import { featureProfile } from "./profile.ts";
 import { git } from "./git.ts";
 import { sampleCards, sampleRate, sampleSettings, type SampleCard } from "./sample.ts";
 import { loadConfig } from "./config.ts";
@@ -174,7 +175,8 @@ function storyBlock(story: string): string {
 
 function n04Body(root: string, feature: string, events: LedgerEvent[] = []): string {
   // 머리(# 스토리)와 작업 유형 줄은 빼고 PO의 말만
-  const story = (readText(root, featurePath(feature, "story.md")) ?? "").replace(/^#.*\n+/, "").replace(/^작업 유형:.*\n+/m, "").trim();
+  const story = (readText(root, featurePath(feature, "story.md")) ?? "").replace(/^#.*\n+/, "").replace(/^작업 유형:.*\n+/m, "").replace(/^프로필:.*\n+/m, "").trim();
+  const lite = featureProfile(events, feature) === "lite";
   const statesMap = parseStates(readText(root, featurePath(feature, "states.md")) ?? "");
   const screens = (id: string): ScreenView | undefined => {
     const st = statesMap.get(id);
@@ -208,6 +210,7 @@ function n04Body(root: string, feature: string, events: LedgerEvent[] = []): str
     : "";
   return `
 ${storyBlock(story)}
+${lite ? '<section class="reopen"><span class="k">프로필 lite</span><p>와이어프레임과 Figma 화면을 그리지 않습니다. 화면은 이미 있는 디자인 시스템 부품만 써서 만들고, 화면 비교 대신 리뷰가 부품만 썼는지 봅니다.</p></section>' : ""}
 ${questions.length ? `<section class="ask"><h2>답이 필요한 것 ${questions.length}개</h2><p>이 질문에 답해 주셔야 승인할 수 있습니다. 답을 받으면 스펙을 고쳐 다시 보여 드립니다.</p><ol>${questions.map((q) => `<li>${chips(q)}</li>`).join("")}</ol></section>` : ""}
 <section><h2>목적</h2><p class="lead">${esc(sec.get("목적") ?? "")}</p></section>
 <section><h2>요구사항 ${reqs.length}개</h2>${product ? '<p class="muted">요구사항 옆의 보라색 칩은 이 요구사항이 채우는 제품의 완성 조건입니다.</p>' : ""}<div class="grid">${reqCards}</div></section>

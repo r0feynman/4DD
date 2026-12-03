@@ -28,7 +28,7 @@
 
 # version: 하네스 버전 (조각 5). 하네스 파일(nodes/, src/, skills/, learnings.yaml)을 바꾸면 올려야 하고 pre-commit과 CI가 막는다.
 #   끝자리: 지시문이나 주의점(공통 층)만 바뀜 · 가운데 자리: 관문·노드·검사·코드·원장 이벤트를 더함 · 앞자리: 원장 형식(schema_version)이 바뀜
-version: 0.8.0
+version: 0.9.0
 defaults:
   budget: 3            # 판단 노드별 연속 실패 한도
   task_budget: 10      # 작업 하나(Stage 0·1에서는 기능 하나)의 되돌림 총합 한도
@@ -112,6 +112,7 @@ N03W:
   kind: work
   actor: worker
   applies_to: [mobile, web]
+  profiles: [full]              # lite는 와이어프레임·화면을 그리지 않고 디자인 시스템 부품만 씀 (조각 5)
   session: design
   figma: write
   instruction: instructions/N03W.md
@@ -128,6 +129,7 @@ N03F:
   kind: work
   actor: worker
   applies_to: [mobile, web]
+  profiles: [full]              # lite는 와이어프레임·화면을 그리지 않고 디자인 시스템 부품만 씀 (조각 5)
   session: design
   figma: write
   instruction: instructions/N03F.md
@@ -231,7 +233,8 @@ N21:
   method: sdd
   kind: work
   actor: harness
-  writes: [".4dd/**"]
+  profiles: [full, lite, spike]  # spike는 임시 폴더에서 N21~N25만 돌고 결과 보고만 남김 (조각 5)
+  writes: [".4dd/**", "specs/spikes/*.md"]   # 스파이크 결과 보고는 하네스가 이 노드로 커밋 (조각 5)
 
 N22:
   name: 인수 테스트 작성 (처음엔 실패)
@@ -239,6 +242,7 @@ N22:
   method: bdd
   kind: work
   actor: worker
+  profiles: [full, lite, spike]  # spike는 임시 폴더에서 N21~N25만 돌고 결과 보고만 남김 (조각 5)
   instruction: instructions/N22.md
   reads: [task, requirements, scenarios, design, screens, last_gate, hint]
   writes: ["tests/acceptance/**", "tests/e2e/**"]   # 화면 기능은 플랫폼별 플로우 (조각 3)
@@ -256,6 +260,7 @@ N23:
   method: tdd
   kind: work
   actor: worker
+  profiles: [full, lite, spike]  # spike는 임시 폴더에서 N21~N25만 돌고 결과 보고만 남김 (조각 5)
   instruction: instructions/N23.md
   reads: [task, requirements, design, last_gate, hint]
   writes: ["tests/unit/**"]
@@ -271,6 +276,7 @@ N24:
   method: tdd
   kind: work
   actor: worker
+  profiles: [full, lite, spike]  # spike는 임시 폴더에서 N21~N25만 돌고 결과 보고만 남김 (조각 5)
   instruction: instructions/N24.md
   reads: [task, requirements, scenarios, design, screens, last_gate, hint]
   writes: ["src/**", "mobile/**", "!mobile/theme.ts", "!mobile/assets/fonts/**", "!mobile/app.json", "!mobile/metro.config.js"]   # 앱 코드는 mobile/ 어디든 설계대로. 부품 코드(ui/)는 플랫폼에서 Figma대로 그려지게 고칠 수 있음(2026-11-27 오너 결정). 값(theme.ts), 글꼴, 앱 ID, 번들러 설정은 고치지 않음 (조각 3, G10)
@@ -291,6 +297,7 @@ N25:
   method: tdd
   kind: work
   actor: worker
+  profiles: [full, lite, spike]  # spike는 임시 폴더에서 N21~N25만 돌고 결과 보고만 남김 (조각 5)
   instruction: instructions/N25.md
   reads: [task, design, screens, last_gate, hint]
   writes: ["src/**", "mobile/**", "!mobile/theme.ts", "!mobile/assets/fonts/**", "!mobile/app.json", "!mobile/metro.config.js"]   # 앱 코드는 mobile/ 어디든 설계대로. 부품 코드(ui/)는 플랫폼에서 Figma대로 그려지게 고칠 수 있음(2026-11-27 오너 결정). 값(theme.ts), 글꼴, 앱 ID, 번들러 설정은 고치지 않음 (조각 3, G10)
@@ -331,6 +338,7 @@ N26F:
   kind: decision
   actor: harness
   applies_to: [mobile, web]     # 화면 기능만 (조각 3). 백엔드는 N26 → N27
+  profiles: [full]              # lite는 프레임이 없어 화면 비교를 하지 않음. N27 리뷰가 디자인 시스템 부품만 썼는지 봄 (조각 5)
   budget: 5                     # 화면 미세 조정이 많아 넉넉하게 (workflow.md 「횟수 제한」)
   gate:
     checks: [visual_match]      # 찍은 화면과 N04에서 고정한 프레임 이미지, 플랫폼마다, 허용 비율은 설정의 visual (잠금)
@@ -413,6 +421,7 @@ N31F:
   actor: harness                  # 프레임·Android·웹 화면을 한 장으로, 차이 비율과 함께. 화면 기능이 없는 스프린트는 건너뜀
   unit: sprint
   applies_to: [mobile, web]
+  profiles: [full]              # 프레임이 있는(full) 화면 기능이 스프린트에 있을 때만 (조각 5)
 
 N32:
   name: 요구사항 검증과 완성 조건 진행도
@@ -455,6 +464,7 @@ N41:
   actor: worker                   # 회고 세션 (N41이 연 세션을 N42~N44가 이어 씀)
   session: stage
   unit: sprint
+  profiles: [full]              # 스프린트 기능이 모두 lite면 회고는 N44만 (조각 5)
   instruction: instructions/N41.md
   reads: [retro_packet, retro, last_gate, hint]
   writes: ["retro/*.md"]
@@ -470,6 +480,7 @@ N42:
   actor: worker
   session: stage
   unit: sprint
+  profiles: [full]              # 스프린트 기능이 모두 lite면 회고는 N44만 (조각 5)
   instruction: instructions/N42.md
   reads: [retro_packet, retro, last_gate, hint]
   writes: ["retro/*.md"]
@@ -485,6 +496,7 @@ N43:
   actor: worker
   session: stage
   unit: sprint
+  profiles: [full]              # 스프린트 기능이 모두 lite면 회고는 N44만 (조각 5)
   instruction: instructions/N43.md
   reads: [retro_packet, retro, last_gate, hint]
   writes: ["retro/*.md"]

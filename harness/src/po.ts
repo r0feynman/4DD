@@ -16,7 +16,9 @@ import { git } from "./git.ts";
 import { addLearningCandidate } from "./human.ts";
 import { appendEvent, DIR, FEATURE_NAME, nextId, readEvents, type LedgerEvent } from "./ledger.ts";
 import { computeBaseline, writeBaseline } from "./lock.ts";
-import { allowedCauses, approvalNode, getNode, isProductNode, loadNodes, type Cause, type NodeSet } from "./nodes.ts";
+import { allowedCauses, approvalNode, getNode, isProductNode, loadNodes, type Cause, type NodeSet, type Profile } from "./nodes.ts";
+import { hasDesignSystem } from "./profile.ts";
+import { spikeReport } from "./spike.ts";
 import { combinedHash, featureIds, featureOfTask, featurePath, hashFiles, openQuestions, readText, reviewFilesFor, sha256, SPRINT_FILE, type StoryType } from "./plan.ts";
 import { featureTitle, renderReviewPage } from "./review.ts";
 import { PRODUCT_FILE, hasProduct, readProduct } from "./product.ts";
@@ -50,6 +52,8 @@ export interface Speaker {
   comment?: string;
   /** 기능의 작업 유형 (조각 3, 4dd story --type). 프로젝트가 「기능 단위」일 때 씀 */
   type?: StoryType;
+  /** 스토리의 프로필 (조각 5 7단계, 4dd story --profile): full(기본) · lite · spike */
+  profile?: Profile;
 }
 
 /** 하네스가 띄운 세션에서는 사람 명령을 쓰지 않는다 (승인을 지키는 겹: 사람 명령의 세션 검사) */
@@ -238,6 +242,8 @@ export function tellStory(root: string, feature: string, text: string, who: Spea
   if (state.product === "none" && !hasProduct(root)) throw new PoError(`제품 목표가 아직 없습니다 (${PRODUCT_FILE}). 먼저 PO가 만들 서비스를 4dd product "<PO의 말>"로 넘깁니다`);
   // 조각 4: 서비스 완성 뒤에는 스토리를 받지 않는다. 새로 바라는 것은 제품 목표와 완성 조건부터 다시 정한다
   if (state.project_done) throw new PoError(`서비스를 완성했습니다. 새로 바라는 것은 4dd product "<PO의 말>"로 제품 목표와 완성 조건부터 다시 정합니다`);
+  // 스파이크 (조각 5 7단계): 스토리 줄에 서지 않고, 다음 4dd run이 임시 폴더에서 N21~N25를 돌려 결과 보고만 남긴다
+  if (who.profile === "spike") return tellSpike(root, nodes, state, feature, text, who);
   // 다시 받는 스토리: N01이 기다리는 Stage 0의 기능, 또는 스프린트의 N12가 준비 안 됨으로 멈춘 기능
   const waitingN12 = state.status === "waiting_human" && state.waiting?.node === "N12" && state.sprint_features.includes(feature);
   const retell = (state.status === "waiting_human" && state.waiting?.node === "N01" && state.planning === feature) || waitingN12;
@@ -257,16 +263,22 @@ export function tellStory(root: string, feature: string, text: string, who: Spea
   const projectType = loadConfig(root).work_type;
   if (who.type && projectType !== "feature" && who.type !== projectType) throw new PoError(`이 프로젝트의 작업 유형은 ${projectType}입니다. 기능마다 유형을 정하려면 4dd.config.yaml의 work_type이 feature여야 합니다`);
   const typeLine = projectType === "feature" ? `작업 유형: ${who.type ?? "backend"}\n\n` : "";
+  // lite (조각 5 7단계): 화면 기능이면 이미 있는 디자인 시스템 부품만 쓰므로 디자인 시스템이 있어야 받는다
+  const featureType = projectType === "feature" ? (who.type ?? "backend") : projectType;
+  if (who.profile === "lite" && featureType !== "backend" && !hasDesignSystem(root, readEvents(root).events)) {
+    throw new PoError("lite 화면 기능은 이미 있는 디자인 시스템 부품만 씁니다. 디자인 시스템이 아직 없어 받을 수 없습니다. 처음 화면 기능은 full로 받습니다 (--profile 없이)");
+  }
+  const profileLine = who.profile === "lite" ? "프로필: lite\n\n" : "";
   mkdirSync(join(root, "specs", feature), { recursive: true });
   if (retake) {
     // 다시 받은 스토리: 다시 연 스토리 아래에 덧붙인다 (기능 폴더와 작업 유형은 그대로)
     const prev = readText(root, featurePath(feature, "story.md")) ?? `# 스토리: ${feature}\n`;
     writeFileSync(join(root, featurePath(feature, "story.md")), `${prev.trimEnd()}\n\n## 다시 받은 스토리 (${id})\n${text.trim()}\n`);
-  } else writeFileSync(join(root, featurePath(feature, "story.md")), `# 스토리: ${feature} (${id})\n\n${typeLine}${text.trim()}\n`);
+  } else writeFileSync(join(root, featurePath(feature, "story.md")), `# 스토리: ${feature} (${id})\n\n${typeLine}${profileLine}${text.trim()}\n`);
   const hash = saveText(root, id, text);
   appendEvent(root, H, { type: "node_start", id: runId, node: "N01", task: null, feature, session: null });
   appendEvent(root, H, { type: "node_end", id: runId, node: "N01", task: null, feature, result: "pass", minutes: 0 });
-  appendEvent(root, H, { type: "human", id, node: "N01", task: null, kind: "story", feature, text_hash: hash, by: who.by ?? "po", channel: who.channel ?? "chat" });
+  appendEvent(root, H, { type: "human", id, node: "N01", task: null, kind: "story", feature, text_hash: hash, by: who.by ?? "po", channel: who.channel ?? "chat", ...(who.profile && who.profile !== "full" ? { profile: who.profile } : {}) });
   // story.md는 잠긴 경로(specs/**)라, 기준 해시를 새로 적고 함께 커밋한다
   writeBaseline(root, computeBaseline(root, loadConfig(root)));
   const sha = commit(root, "N01", feature, `N01: 스토리 (${feature})`, [`4DD-Human: ${id}`]);
@@ -278,6 +290,25 @@ export function tellStory(root: string, feature: string, text: string, who: Spea
   const ahead = after.stories.indexOf(feature);
   const where = after.sprint ? `${after.sprint} 스프린트가 끝난 뒤` : `앞의 스토리 ${ahead}개 다음에`;
   return `${id} 스토리를 받았습니다: specs/${feature}/story.md. ${where} 스펙(N02)부터 진행합니다 (스프린트에 함께 묶임)`;
+}
+
+/** 스파이크 스토리를 받는다 (조각 5 7단계): story.md를 만들지 않고 PO의 말과 원장만. 백엔드 작업으로 돈다 */
+function tellSpike(root: string, nodes: NodeSet, state: State, feature: string, text: string, who: Speaker): string {
+  const H = nodes.version;
+  const projectType = loadConfig(root).work_type;
+  if (projectType !== "feature" && projectType !== "backend") throw new PoError(`스파이크는 백엔드 작업으로 돕니다. 작업 유형이 ${projectType}인 프로젝트에서는 받지 않습니다 (기능 단위(feature)나 backend 프로젝트)`);
+  if (who.type && who.type !== "backend") throw new PoError("스파이크는 백엔드 작업으로만 돕니다 (--type backend 또는 빼기)");
+  if (readText(root, featurePath(feature, "spec.md")) !== null || state.stories.includes(feature) || state.approved.includes(feature) || state.sprint_features.includes(feature)) throw new PoError(`이미 있는 기능 이름입니다: ${feature}. 스파이크는 새 이름을 씁니다`);
+  if ((state.spikes ?? []).includes(feature)) throw new PoError(`이미 받은 스파이크입니다: ${feature}`);
+  if (readText(root, spikeReport(feature)) !== null) throw new PoError(`이미 돌린 스파이크입니다: ${spikeReport(feature)}. 새 이름을 씁니다`);
+  const { events } = readEvents(root);
+  const id = nextId(events, "HU");
+  const hash = saveText(root, id, text);
+  appendEvent(root, H, { type: "human", id, node: "N01", task: null, kind: "story", feature, text_hash: hash, by: who.by ?? "po", channel: who.channel ?? "chat", profile: "spike" });
+  const sha = commit(root, "N01", null, `N01: 스파이크 (${feature})`, [`4DD-Human: ${id}`]);
+  appendEvent(root, H, { type: "commit", sha, node: "N01", task: null });
+  loadState(root);
+  return `${id} 스파이크로 받았습니다: ${feature}. 다음 4dd run이 맨 먼저 임시 폴더에서 구현만 해 보고(N21~N25) 결과 보고 ${spikeReport(feature)}를 남깁니다. 코드는 남기지 않고 스프린트에도 들지 않습니다`;
 }
 
 // ---------------------------------------------------------------- 4dd review

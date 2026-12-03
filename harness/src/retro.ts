@@ -14,6 +14,7 @@ import { parse, stringify } from "yaml";
 import { BY_WORD, KIND_WORD, readQuote } from "./feedback.ts";
 import { git } from "./git.ts";
 import { DIR, type FeedbackKind, type LedgerEvent } from "./ledger.ts";
+import { featureProfile } from "./profile.ts";
 import { CAUSES, type NodeSet } from "./nodes.ts";
 import { listItems, readText, sections } from "./plan.ts";
 import { conditionLinks, readProduct } from "./product.ts";
@@ -572,6 +573,9 @@ export function buildRetroPacket(root: string, events: LedgerEvent[], nodes: Nod
     "> 하네스가 원장으로 만든 파일입니다 (토큰을 쓰지 않음). 회고 세션은 원장 대신 이 파일을 읽습니다.",
     "> 괄호 안의 ID(NR 노드 실행, GR 관문, HR 훅, HU 사람 개입, FB 피드백, RV 검토 페이지, PK 패킷)는 원장에 있으니 회고의 근거로 그대로 씁니다.",
     "",
+    ...(m.features.length && m.features.every((f) => featureProfile(events, f) === "lite")
+      ? ["> 이 스프린트의 기능은 모두 lite 프로필이라 회고는 N44만 돕니다(조각 5). 「잘된 점」부터 「테스트 지표」까지는 쓰지 않고 「개선 항목」과 「거르기」만 씁니다.", ""]
+      : []),
     "## 이번 스프린트",
     `- 기능: ${m.features.join(", ") || "-"}`,
     `- 작업: ${m.tasks.join(", ") || "-"} (${m.report.tasks.filter((t) => t.done).length}개 끝남)`,

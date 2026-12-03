@@ -383,7 +383,10 @@ function planCheck(name: GateCheck, ctx: GateContext, events: LedgerEvent[]): Ga
   // 조각 4: 스프린트 리뷰 피드백의 분류 (N33)
   if (name === "feedback_classified") return { name, ...checkFeedback(root, ctx.config, loadState(root).state.sprint, events) };
   // 조각 4: 회고 (N41~N44). 노드가 맡은 칸과 줄마다 근거 ID · 개선 항목은 후보의 꼴로, 학습 항목 파일은 그대로
-  if (name === "retro_evidence") return { name, ...checkRetro(root, loadState(root).state.sprint, getNode(ctx.nodes, ctx.nodeId).gate?.sections ?? [], events) };
+  if (name === "retro_evidence") {
+    const sprint = loadState(root).state.sprint;
+    return { name, ...checkRetro(root, sprint, retroSections(ctx.nodes, ctx.nodeId, sprint, events), events) };
+  }
   if (name === "learnings_append_only") return { name, ...checkLearnings(root, loadState(root).state.sprint, events) };
   // 조각 5: N44의 거르기
   if (name === "triage_complete") return { name, ...checkTriage(root, loadState(root).state.sprint, ctx.nodes) };
@@ -720,4 +723,19 @@ export function runGate(ctx: GateContext): GateOutcome {
   mkdirSync(join(ctx.root, GATE_DIR), { recursive: true });
   writeFileSync(join(ctx.root, GATE_DIR, `${ctx.runId}.summary.md`), summary + "\n", "utf8");
   return { node: ctx.nodeId, passed, ...(cause ? { cause } : {}), runs, checks, summary };
+}
+
+/**
+ * 회고 노드가 볼 칸 (조각 5 7단계). 앞 회고 노드가 이 스프린트에서 돌지 않았으면(스프린트 기능이 모두 lite라 N41~N43을 건너뜀)
+ * 그 노드들이 쓸 칸은 보지 않는다. 그러면 N44는 「개선 항목」만 본다
+ */
+export function retroSections(nodes: NodeSet, nodeId: string, sprint: string | null, events: LedgerEvent[]): string[] {
+  const me = nodes.nodes[nodeId];
+  const own = me?.gate?.sections ?? [];
+  const at = nodes.order.indexOf(nodeId);
+  const prior = nodes.order.filter((id, i) => i < at && nodes.nodes[id].stage === me.stage && nodes.nodes[id].gate?.sections?.length);
+  const ran = prior.filter((id) => events.some((e) => e.type === "node_end" && e.node === id && e.sprint === sprint && e.result === "pass"));
+  const covered = new Set(ran.flatMap((id) => nodes.nodes[id].gate!.sections!));
+  const priorSections = new Set(prior.flatMap((id) => nodes.nodes[id].gate!.sections!));
+  return own.filter((x) => covered.has(x) || !priorSections.has(x));
 }

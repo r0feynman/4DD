@@ -1983,7 +1983,23 @@ def page_slice5(ctx):
         if ksec else ""
     )
     profiles = table_rows(ctx, sd, "## 프로필", ["프로필", "쓰는 노드", "언제", "고르는 법"], "c-tdd")
-    profile_cards = bullet_cards(ctx, section(sd, "## 프로필"), "프로필")
+    psec_all = section(sd, "## 프로필")
+    profile_cards = bullet_cards(ctx, psec_all.split("\n### ", 1)[0], "프로필")
+    # 7단계: 프로필이 가는 길 (lite · spike 두 흐름)
+    wsec = section(sd, "### 프로필이 가는 길 (7단계)") if "### 프로필이 가는 길 (7단계)" in sd else ""
+    profile_flows = ""
+    for m in re.finditer(r"```\n(.*?)```", wsec, flags=re.S):
+        names = [x.strip() for x in m.group(1).strip().split("─▶")]
+        cells = []
+        for name in names:
+            if cells:
+                cells.append('<span class="sep" aria-hidden="true">→</span>')
+            skip = name.startswith("(") and "건너뜀" in name
+            who = "c-plain skipped" if skip else ("g-key c-plain" if ("임시 폴더" in name or "부품만 썼는지" in name) else "c-plain")
+            cells.append(f'<div class="step {who}"><b>{chipify(ctx, name)}</b></div>')
+        label = "lite · 화면 Figma 노드를 건너뜀 (점선)" if names[0].startswith("lite") else "spike · 임시 폴더에서 N21~N25만, 코드는 버림"
+        profile_flows += f'<h3 class="sub">{esc(label)}</h3><div class="pipeline">{"".join(cells)}</div>'
+    profile_way = (f'<h3 class="sub">프로필이 가는 길 (7단계)</h3>{profile_flows}<div class="cards onto-cards">{bullet_cards(ctx, wsec, "7단계")}</div>' if wsec else "")
     isec = section(sd, "## 채팅 밖의 입력 통로 (이슈)")
     issue_flow = plain_flow(ctx, isec, "이슈")
     issue_cards = bullet_cards(ctx, isec, "이슈 통로")
@@ -2070,6 +2086,7 @@ def page_slice5(ctx):
   <h2>프로필</h2>
   <div class="cards onto-cards">{profiles}</div>
   <div class="cards onto-cards">{profile_cards}</div>
+  {profile_way}
 </section>
 <section>
   <h2>채팅 밖의 입력 통로 (이슈)</h2>

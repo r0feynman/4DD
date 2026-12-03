@@ -14,7 +14,7 @@ describe("하네스의 nodes.yaml", () => {
 
   it("노드마다 맡는 쪽과 고칠 수 있는 경로가 명세 표와 같다", () => {
     const pick = (id: string) => [set.nodes[id].actor, set.nodes[id].writes];
-    expect(pick("N21")).toEqual(["harness", [".4dd/**"]]);
+    expect(pick("N21")).toEqual(["harness", [".4dd/**", "specs/spikes/*.md"]]); // 스파이크 결과 보고 (조각 5)
     expect(pick("N22")).toEqual(["worker", ["tests/acceptance/**", "tests/e2e/**"]]);
     expect(pick("N23")).toEqual(["worker", ["tests/unit/**"]]);
     expect(pick("N24")).toEqual(["worker", ["src/**", "mobile/**", "!mobile/theme.ts", "!mobile/assets/fonts/**", "!mobile/app.json", "!mobile/metro.config.js"]]);

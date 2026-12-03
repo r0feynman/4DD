@@ -33,13 +33,14 @@ import { checkRange, checkStaged, VersionError } from "./version.ts";
 import { describeLearnings, renderLearningFlow, renderLearningReport, runTrials } from "./learn.ts";
 import { runPromotion } from "./promote.ts";
 import { renderSampleReport } from "./sample.ts";
+import { renderProfileReport } from "./profile.ts";
 
 const USAGE = `사용법: 4dd <명령>
 
   run [--agent claude|codex] [--max-tasks N] [--root 폴더]   지휘 루프. 끝나거나 사람이 필요할 때까지 돈다 (0 끝 · 3 사람 대기 · 1 오류)
   human <approve|hint|reclassify|hold> [글|원인] [--minutes N] [--by po|dev] [--to <노드>] [--root 폴더]   사람 개입을 남기고 다시 시작할 수 있게 한다. approve --to는 같은 노드를 다시 하지 않고 그 노드부터 이어 감
   product "<PO의 말>" [--by po|dev|script] [--channel chat|terminal]   N00: PO가 말한 만들 서비스를 받는다. 스토리보다 먼저 제품 목표와 완성 조건을 쓰고 PO 승인을 받는다. 완성 조건을 바꿀 때도 같은 명령 (PO 창구, 조각 4)
-  story --feature <이름> [--type mobile|web|backend] "<PO의 말>" [--by po|dev|script] [--channel chat|terminal]   N01: 스토리를 받아 줄에 세운다. 차례가 오면 그 기능의 Stage 0을 돌고, N04 승인을 받은 기능은 한 스프린트로 묶인다 (PO 창구). --type은 「기능 단위」 프로젝트에서 기능의 작업 유형
+  story --feature <이름> [--type mobile|web|backend] [--profile lite|spike] "<PO의 말>" [--by po|dev|script] [--channel chat|terminal]   N01: 스토리를 받아 줄에 세운다. 차례가 오면 그 기능의 Stage 0을 돌고, N04 승인을 받은 기능은 한 스프린트로 묶인다 (PO 창구). --type은 「기능 단위」 프로젝트에서 기능의 작업 유형. --profile lite는 화면 Figma 노드를 건너뜀(디자인 시스템 부품만), spike는 다음 4dd run이 임시 폴더에서 N21~N25만 돌리고 결과 보고(specs/spikes/)만 남김 (조각 5)
   review [--url <주소> [--id RV…]] [--root 폴더]   기다리는 승인(N00, N04, N15)의 검토 페이지나 스프린트 리뷰 페이지(N33)를 만든다. --url은 게시한 주소를 남긴다 (PO 창구)
   review --learn [--root 폴더]                  사람이 정할 학습 항목 제안(퇴역, 다시 시험, 공통 층)을 한 장에 모은 승격 검토 페이지를 만든다. 실행은 기다리지 않음. 승인은 4dd human approve --review (PO 창구, 조각 5)
   feedback --review <RV…> --quote "<말>" [--by po|stakeholder|script] [--who <이름>] [--on <카드 ID>] [--fill P3]   N33: 스프린트 리뷰에서 PO와 이해관계자의 말을 그대로 남긴다. PO의 답(「의견 없음」도 답)이 오면 4dd run이 분류해 다음 스프린트의 스토리로 만든다. --fill은 PO가 「채움」이라고 한 완성 조건 (PO 창구, 조각 4)
@@ -384,7 +385,12 @@ function main(argv: string[]): number {
         err(`--type은 ${STORY_TYPES.join(", ")} 가운데 하나입니다`);
         return 1;
       }
-      out(tellStory(resolve(str(opt.root) ?? "."), feature, pos.join(" "), { ...speaker(opt), ...(type ? { type: type as StoryType } : {}) }));
+      const profile = str(opt.profile);
+      if (profile && !["full", "lite", "spike"].includes(profile)) {
+        err("--profile은 full, lite, spike 가운데 하나입니다");
+        return 1;
+      }
+      out(tellStory(resolve(str(opt.root) ?? "."), feature, pos.join(" "), { ...speaker(opt), ...(type ? { type: type as StoryType } : {}), ...(profile ? { profile: profile as "full" | "lite" | "spike" } : {}) }));
       return 0;
     }
     if (cmd === "review") {
@@ -494,7 +500,7 @@ function main(argv: string[]): number {
       const { opt } = parseArgs(rest);
       const root = resolve(str(opt.root) ?? ".");
       const nodes = loadNodes();
-      const r = writeReport(root, nodes, (events) => [renderSprintReport(root, events, nodes), renderReplayReport(events), renderLearningReport(events, nodes), renderLearningFlow(root), renderSampleReport(events, nodes, loadConfig(root))].filter(Boolean).join("\n"));
+      const r = writeReport(root, nodes, (events) => [renderSprintReport(root, events, nodes), renderReplayReport(events), renderLearningReport(events, nodes), renderLearningFlow(root), renderSampleReport(events, nodes, loadConfig(root)), renderProfileReport(events, (t) => featureOfTask(root, t))].filter(Boolean).join("\n"));
       const sprint = str(opt.sprint);
       if (sprint) {
         // 조각 4: 그 스프린트의 회고 패킷 (하네스가 원장으로 만듦, 회고 노드가 시작하기 전까지의 기록)

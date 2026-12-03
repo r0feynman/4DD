@@ -58,7 +58,21 @@ const Loaded = z.strictObject({
 
 export const EventSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("run_start"), ...Common, run: Id("RUN"), agent: z.enum(["claude", "codex"]), feature: z.string().min(1), stage: z.number().int().min(0).max(4).optional() }),
-  z.strictObject({ type: z.literal("node_start"), ...Common, id: Id("NR"), node: Node, task: Task.nullable(), feature: Feature.optional(), sprint: Sprint.optional(), session: z.string().min(1).nullable() }),
+  z.strictObject({
+    type: z.literal("node_start"),
+    ...Common,
+    id: Id("NR"),
+    node: Node,
+    task: Task.nullable(),
+    feature: Feature.optional(),
+    sprint: Sprint.optional(),
+    session: z.string().min(1).nullable(),
+    /**
+     * 이 노드 바로 앞에서 프로필 때문에 건너뛴 노드 (조각 5 7단계: lite는 N03W·N03F·N26F·N31F, 스프린트 기능이 모두 lite면 N41~N43).
+     * 건너뛴 노드마다 node_end를 쓰면 첫 통과율 같은 지표에 섞이므로, 그다음에 도는 노드의 시작에 남긴다
+     */
+    skipped: z.array(z.strictObject({ node: Node, reason: z.enum(["profile"]) })).min(1).optional(),
+  }),
   z.strictObject({
     type: z.literal("node_end"),
     ...Common,
@@ -186,6 +200,8 @@ export const EventSchema = z.discriminatedUnion("type", [
     to: Node.optional(),
     /** 스프린트의 Stage 1에서 한 개입 (조각 4) */
     sprint: Sprint.optional(),
+    /** 스토리의 프로필 (조각 5 7단계): full(기본) · lite(화면 Figma 노드를 건너뜀) · spike(임시 폴더에서 N21~N25만 돌고 결과 보고만 남김) */
+    profile: z.enum(["full", "lite", "spike"]).optional(),
   }),
   /** 사람 승인이나 스토리를 기다리기 시작함 (조각 2). 기다리는 동안 지휘 프로그램은 돌지 않는다 */
   z.strictObject({ type: z.literal("await_human"), ...Common, node: Node, task: Task.nullable(), feature: Feature.optional(), sprint: Sprint.optional(), reason: z.enum(["review", "story", "not_ready"]) }),
@@ -374,6 +390,24 @@ export const EventSchema = z.discriminatedUnion("type", [
     comment: z.string().min(1).optional(),
     text_hash: z.string().min(1).optional(),
   }),
+  /**
+   * 스파이크 결과 (조각 5 7단계). spike 스토리를 임시 폴더에서 N21~N25로 돌리고 코드는 버린다. 프로젝트에는 이 이벤트와 결과 보고(report)만 남는다.
+   * result: done(N25까지 통과) · stopped(사람이 필요해지거나 횟수를 넘어 멈춤) · error(하네스 오류) · tokens: 입력+출력
+   */
+  z.strictObject({
+    type: z.literal("spike"),
+    ...Common,
+    feature: Feature,
+    task: Task,
+    result: z.enum(["done", "stopped", "error"]),
+    minutes: z.number().min(0),
+    tokens: z.number().int().min(0),
+    cost_usd: z.number().min(0).optional(),
+    report: z.string().min(1),
+    /** 멈춘 노드 */
+    node: Node.optional(),
+    review: Id("HU").optional(),
+  }),
   z.strictObject({ type: z.literal("commit"), ...Common, sha: z.string().regex(/^[0-9a-f]{7,40}$/), node: Node, task: Task.nullable() }),
   /** paused: 작업 수 한도로 잠시 멈춤 (그대로 다시 돌리면 됨) · stopped: 사람이 고치고 승인해야 다시 감 · error: 하네스 오류 */
   z.strictObject({ type: z.literal("run_end"), ...Common, run: Id("RUN"), reason: z.enum(["done", "wait_human", "paused", "error", "stopped"]) }),
@@ -396,9 +430,20 @@ function describe(err: z.ZodError): string {
   return err.issues.map((i) => `${i.path.join(".") || "(맨 위)"}: ${i.message}`).join("; ");
 }
 
+/**
+ * 다음 node_start에 붙일 「프로필 때문에 건너뛴 노드」 (조각 5 7단계). 지휘 프로그램이 노드를 돌리기 직전에 정하고,
+ * 그 노드의 시작을 쓰는 곳(작업 세션, 리뷰 세션, 하네스 판단, 스프린트 리뷰)이 따로 넘기지 않아도 붙는다
+ */
+let pendingSkips: { root: string; node: string; skipped: { node: string; reason: "profile" }[] } | null = null;
+export function carrySkipped(root: string, node: string, skipped: string[]): void {
+  pendingSkips = skipped.length ? { root, node, skipped: skipped.map((n) => ({ node: n, reason: "profile" as const })) } : null;
+}
+
 /** 원장에 한 줄을 추가한다. 형식이 틀리면 쓰지 않고 던진다. */
 export function appendEvent(root: string, harness: string, event: NewEvent): LedgerEvent {
-  const full = { ts: new Date().toISOString(), schema_version: SCHEMA_VERSION, harness, ...event };
+  const carry = event.type === "node_start" && pendingSkips && pendingSkips.root === root && pendingSkips.node === event.node ? { skipped: pendingSkips.skipped } : {};
+  if (event.type === "node_start" && pendingSkips?.root === root) pendingSkips = null;
+  const full = { ts: new Date().toISOString(), schema_version: SCHEMA_VERSION, harness, ...event, ...carry };
   const parsed = EventSchema.safeParse(full);
   if (!parsed.success) throw new LedgerError(`원장에 쓸 수 없는 이벤트입니다 (${(event as { type?: string }).type ?? "?"}): ${describe(parsed.error)}`);
   mkdirSync(join(root, DIR), { recursive: true });

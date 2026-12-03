@@ -28,6 +28,9 @@ import { readLearnings } from "./retro.ts";
 import { readProduct } from "./product.ts";
 import { recordReplayTask } from "./replay.ts";
 import { criteriaChanged, drawSample } from "./sample.ts";
+import { featureProfile, profileSkipsBetween, sprintNodeRuns, skippedByProfile } from "./profile.ts";
+import { runSpike, type SpikeOptions } from "./spike.ts";
+import { carrySkipped } from "./ledger.ts";
 import { loadState, type State } from "./state.ts";
 import { localDay, progressDay, writeProgress, PROGRESS_FILE } from "./progress.ts";
 import { checkProject, type FeatureTrace, type Task } from "./trace.ts";
@@ -48,6 +51,10 @@ export interface RunOptions {
    * 없으면 시험하지 않는다 (지휘 루프 시험, 다시 돌리는 실행)
    */
   trials?: Pick<TrialOptions, "version" | "runner" | "install" | "timeoutMin">;
+  /** 이 노드를 통과하면 멈춘다 (조각 5 7단계: 스파이크는 N25까지) */
+  stopAfter?: string;
+  /** 스파이크를 돌리는 법 (조각 5 7단계). 시험은 의존 패키지를 링크로 넣는다 */
+  spike?: Pick<SpikeOptions, "install">;
 }
 
 export interface RunOutcome {
@@ -283,9 +290,20 @@ export function runLoop(opts: RunOptions): RunOutcome {
   const maxSteps = opts.maxSteps ?? 200;
 
   let state = loadState(root).state;
-  if (state.project_done && state.product !== "asked" && !state.sprint) return { reason: "done", message: doneMessage(root), run: null };
-  if (state.status === "waiting_human") return { reason: "wait_human", message: waitingMessage(state), run: null };
-  if (state.status === "stopped") return { reason: "stopped", message: "중단된 상태입니다. 원인을 고친 뒤 4dd human approve로 다시 시작합니다", run: null };
+  // 스파이크 (조각 5 7단계): spike 스토리는 Stage 0·1 없이 임시 폴더에서 N21~N25를 돌리고 결과 보고만 남긴다.
+  // 프로젝트의 하던 일과 상관없으므로, 사람을 기다리는 중이어도 먼저 돌린다
+  const spikeLines: string[] = [];
+  for (const f of state.spikes ?? []) {
+    log(`스파이크 ${f}를 임시 폴더에서 돌립니다 (N21~N25, 코드는 버림)`);
+    const r = attempt(() => runSpike({ root, nodes, config, feature: f, adapter, agent, log: (l) => log(`  [spike ${f}] ${l}`), ...(opts.spike ?? {}) }));
+    spikeLines.push(r instanceof Error ? `스파이크 ${f}를 돌리지 못했습니다: ${r.message}` : r.message);
+    log(spikeLines.at(-1)!);
+  }
+  if (spikeLines.length) state = loadState(root).state;
+  const withSpikes = (o: RunOutcome): RunOutcome => (spikeLines.length ? { ...o, message: `${spikeLines.join("\n")}\n${o.message}` } : o);
+  if (state.project_done && state.product !== "asked" && !state.sprint) return withSpikes({ reason: "done", message: doneMessage(root), run: null });
+  if (state.status === "waiting_human") return withSpikes({ reason: "wait_human", message: waitingMessage(state), run: null });
+  if (state.status === "stopped") return withSpikes({ reason: "stopped", message: "중단된 상태입니다. 원인을 고친 뒤 4dd human approve로 다시 시작합니다", run: null });
 
   const run = nextId(readEvents(root).events, "RUN");
   // 일감이 아직 없으면 다음에 고를 작업의 기능 (첫 기능이 아니라)
@@ -327,7 +345,7 @@ export function runLoop(opts: RunOptions): RunOutcome {
     } catch {
       // 학습 항목을 못 읽어도 실행 결과는 그대로
     }
-    return { reason, message: (progress ? `${message}\n진행 요약: ${progress} (PO에게 전할 말이 맨 위에 있습니다)` : message) + learnLine, run };
+    return withSpikes({ reason, message: (progress ? `${message}\n진행 요약: ${progress} (PO에게 전할 말이 맨 위에 있습니다)` : message) + learnLine, run });
   };
   /** 사람 대기를 원장에 남기고 끝낸다 (기다리며 돌지 않음) */
   const awaitHuman = (node: string, reason: "review" | "story" | "not_ready", task: string | null, feature: string | null): RunOutcome => {
@@ -345,12 +363,21 @@ export function runLoop(opts: RunOptions): RunOutcome {
     const product = productTurn(state);
     const unitF = product ? null : unitFeature(root, state);
     const asking = !!unitF && !state.task && openQuestions(readText(root, featurePath(unitF, "spec.md")) ?? "").length > 0;
-    // 스프린트 리뷰(Stage 3) 노드는 스프린트 기능의 작업 유형에 켜질 때만 (N31F는 화면 기능이 있는 스프린트만, 조각 4)
-    const sprintTypes = state.sprint ? state.sprint_features.map((f) => featureWorkType(root, f, config.work_type)) : [];
+    // 스프린트 리뷰(Stage 3)와 회고(Stage 4) 노드는 작업 유형과 프로필이 맞는 기능이 스프린트에 있을 때만
+    // (N31F는 프레임이 있는 화면 기능, N41~N43은 lite가 아닌 기능, 조각 4·5)
+    const sprintFeats = state.sprint ? state.sprint_features.map((f) => ({ type: featureWorkType(root, f, config.work_type), profile: featureProfile(events, f) })) : [];
+    const unitType = featureWorkType(root, unitF, config.work_type);
+    const unitProfile = featureProfile(events, unitF);
+    const late = (n: string) => (nodes.nodes[n]?.stage ?? 0) >= 3 && !!state.sprint;
+    // 프로필 때문에 건너뛰는 노드 (조각 5 7단계): 작업 유형으로는 도는데 프로필이 맞지 않음
+    const profileSkip = (n: string) =>
+      !!nodes.nodes[n] &&
+      (late(n)
+        ? sprintFeats.some((f) => nodes.nodes[n].applies_to.includes(f.type)) && !sprintNodeRuns(nodes, n, sprintFeats)
+        : !!unitF && nodes.nodes[n].applies_to.includes(unitType) && skippedByProfile(nodes, n, unitProfile));
     const hold = (n: string) =>
-      (asking && nodes.nodes[n]?.stage === 0 && nodes.nodes[n]?.method === "figma") ||
-      ((nodes.nodes[n]?.stage ?? 0) >= 3 && !!state.sprint && !sprintTypes.some((t) => nodes.nodes[n].applies_to.includes(t)));
-    let step = decideNext(events, nodes, featureWorkType(root, unitF, config.work_type), state, hold);
+      (asking && nodes.nodes[n]?.stage === 0 && nodes.nodes[n]?.method === "figma") || (late(n) && !sprintNodeRuns(nodes, n, sprintFeats)) || profileSkip(n);
+    let step = decideNext(events, nodes, unitType, state, hold);
     const task = state.task;
     const feature = unitF;
 
@@ -412,6 +439,9 @@ export function runLoop(opts: RunOptions): RunOutcome {
 
     const nodeId = step.node;
     const node = getNode(nodes, nodeId);
+    // 프로필 때문에 건너뛴 노드를 이 노드의 시작에 남긴다 (조각 5 7단계)
+    const prev = lastNodeEnd(events);
+    carrySkipped(root, nodeId, profileSkipsBetween(nodes, prev?.type === "node_end" ? prev.node : null, nodeId, profileSkip));
     // 스프린트의 Stage 1에서 기능마다 도는 노드는 그 기능으로 (조각 4). N11·N15는 기능 없이 스프린트로
     const nodeFeature = step.feature ?? feature;
     const unit = task ?? nodeFeature ?? (!task && state.sprint ? state.sprint : null) ?? (product ? "제품 목표" : null);
@@ -530,6 +560,8 @@ export function runLoop(opts: RunOptions): RunOutcome {
       // 커밋이 막히면(pre-commit이 잠금 위반을 찾음) 하네스가 모르는 변경이 섞인 것이다. 멈추고 사람에게 알린다.
       const sha = attempt(() => commitNode(root, nodes, nodeId, task, runId, node.name, config, nodeFeature));
       if (sha instanceof Error) return finish("stopped", `${nodeId} 커밋이 막혔습니다: ${sha.message}`);
+      // 스파이크 (조각 5 7단계): 정한 노드(N25)를 통과하면 멈춘다
+      if (opts.stopAfter && nodeId === opts.stopAfter) return finish("paused", `${nodeId}를 통과해 멈췄습니다 (--stop-after)`);
       // 회고(N44) 뒤 학습 후보 시험 (조각 5): 시험 중인 줄을 시험 세트로 견준다. 시험하는 동안 다음 스프린트는 기다린다
       if (!task && state.sprint && opts.trials && node.gate?.checks?.includes("triage_complete") && trialQueue(readLearnings(root)).length) {
         log(`${nodeId} 학습 후보를 시험합니다: ${trialQueue(readLearnings(root)).slice(0, config.learn?.max_candidates ?? 2).map((l) => l.id).join(", ")} (시험 세트, 다음 스프린트는 기다림)`);

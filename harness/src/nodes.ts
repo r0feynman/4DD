@@ -179,6 +179,11 @@ const NodeSchema = z.strictObject({
    * 사람 표본 자리 (조각 5 6단계: N12 통과, N29 작업 완료). 실행을 멈추지 않고, 정한 비율로 뽑은 것을 이미 있는 사람 페이지(page)에 카드로 붙인다
    */
   sample: z.strictObject({ page: NodeId }).optional(),
+  /**
+   * 이 노드가 도는 프로필 (조각 5 7단계). 없으면 full과 lite. lite가 건너뛰는 화면 Figma 노드(N03W·N03F·N26F·N31F)와
+   * 회고 노드(N41~N43, 스프린트 기능이 모두 lite일 때)는 [full], spike가 도는 N21~N25는 [full, lite, spike]
+   */
+  profiles: z.array(z.enum(["full", "lite", "spike"])).min(1).optional(),
 });
 
 const DefaultsSchema = z.strictObject({
@@ -453,4 +458,12 @@ export function budgetFor(set: NodeSet, id: string): number {
 export function instructionPath(set: NodeSet, id: string): string | null {
   const n = getNode(set, id);
   return n.instruction ? join(set.dir, n.instruction) : null;
+}
+
+export const PROFILES = ["full", "lite", "spike"] as const;
+export type Profile = (typeof PROFILES)[number];
+
+/** 이 노드가 도는 프로필 (없으면 full과 lite, 조각 5 7단계) */
+export function nodeProfiles(n: NodeDef): Profile[] {
+  return n.profiles ?? ["full", "lite"];
 }
