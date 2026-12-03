@@ -65,6 +65,33 @@
 | 9 | Claude 실제 실행 (스프린트 두 바퀴) | 끝 (각본 PO로 SP1·SP2, 작업 12개, 완성 조건 4/4로 「서비스 완성」, $41.90, 각본 PO 밖 사람 개입 0번, 하네스 문제 네 가지 고침, 실제 에이전트의 시험 세트 첫 비교) |
 | 10 | 완료 기준 전체: Codex, 오너가 PO인 스프린트 리뷰 | 끝 (Codex로 SP1이 Stage 0~4, 작업 7개, 오너가 휴대폰 버튼·카드 댓글로 N15 승인과 N33 답(`channel: page`), 개발자 개입 4번과 그 원인 고침: 가상 기기 밀도 480, 픽스처가 Maestro에 시험 포트를 넘김) |
 
+### 조각 5 ([명세](../docs/harness-slice5.md))
+
+명세 승인 (2026-12-03). 1단계까지 마쳤습니다.
+
+| 단계 | 내용 | 상태 |
+|---|---|---|
+| 1 | 하네스 버전 관리, 원장 `learning` 이벤트, 보고서의 하네스 버전별·규칙 전후, `test_wrong` | 끝 (`4dd check version --staged`(pre-commit)·`--range`(CI), 버전 0.3.0, N24가 남긴 `test_wrong`을 확인 리뷰 세션(`N24.review.md`)이 맞다고 하면 N23으로) |
+| 2 | N44 후보 거르기 | 계획 |
+| 3 | 후보 시험과 `4dd learn trial` | 계획 |
+| 4 | 승격과 적용 | 계획 |
+| 5 | 공통 층 | 계획 |
+| 6 | 사람 표본 | 계획 |
+| 7 | 프로필 `lite`·`spike` | 계획 |
+| 8 | 이슈 입력 통로 | 계획 |
+| 9 | Claude 실제 실행 | 계획 |
+| 10 | 완료 기준 전체: Codex | 계획 |
+
+#### 하네스 버전 올리는 법 (조각 5)
+
+하네스 파일(`nodes/`, `src/`, `skills/`, `learnings.yaml`)을 바꾸는 커밋은 `nodes/nodes.yaml`의 `version`을 함께 올려야 합니다. 저장소의 pre-commit(`git config core.hooksPath .githooks`)과 CI가 `4dd check version`으로 막습니다. 시험(`test/`), 픽스처(`fixtures/`), README만 바꾸면 올리지 않습니다.
+
+| 바뀐 것 | 올릴 자리 | 예 |
+|---|---|---|
+| 지시문이나 주의점(공통 층)만 | 끝자리 | 0.3.0 → 0.3.1 |
+| 관문·노드·검사·코드, 원장 이벤트나 필드를 더함 | 가운데 자리 | 0.3.0 → 0.4.0 |
+| 원장 형식(`ledger.ts`의 `SCHEMA_VERSION`)이 바뀌어 이미 있는 이벤트를 다르게 읽어야 함 | 앞자리 | 0.4.0 → 1.0.0 |
+
 전체 조각과 순서는 [하네스 설계의 「구현 조각」](../docs/harness-design.md#구현-조각)에 있습니다.
 
 ## 폴더
@@ -103,6 +130,8 @@ src/review.ts               검토 페이지 HTML (N04 스펙·시나리오, N15
 src/feedback.ts             스프린트 리뷰 피드백: 분류 형식과 관문, 다음 스프린트의 스토리, 다시 연 기능 (N33, 조각 4)
 src/replay.ts               시험 세트: 쌓기(N29), 세트 고르기, 하네스 버전·프로젝트 꺼내기, 다시 돌리기, 흔들림과 비교 (4dd replay, 조각 4)
 src/retro.ts                회고: 스프린트의 기록과 지표, 회고 패킷, 회고·개선 항목 관문, 학습 후보, 서비스 완성까지 남은 것 (N41~N44, 조각 4)
+src/version.ts              하네스 버전 검사: 하네스 파일이 바뀌면 nodes.yaml의 version이 올랐나 (4dd check version, 조각 5)
+src/learn.ts                학습 승격: 하네스 버전별 지표와 규칙 전후 (조각 5)
 nodes/nodes.yaml            노드 정의의 원본 (Stage 2)
 nodes/instructions/         작업 세션과 리뷰 세션이 받는 노드 지시문
 skills/4dd-po/              PO 창구 스킬 원본 (4dd init이 프로젝트의 .claude/skills/로 넣음)
@@ -122,6 +151,7 @@ npm install
 npm test
 npm run typecheck
 node src/cli.ts check trace fixtures/login-backend
+node src/cli.ts check version --staged          # 하네스 파일을 바꿨으면 버전을 올렸나 (pre-commit이 부름, CI는 --range)
 node src/cli.ts status <프로젝트 폴더>
 node src/cli.ts init <새 폴더>          # 시험 프로젝트를 새 git 저장소로
 node src/cli.ts check path specs/login/spec.md --node N22 --root <프로젝트 폴더>

@@ -21,10 +21,14 @@
 # review·approve: 노드가 끝나면 검토 페이지를 만들어 사람 승인을 기다린다. 승인되면 스테이지 패킷을 남긴다.
 # on_fail:  판단 노드가 실패했을 때 실패 원인(통제 어휘)별로 갈 곳. human은 사람을 기다린다.
 #           then은 고친 뒤 이어서 갈 곳이다. 앞 스테이지로 돌아가면 다음 승인 뒤 then으로 돌아온다(confirm: 사람이 먼저 승인).
+#           작업 노드에는 노드가 스스로 남기는 원인만 둔다(confirm: reviewer, 조각 5: N24 test_wrong → N23).
+#           리뷰 세션(review의 지시문, 읽기 전용)이 맞다고 할 때만 그리로 가고, 아니라고 하면 그 작업 노드를 다시 한다.
 # on_reject: 작업 노드의 사람 승인이 되돌려졌을 때 사람이 고를 수 있는 노드.
 # otherwise: 원인 단어 없이 실패했을 때 갈 곳 (N12 → N01).
 
-version: 0.2.0
+# version: 하네스 버전 (조각 5). 하네스 파일(nodes/, src/, skills/, learnings.yaml)을 바꾸면 올려야 하고 pre-commit과 CI가 막는다.
+#   끝자리: 지시문이나 주의점(공통 층)만 바뀜 · 가운데 자리: 관문·노드·검사·코드·원장 이벤트를 더함 · 앞자리: 원장 형식(schema_version)이 바뀜
+version: 0.3.0
 defaults:
   budget: 3            # 판단 노드별 연속 실패 한도
   task_budget: 10      # 작업 하나(Stage 0·1에서는 기능 하나)의 되돌림 총합 한도
@@ -274,6 +278,11 @@ N24:
     platform_run: ["{e2e.build}", "{e2e.run_files} {task.scenario_files}"]
     platforms: [web]      # 화면 작업이면 빠른 웹 플로우로 화면까지 이었는지 바로 확인 (2026-11-27 오너 결정: 단위 테스트만 보고 넘어가 N26에서 돌아오던 왕복을 줄임)
     expect: pass
+  on_fail:
+    - when: test_wrong          # N23의 테스트가 스펙이나 기존 API 계약과 달라 테스트대로는 맞게 구현할 수 없다고 이 노드가 남기면 (조각 5, 2026-12-03 승인)
+      goto: N23
+      confirm: reviewer         # 리뷰 세션(L1)이 맞다고 할 때만 N23으로 가서 테스트를 다시 씀. 아니라고 하면 N24를 다시 함
+      review: instructions/N24.review.md
 
 N25:
   name: Refactor · 코드 정리

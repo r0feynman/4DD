@@ -130,7 +130,9 @@ function afterHuman(nodes: NodeSet, h: Human, end: NodeEnd, failures: Failure[],
     case "reclassify": {
       const cause = h.cause ?? causeOf(end);
       const r = stageRoute(nodes, end.node, cause);
-      // 작업 노드는 같은 노드를 다시 한다. 다만 사람이 앞 스테이지 원인(스펙·설계)으로 바로잡으면 그 경로로 (사람 승인 뒤)
+      // 작업 노드는 같은 노드를 다시 한다. 다만 사람이 앞 스테이지 원인(스펙·설계)으로 바로잡으면 그 경로로 (사람 승인 뒤).
+      // 작업 노드가 스스로 남기는 원인(N24의 test_wrong)으로 바로잡으면 사람의 바로잡기가 확인이므로 그 노드(N23)로 (조각 5)
+      if (getNode(nodes, end.node).kind === "work" && r?.reviewer && r.goto !== "human") return { kind: "node", node: r.goto };
       if (getNode(nodes, end.node).kind === "work" && !goesBack(nodes, end.node, r)) return { kind: "node", node: end.node };
       if (!r || r.goto === "human" || r.confirm) return { kind: "human", node: end.node, reason: cause };
       return { kind: "node", node: r.goto };
@@ -352,7 +354,11 @@ export function decideNext(events: LedgerEvent[], nodes: NodeSet, workType: Work
     return after ? toStep(after) : { kind: "pick" };
   }
   // 실패
-  if (node.kind === "work") return { kind: "node", node: end.node };
+  if (node.kind === "work") {
+    // 작업 노드가 남기고 리뷰 세션이 확인한 원인은 정해진 노드로 (조각 5: N24의 test_wrong → N23). 그 밖에는 같은 노드를 다시
+    const claimed = end.cause ? failRoute(nodes, end.node, end.cause) : null;
+    return { kind: "node", node: claimed?.reviewer && claimed.goto !== "human" ? claimed.goto : end.node };
+  }
   // 하네스가 원인 경로 대신 갈 곳을 정해 두었으면 그리로 (N27이 인수 테스트를 고치라고 함 → N22)
   if (end.next) return { kind: "node", node: end.next };
   // 원인 단어 없이 실패하는 판단 노드 (N12 → 사람)

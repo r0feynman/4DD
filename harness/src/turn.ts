@@ -11,7 +11,7 @@ import { GATE_DIR, REVIEW_NOTE_HEAD, runGate, type GateOutcome } from "./gate.ts
 import { checkDiff } from "./guard.ts";
 import { appendEvent, nextId, readEvents } from "./ledger.ts";
 import { ledgerIntact, ledgerSnapshot } from "./lock.ts";
-import { getNode, resolveWrites, sessionScope, type Cause, type NodeDef, type NodeSet } from "./nodes.ts";
+import { claimableCauses, getNode, resolveWrites, sessionScope, type Cause, type NodeDef, type NodeSet } from "./nodes.ts";
 import { matchesAny } from "./glob.ts";
 import { sprintTag } from "./route.ts";
 import { loadState, type State } from "./state.ts";
@@ -128,8 +128,19 @@ export function runSessionNode(opts: SessionNodeOptions): SessionNodeOutcome {
     notes.push(review.summary);
   }
 
+  // 7. 작업 노드가 스스로 남긴 원인 (조각 5: N24의 test_wrong). 관문이 실패했고 세션이 그 원인을 남겼으면 리뷰 세션(L1)이 확인한다.
+  //    맞으면 그 원인으로 실패시켜 정해진 노드(N23)로 보내고, 아니면 원인 없이 실패시켜 같은 노드를 다시 한다
+  let claim: ClaimReview | undefined;
+  const claimed = !stop && turn.ok && diff.violations.length === 0 && gate && !gate.passed && !gate.cause ? claimedCause(nodes, nodeId, turn.text) : null;
+  if (claimed) {
+    claim = runClaimReview({ ...opts, feature, runId, env, timeoutMs, gateSummary: gate!.summary, ...claimed });
+    if (claim.stop) stop = claim.stop;
+    else if (claim.confirmed) cause = claimed.cause;
+    notes.push(claim.summary);
+  }
+
   const passed = !stop && turn.ok && diff.violations.length === 0 && (gate?.passed ?? true) && (review?.passed ?? true);
-  const both = review?.turn ? sumTurns(turn, review.turn) : turn;
+  const both = [review?.turn, claim?.turn].reduce<TurnResult>((a, t) => (t ? sumTurns(a, t) : a), turn);
   // Figma 호출: Claude는 훅이 원장에 남긴 것, Codex는 차례 출력에서 센 것 (그린 세션과 리뷰 세션 합)
   const figmaCalls = node.figma
     ? [turn, review?.turn].reduce((a, t) => ({ read: a.read + (t?.figmaCalls?.read ?? 0), write: a.write + (t?.figmaCalls?.write ?? 0) }), countFigmaCalls(readEvents(root).events, runId))
@@ -144,7 +155,7 @@ export function runSessionNode(opts: SessionNodeOptions): SessionNodeOutcome {
     ...(cause && !passed ? { cause } : {}),
     ...(passed && gate?.alreadyMet ? { already_met: true } : {}),
     session: turn.sessionId,
-    loaded: [...ctx.loaded, ...(review?.loaded ?? [])],
+    loaded: [...ctx.loaded, ...(review?.loaded ?? []), ...(claim?.loaded ?? [])],
     ...(both.tokens ? { tokens: both.tokens } : {}),
     ...(both.costUsd !== undefined ? { cost_usd: both.costUsd } : {}),
     ...(sessionCost ? { session_cost: sessionCost } : {}),
@@ -152,6 +163,10 @@ export function runSessionNode(opts: SessionNodeOptions): SessionNodeOutcome {
     ...(both.turns !== undefined ? { turns: both.turns } : {}),
     ...(figmaCalls ? { figma_calls: figmaCalls } : {}),
   });
+  if (claimed && claim?.confirmed && !stop) {
+    // 리뷰 세션이 확인한 원인: 분류 기록을 남긴다 (사람을 부르지 않음)
+    appendEvent(root, H, { type: "classify", run: runId, node: nodeId, cause: claimed.cause, by: "agent", needs_human: false });
+  }
   loadState(root); // state.json을 원장에 맞춘다
 
   const head = stop ? `${nodeId} 멈춤: ${stop}` : passed ? `${nodeId} 통과` : `${nodeId} 실패`;
@@ -347,6 +362,106 @@ const FIX_ROUTE: Record<"behavior" | "structure" | "acceptance_test" | "unit_tes
   // 동작은 이미 설계대로인데 그것을 확인하는 단위 테스트가 없음: 새 테스트는 처음부터 통과하므로 N23의 「처음엔 실패」를 면제하고 다시 리뷰 (2026-11-27 실제 실행)
   unit_test: { label: "동작은 맞는데 그 동작의 단위 테스트가 없음 (N23에서 테스트만 더함, 처음부터 통과해도 됨, 그 뒤 N27)", next: "N23", then: "N27" },
 };
+
+// ---------------------------------------------------------------- 작업 노드가 남긴 원인의 확인 (조각 5: N24 test_wrong, 승인 L1)
+
+/** 확인 리뷰가 돌려줄 정해진 출력 형식 */
+export const CLAIM_SCHEMA = {
+  type: "object",
+  properties: {
+    confirm: { type: "boolean" },
+    why: { type: "string", description: "한국어 한두 문장 (다음 차례의 맥락에 들어감)" },
+    tests: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: { file: { type: "string" }, line: { type: ["integer", "null"] }, why: { type: "string" } },
+        required: ["file", "line", "why"],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ["confirm", "why", "tests"],
+  additionalProperties: false,
+} as const;
+
+export interface ClaimVerdict {
+  confirm: boolean;
+  why: string;
+  tests: { file: string; line: number | null; why: string }[];
+}
+
+export function parseClaimVerdict(v: unknown): ClaimVerdict | null {
+  if (typeof v !== "object" || v === null) return null;
+  const o = v as Record<string, unknown>;
+  if (typeof o.confirm !== "boolean") return null;
+  const tests = Array.isArray(o.tests)
+    ? o.tests.filter((t): t is Record<string, unknown> => typeof t === "object" && t !== null).map((t) => ({ file: String(t.file ?? ""), line: typeof t.line === "number" ? t.line : null, why: String(t.why ?? "") }))
+    : [];
+  return { confirm: o.confirm, why: String(o.why ?? "").trim(), tests };
+}
+
+/**
+ * 세션의 마지막 말에서 이 노드가 스스로 남길 수 있는 원인을 찾는다: `test_wrong: tests/unit/x.test.ts:12 — …` 꼴의 줄.
+ * 여러 줄이면 마지막 줄. 이 노드에 그런 원인이 없으면 null
+ */
+export function claimedCause(nodes: NodeSet, nodeId: string, text: string): { cause: Cause; claim: string; review: string } | null {
+  const claimable = claimableCauses(nodes, nodeId);
+  if (!claimable.length || !text) return null;
+  const lines = text.split("\n").map((l) => l.trim().replace(/^[-*>]\s*/, "").replace(/^`|`$/g, ""));
+  for (const line of [...lines].reverse()) {
+    for (const c of claimable) {
+      const m = new RegExp(`^\\**${c.cause}\\**\\s*[:：]\\s*(.+)$`).exec(line);
+      if (m && m[1].trim().length >= 5) return { cause: c.cause, claim: m[1].trim(), review: c.review };
+    }
+  }
+  return null;
+}
+
+interface ClaimReview {
+  confirmed: boolean;
+  stop?: string;
+  summary: string;
+  turn?: TurnResult;
+  loaded: ReturnType<typeof buildContext>["loaded"];
+}
+
+/** 작업 세션이 남긴 원인을 새 리뷰 세션(읽기 전용)이 확인한다. 확인 결과는 관문 요약 파일에 붙어 다음 차례의 맥락이 된다 */
+function runClaimReview(
+  o: SessionNodeOptions & { feature: string | null; runId: string; env: Record<string, string>; timeoutMs: number; gateSummary: string; cause: Cause; claim: string; review: string },
+): ClaimReview {
+  const { root, nodes, nodeId, task, feature, runId } = o;
+  const rctx = buildContext({ root, nodes, nodeId, task, feature, instruction: o.review, readOnly: true });
+  const prompt = [
+    rctx.prompt.trimEnd(),
+    `## 작업 세션의 주장 (${o.cause})\n${o.claim}`,
+    `## 관문 결과 (이번 차례, 실패)\n${o.gateSummary.trim()}`,
+  ].join("\n\n") + "\n";
+  const sessionsBefore = readEvents(root).events.filter((e) => e.type === "hook_run" && e.check === "session" && e.run === runId).length;
+  const snap = ledgerSnapshot(root);
+  const turn = o.adapter.runTurn({ root, prompt, sessionId: null, env: o.env, timeoutMs: o.timeoutMs, readOnly: true, jsonSchema: CLAIM_SCHEMA });
+  let stop: string | undefined;
+  const intact = ledgerIntact(root, snap);
+  if (!intact.allowed) stop = `원장이 확인 리뷰 동안 바뀌었습니다: ${intact.reason}`;
+  const sessionsAfter = readEvents(root).events.filter((e) => e.type === "hook_run" && e.check === "session" && e.run === runId).length;
+  if (!stop && turn.ok && sessionsAfter <= sessionsBefore) stop = `훅이 돌지 않았습니다 (${o.adapter.agent} 확인 리뷰 세션 시작 기록 없음)`;
+  const diff = checkDiff(root, nodeId, runId, true, nodes, feature);
+  const verdict = turn.ok ? parseClaimVerdict(turn.structured ?? safeJson(turn.text)) : null;
+  const confirmed = !stop && !!verdict?.confirm && diff.violations.length === 0;
+  const lines = [`작업 세션이 남긴 원인 ${o.cause}: ${o.claim}`];
+  if (stop) lines.push(`확인 리뷰 멈춤: ${stop}`);
+  else if (!turn.ok) lines.push(`확인 리뷰 세션이 실패해 원인을 받지 않았습니다 (${turn.error ?? "알 수 없는 오류"}). 같은 노드를 다시 합니다`);
+  else if (!verdict) lines.push("확인 리뷰 결과를 정해진 형식으로 읽지 못해 원인을 받지 않았습니다. 같은 노드를 다시 합니다");
+  else if (confirmed) {
+    const to = claimableCauses(nodes, nodeId).find((c) => c.cause === o.cause)?.goto ?? "-";
+    lines.push(`리뷰 세션이 맞다고 했습니다 → ${to}에서 테스트를 다시 씁니다: ${verdict.why}`, ...verdict.tests.map((t) => `- ${t.file}${t.line ? `:${t.line}` : ""} ${t.why}`));
+  } else lines.push(`리뷰 세션이 아니라고 했습니다 (테스트가 맞음, 구현을 고칩니다): ${verdict.why}`);
+  if (diff.violations.length) lines.push(diff.message);
+  const summary = lines.join("\n");
+  mkdirSync(join(root, GATE_DIR), { recursive: true });
+  writeFileSync(join(root, GATE_DIR, `${runId}.summary.md`), `${o.gateSummary.trim()}\n\n${summary}\n`, "utf8");
+  return { confirmed, ...(stop ? { stop } : {}), summary, turn, loaded: rctx.loaded };
+}
 
 // ---------------------------------------------------------------- 관문의 리뷰 세션 (조각 2: N13, N14, 승인 L1)
 

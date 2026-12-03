@@ -1,7 +1,21 @@
 #!/bin/sh
-# 4DD: 저장소 문서와 오너용 아티팩트 「4DD 개발론」이 어긋난 채로 커밋되지 않게 막는다.
-# 켜기: git config core.hooksPath .githooks
+# 4DD 저장소의 커밋 검사. 켜기: git config core.hooksPath .githooks
 changed=$(git diff --cached --name-only)
+
+# 1. 하네스 버전 (조각 5): 하네스 파일(nodes/, src/, skills/, learnings.yaml)이 바뀌면 harness/nodes/nodes.yaml의 version을 올려야 한다
+if echo "$changed" | grep -qE '^harness/(nodes/|src/|skills/|learnings\.yaml$)'; then
+  if [ -d harness/node_modules ]; then
+    node harness/src/cli.ts check version --staged || {
+      echo "" >&2
+      echo "커밋을 막았습니다. harness/nodes/nodes.yaml의 version을 올린 뒤 함께 커밋하세요 (지시문·주의점만 바뀜: 끝자리, 관문·노드·검사·코드: 가운데 자리, 원장 형식: 앞자리)." >&2
+      exit 1
+    }
+  else
+    echo "[4DD] harness/node_modules가 없어 하네스 버전 검사를 건너뜁니다 (CI가 다시 봅니다)" >&2
+  fi
+fi
+
+# 2. 저장소 문서와 오너용 아티팩트 「4DD 개발론」이 어긋난 채로 커밋되지 않게 막는다
 echo "$changed" | grep -qE '^(README\.md|docs/|site/|docs-view/)' || exit 0
 if ! python3 docs-view/build.py check; then
   echo "" >&2

@@ -8,6 +8,19 @@ import { join } from "node:path";
 import { z } from "zod";
 import { CAUSES, NODE_ID, PACKETS } from "./nodes.ts";
 
+/** 학습 항목이 바뀐 일 (조각 5): 거르기, 시험, 승격, 퇴역, 공통 층으로 올림 */
+export const LEARNING_ACTIONS = ["triage", "trial", "promote", "retire", "common"] as const;
+/**
+ * 학습 항목 판정 (조각 5). 거르기: rule(규칙) · spec(스펙에 둘 것) · once(한 번뿐)
+ * · 시험: better(흔들림보다 크게 나아짐) · same(차이 없음) · worse(나빠짐) · incomplete(다 돌지 못함)
+ */
+export const LEARNING_VERDICTS = ["rule", "spec", "once", "better", "same", "worse", "incomplete"] as const;
+/**
+ * 퇴역이나 미룸의 까닭 (조각 5): spec·once(거르기) · worse(시험에서 나빠짐) · no_gain(세 스프린트 동안 나아지지 않음)
+ * · budget(크기 예산을 넘음) · stale(지시문이 승격 때와 다름) · no_evidence(근거가 원장에 없음) · human(사람이 정함) · cost(시험 비용 상한)
+ */
+export const LEARNING_REASONS = ["spec", "once", "worse", "no_gain", "budget", "stale", "no_evidence", "human", "cost"] as const;
+
 /** 스프린트 리뷰 피드백의 분류 (조각 4 N33): 새 요구, 화면 수정, 버그, 의견 */
 export const FEEDBACK_KINDS = ["new", "screen", "bug", "opinion"] as const;
 export type FeedbackKind = (typeof FEEDBACK_KINDS)[number];
@@ -290,6 +303,29 @@ export const EventSchema = z.discriminatedUnion("type", [
     stopped: z.number().int().min(0),
     agent: z.enum(["claude", "codex"]).optional(),
     from: Id("RP").optional(),
+  }),
+  /**
+   * 학습 항목의 상태가 바뀜 (조각 5, 명세 「원장 이벤트」). 항목의 글은 .4dd/learnings.yaml에 있고 원장에는 ID와 판정만.
+   * triage: 회고(N44)가 거름 (verdict rule·spec·once, escalate: 그 노드에 같은 뜻의 주의점이 이미 있어 하네스 변경으로 올림)
+   * · trial: 시험 세트로 지금 규칙과 견줌 (compare, verdict) · promote: 승격된 주의점이 됨 (grade L1·human)
+   * · retire: 퇴역 (reason) · common: 공통 층으로 올림 (layer common)
+   */
+  z.strictObject({
+    type: z.literal("learning"),
+    ...Common,
+    id: Id("L"),
+    action: z.enum(LEARNING_ACTIONS),
+    /** 주의점을 넣을 노드 */
+    node: Node.optional(),
+    layer: z.enum(["project", "common"]).default("project"),
+    grade: z.enum(["L1", "human"]).optional(),
+    compare: Id("RP").optional(),
+    verdict: z.enum(LEARNING_VERDICTS).optional(),
+    review: Id("RV").optional(),
+    reason: z.enum(LEARNING_REASONS).optional(),
+    escalate: z.boolean().optional(),
+    /** 어느 스프린트의 회고에서 (거르기, 시험) */
+    sprint: Sprint.optional(),
   }),
   z.strictObject({ type: z.literal("commit"), ...Common, sha: z.string().regex(/^[0-9a-f]{7,40}$/), node: Node, task: Task.nullable() }),
   /** paused: 작업 수 한도로 잠시 멈춤 (그대로 다시 돌리면 됨) · stopped: 사람이 고치고 승인해야 다시 감 · error: 하네스 오류 */

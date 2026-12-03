@@ -13,7 +13,7 @@ import { GATE_DIR, runGate, taskPlatforms, taskScenarios } from "./gate.ts";
 import { git } from "./git.ts";
 import { appendEvent, nextId, readEvents, type LedgerEvent } from "./ledger.ts";
 import { baselineDiff, computeBaseline, writeBaseline } from "./lock.ts";
-import { budgetFor, getNode, loadNodes, resolveWrites, type Cause, type NodeSet } from "./nodes.ts";
+import { budgetFor, failRoute, getNode, loadNodes, resolveWrites, type Cause, type NodeSet } from "./nodes.ts";
 import { matchesAny } from "./glob.ts";
 import { featureOfTask, featurePath, featureWorkType, openQuestions, readSprint, readText } from "./plan.ts";
 import { DeviceError, deviceDown, deviceSettings, deviceUp } from "./device.ts";
@@ -502,7 +502,9 @@ export function runLoop(opts: RunOptions): RunOutcome {
     }
     const s = loadState(root).state;
     if (s.status === "waiting_human") return finish("wait_human", `${summary}\n${waitingMessage(s)}`);
-    if ((s.fails[nodeId] ?? 0) >= budgetFor(nodes, nodeId) || s.task_backtracks >= nodes.defaults.task_budget) {
+    // 리뷰 세션이 확인한 작업 노드의 원인(N24의 test_wrong)은 그 노드의 잘못이 아니라 다른 노드로 고치러 가는 것이므로 노드 횟수로 멈추지 않는다 (작업 전체 횟수는 봄, 조각 5)
+    const routedAway = node.kind === "work" && !!cause && !!failRoute(nodes, nodeId, cause)?.reviewer;
+    if ((!routedAway && (s.fails[nodeId] ?? 0) >= budgetFor(nodes, nodeId)) || s.task_backtracks >= nodes.defaults.task_budget) {
       needHuman(root, nodes, runId, nodeId, "budget_exceeded");
       return finish("wait_human", `횟수 제한을 넘었습니다 (${nodeId} 연속 ${s.fails[nodeId] ?? 0}번, ${task ? "작업" : "기능"} 전체 ${s.task_backtracks}번)\n${summary}\n${waitingMessage(loadState(root).state)}`);
     }

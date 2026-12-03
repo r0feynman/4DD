@@ -29,6 +29,8 @@ import { writeProgress } from "./progress.ts";
 import { featureOfTask, STORY_TYPES, type StoryType } from "./plan.ts";
 import { bootedSerial, DeviceError, deviceDown, deviceSettings, deviceUp } from "./device.ts";
 import { figmaAccess, figmaCheck, figmaSetupHint } from "./figma.ts";
+import { checkRange, checkStaged, VersionError } from "./version.ts";
+import { renderLearningReport } from "./learn.ts";
 
 const USAGE = `사용법: 4dd <명령>
 
@@ -58,6 +60,7 @@ const USAGE = `사용법: 4dd <명령>
   check hook --tool <claude|codex>             훅 입구 (표준 입력의 훅 JSON을 읽음)
   check commit                                 git pre-commit 입구
   check diff --node <노드> [--run NR..] [--revert]  마지막 커밋 뒤 이 노드에서 고칠 수 없는 곳이 바뀌었는지
+  check version [--staged | --range <기준>..<끝>]  하네스 파일(nodes/, src/, skills/, learnings.yaml)이 바뀌었는데 nodes.yaml의 version을 올리지 않았으면 막음. pre-commit은 --staged, CI는 --range (0 · 2 막음, 조각 5)
   gate <노드> --task <작업> [--run NR..] [--root 폴더]  관문을 돌리고 원장에 남긴다 (0 통과 · 1 실패)
   context <노드> --task <작업> [--root 폴더]   세션에 보낼 지시문과 「이번 작업」을 출력
   turn <노드> --task <작업> [--agent claude|codex] [--root 폴더]  작업 세션 노드 한 차례만 돌린다 (점검용)
@@ -214,6 +217,30 @@ function check(sub: string | undefined, args: string[]): number {
       const r = checkCommit(resolve("."), process.env);
       err(r.message);
       return r.exitCode;
+    }
+    case "version": {
+      // 하네스 버전 검사 (조각 5): 하네스 저장소에서 부른다 (pre-commit, CI)
+      try {
+        const range = str(opt.range);
+        let r;
+        if (range) {
+          const [base, head] = range.split("..");
+          if (head === undefined) break;
+          r = checkRange(base, head || "HEAD");
+        } else r = checkStaged();
+        if (r.ok) {
+          out(r.detail);
+          return 0;
+        }
+        err(`[4DD] ${r.detail}`);
+        return 2;
+      } catch (e) {
+        if (e instanceof VersionError) {
+          err(`[4DD] ${e.message}`);
+          return 1;
+        }
+        throw e;
+      }
     }
     case "diff": {
       const nodeId = str(opt.node);
@@ -441,7 +468,7 @@ function main(argv: string[]): number {
       const { opt } = parseArgs(rest);
       const root = resolve(str(opt.root) ?? ".");
       const nodes = loadNodes();
-      const r = writeReport(root, nodes, (events) => [renderSprintReport(root, events, nodes), renderReplayReport(events)].filter(Boolean).join("\n"));
+      const r = writeReport(root, nodes, (events) => [renderSprintReport(root, events, nodes), renderReplayReport(events), renderLearningReport(events, nodes)].filter(Boolean).join("\n"));
       const sprint = str(opt.sprint);
       if (sprint) {
         // 조각 4: 그 스프린트의 회고 패킷 (하네스가 원장으로 만듦, 회고 노드가 시작하기 전까지의 기록)
