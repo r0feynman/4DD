@@ -19,6 +19,7 @@ import { loadNodes, type NodeSet } from "./nodes.ts";
 import { activeNotes, budgetOf, instructionHash, ISSUE_WORD, shortHash, type Budget, type Note, type NoteIssue } from "./notes.ts";
 import { compareRuns } from "./replay.ts";
 import { candidateSource, readLearnings, writeLearnings, type Learning, type Trial } from "./retro.ts";
+import { addToCommon, settleCommon } from "./common.ts";
 import { sprintDir } from "./sprintreview.ts";
 import { safeJson } from "./turn.ts";
 
@@ -95,9 +96,13 @@ export interface PromotionPlan {
   issues: NoteIssue[];
 }
 
-const REASON_WORD: Record<string, string> = { worse: "시험에서 나빠짐", no_gain: `${NO_GAIN_SPRINTS} 스프린트 동안 나아지지 않음`, stale: "지시문이 승격 때와 다름", no_evidence: "근거가 원장에 없음", budget: "크기 예산을 넘음", human: "사람이 정함" };
+const REASON_WORD: Record<string, string> = { gain: "이 프로젝트에서 다시 견주어 나아짐", used: "다음 스프린트에서 쓰임", worse: "시험에서 나빠짐", no_gain: `${NO_GAIN_SPRINTS} 스프린트 동안 나아지지 않음`, stale: "지시문이 승격 때와 다름", no_evidence: "근거가 원장에 없음", budget: "크기 예산을 넘음", human: "사람이 정함" };
 const ACTION_WORD: Record<string, string> = { retire: "퇴역", retrial: "다시 시험", common: "공통 층으로", uncommon: "공통 층에서 빼기" };
-export const proposalWord = (p: NonNullable<Learning["proposal"]>) => `${ACTION_WORD[p.action] ?? p.action} · ${REASON_WORD[p.reason] ?? p.reason}`;
+/** 제안의 말. 공통 층 사본의 「공통 층으로」는 「공통으로 확정」 */
+const COMMON_REASON_WORD: Record<string, string> = { gain: "이 프로젝트에서 다시 견주어 나아짐", worse: "이 프로젝트에서 다시 견주어 나빠짐", no_gain: "이 프로젝트에서 다시 견주어 차이 없음" };
+const reasonWord = (reason: string, scope?: string) => (scope === "common" ? COMMON_REASON_WORD[reason] : undefined) ?? REASON_WORD[reason] ?? reason;
+export const proposalWord = (p: NonNullable<Learning["proposal"]>, scope?: string) =>
+  `${p.action === "common" && scope === "common" ? "공통으로 확정" : (ACTION_WORD[p.action] ?? p.action)} · ${reasonWord(p.reason, scope)}`;
 
 /**
  * 승격 차례를 정한다 (N44 뒤, 시험 다음). 학습 항목에 사람이 정할 제안을 적고(하네스만 씀), L1에 보낼 줄을 돌려준다.
@@ -112,7 +117,7 @@ export function planPromotions(root: string, nodes: NodeSet = loadNodes(), sprin
   const sim = [...active];
   const plan: PromotionPlan = { l1: [], blocked: [], proposed: [], issues };
   let changed = false;
-  const propose = (l: Learning, action: "retire" | "retrial", reason: string, why: string) => {
+  const propose = (l: Learning, action: "retire" | "retrial" | "common" | "uncommon", reason: string, why: string) => {
     l.proposal = { action, reason, why, ...(sprint ? { sprint } : {}) };
     plan.proposed.push(l.id);
     changed = true;
@@ -120,6 +125,13 @@ export function planPromotions(root: string, nodes: NodeSet = loadNodes(), sprin
   for (const l of [...list].sort((a, b) => idNum(a.id) - idNum(b.id))) {
     if (l.proposal || l.status !== "trial" || !l.node || !l.line || !l.trial) continue;
     const v = l.trial.verdict;
+    // 공통 층(시험 중)의 사본 (5단계): 이 프로젝트에서 다시 견준 결과로 사람에게 제안한다 (L1에 보내지 않음)
+    if (l.scope === "common") {
+      if (v === "better") propose(l, "common", "gain", `시험 ${l.trial.compare}에서 그 줄을 뺀 것보다 나았습니다`);
+      else if (v === "worse") propose(l, "uncommon", "worse", `시험 ${l.trial.compare}에서 그 줄이 있는 쪽이 나빴습니다`);
+      else if (v === "same") propose(l, "uncommon", "no_gain", `시험 ${l.trial.compare}에서 차이가 없었습니다`);
+      continue;
+    }
     if (v === "better" && l.held?.compare !== l.trial.compare) {
       const f = fits(sim, l.node, l.line, budget);
       if (f.ok) {
@@ -128,6 +140,14 @@ export function planPromotions(root: string, nodes: NodeSet = loadNodes(), sprin
       } else plan.blocked.push({ id: l.id, why: `${l.node}의 주의점이 예산(${budget.lines}줄·${budget.chars}자)에 차 있습니다 (지금 ${f.lines}줄·${f.chars}자, 이 줄 ${l.line.length}자). 퇴역할 주의점을 고르면 다음 승격 차례에 다시 봅니다` });
     } else if (v === "worse") propose(l, "retire", "worse", `시험 ${l.trial.compare}에서 나빠졌습니다`);
     else if (noGain(l)) propose(l, "retire", "no_gain", `시험 ${trialHistory(l).map((t) => `${t.compare}(${t.sprint ?? "-"})`).join(", ")}에서 나아지지 않았습니다`);
+  }
+  // 5단계: 이 프로젝트에서 승격된 줄이 다음 스프린트에서 쓰였으면 공통 층으로 올릴지 사람에게 묻는다 (거절하면 다시 묻지 않음)
+  const events = readEvents(root).events;
+  const used = new Set(events.flatMap((e) => (e.type === "sprint" && e.action === "start" ? (e.notes ?? []) : [])));
+  for (const l of list) {
+    if ((l.scope ?? "project") !== "project" || l.status !== "promoted" || l.proposal || l.common_id || l.common_declined || !used.has(l.id)) continue;
+    if (issues.some((i) => i.id === l.id)) continue;
+    propose(l, "common", "used", `${l.node}의 맥락에 들어간 뒤로 다른 프로젝트에도 맞는지 사람이 정합니다`);
   }
   for (const i of issues) {
     if (i.layer !== "project") continue;
@@ -167,7 +187,7 @@ export function renderLearnPacket(root: string, nodes: NodeSet, sprint: string, 
   const proposals = list.filter((l) => l.proposal && l.status !== "retired");
   L.push("", `## 사람이 정할 것 (${proposals.length}개, 승격 검토 페이지)`);
   if (!proposals.length) L.push("- 없음");
-  for (const l of proposals) L.push(`- ${l.id} · ${proposalWord(l.proposal!)} · ${l.node ?? "-"} 「${l.line ?? l.change.slice(0, 80)}」 · ${l.proposal!.why}`);
+  for (const l of proposals) L.push(`- ${l.id} · ${proposalWord(l.proposal!, l.scope)} · ${l.node ?? "-"} 「${l.line ?? l.change.slice(0, 80)}」 · ${l.proposal!.why}`);
   L.push("", `## 예산이 차서 승격 리뷰에 보내지 못한 줄 (${plan.blocked.length}개)`);
   if (!plan.blocked.length) L.push("- 없음");
   for (const b of plan.blocked) L.push(`- ${b.id}: ${b.why}`);
@@ -342,7 +362,7 @@ export function runPromotion(opts: PromoteOptions): PromoteOutcome {
   const pending = readLearnings(root).filter((l) => l.proposal && l.status !== "retired");
   out.text = [
     `승격: ${out.promoted.join(", ") || "없음"} · 시험 중으로 둠: ${out.held.join(", ") || "없음"}${out.blocked.length ? ` · 예산이 차 보내지 못함: ${out.blocked.join(", ")}` : ""}`,
-    ...(pending.length ? [`사람이 정할 것 ${pending.length}개: ${pending.map((l) => `${l.id} ${proposalWord(l.proposal!)}`).join(", ")} (PO 창구가 4dd review --learn으로 승격 검토 페이지를 만듦)`] : []),
+    ...(pending.length ? [`사람이 정할 것 ${pending.length}개: ${pending.map((l) => `${l.id} ${proposalWord(l.proposal!, l.scope)}`).join(", ")} (PO 창구가 4dd review --learn으로 승격 검토 페이지를 만듦)`] : []),
     ...(out.stop ? [`승격 리뷰 멈춤: ${out.stop}`] : []),
   ].join("\n");
   return out;
@@ -360,6 +380,12 @@ export interface HumanDecision {
   why?: string;
 }
 
+/** 마지막 applyProposals가 올린 하네스 버전 (공통 층을 바꾸면) */
+let lastBump: string | null = null;
+let commonTouched = false;
+/** 마지막 applyProposals가 공통 층을 바꿨나, 올린 하네스 버전 */
+export const lastCommonChange = () => ({ touched: commonTouched, bumped: lastBump });
+
 /** 사람이 정할 제안 (아직 퇴역하지 않은 항목) */
 export function pendingProposals(root: string): Learning[] {
   return readLearnings(root)
@@ -371,7 +397,7 @@ export function pendingProposals(root: string): Learning[] {
 export function renderLearnReview(root: string, sprint: string): string {
   const list = pendingProposals(root);
   const L = [`# ${sprint} 승격 검토 (사람이 정할 것)`, "", "> 승인하면 아래 제안을 모두 따릅니다. 일부만 따르려면 고칠 점에 적습니다 (예: L5는 남겨 주세요).", ""];
-  for (const l of list) L.push(`- ${l.id} · ${proposalWord(l.proposal!)} · ${l.node ?? "-"} 「${l.line ?? l.change.replace(/\s+/g, " ").slice(0, 80)}」 · ${l.proposal!.why}`);
+  for (const l of list) L.push(`- ${l.id} · ${proposalWord(l.proposal!, l.scope)} · ${l.node ?? "-"} 「${l.line ?? l.change.replace(/\s+/g, " ").slice(0, 80)}」 · ${l.proposal!.why}`);
   if (!list.length) L.push("- 없음");
   return L.join("\n") + "\n";
 }
@@ -388,12 +414,19 @@ export function reviewedIds(text: string): string[] {
 export function applyProposals(root: string, H: string, ids: readonly string[], d: HumanDecision, sprint: string | null): string[] {
   const list = readLearnings(root);
   const done: string[] = [];
+  lastBump = null;
+  commonTouched = false;
   const page = { ...(d.review ? { review: d.review } : {}), ...(d.channel ? { channel: d.channel } : {}), ...(d.who ? { who: d.who } : {}), ...(d.comment ? { comment: d.comment } : {}), ...(d.text_hash ? { text_hash: d.text_hash } : {}) };
   for (const id of ids) {
     const l = list.find((x) => x.id === id);
     if (!l?.proposal || l.status === "retired") continue;
     const p = l.proposal;
-    if (p.action === "retire") {
+    if (p.action === "common" || p.action === "uncommon") {
+      commonTouched = true;
+      // 공통 층 (5단계): 프로젝트 층의 줄은 공통(시험 중)으로 올리고, 공통 층 사본은 「공통」으로 확정하거나 공통 층에서 뺀다
+      if (p.action === "common" && (l.scope ?? "project") === "project") lastBump = addToCommon(root, H, l, d, sprint).bumped ?? lastBump;
+      else lastBump = settleCommon(root, H, l, p.action === "common" ? "confirm" : "uncommon", d, sprint) ?? lastBump;
+    } else if (p.action === "retire") {
       l.status = "retired";
       l.retired = { reason: p.reason, why: d.why ?? p.why, ...(sprint ? { sprint } : {}) };
       appendEvent(root, H, { type: "learning", id, action: "retire", ...(l.node ? { node: l.node } : {}), grade: "human", reason: p.reason as "worse", ...(sprint ? { sprint } : {}), ...page });
@@ -449,6 +482,7 @@ export function keepByHuman(root: string, H: string, ids: readonly string[], d: 
     const l = list.find((x) => x.id === id);
     if (!l?.proposal) problems.push(`${id}에는 사람이 정할 제안이 없습니다`);
     else {
+      if (l.proposal.action === "common" && (l.scope ?? "project") === "project") l.common_declined = true;
       delete l.proposal;
       // 「차이 없음」을 세 스프린트 이어 퇴역 제안이 됐던 줄은 시험 기록을 그대로 두면 다음 차례에 또 제안된다. 이력을 마지막 시험 하나로 줄인다
       if (l.trial) l.trials = [l.trial];
@@ -474,8 +508,8 @@ export function learnReviewBody(root: string, sprint: string, files: { path: str
     .filter((l): l is Learning => !!l?.proposal)
     .map((l) => {
       const p = l.proposal!;
-      const tone = ACTION_WORD[p.action] ?? p.action;
-      return `<div class="card" data-card="${esc(l.id)}"><p><span class="id id-L">${esc(l.id)}</span> <b>${esc(tone)}</b> · ${esc(REASON_WORD[p.reason] ?? p.reason)}</p><p>${esc(l.node ?? "-")} 「${esc(l.line ?? l.change.replace(/\s+/g, " ").slice(0, 120))}」</p><p class="muted">${esc(p.why)}</p></div>`;
+      const tone = p.action === "common" && l.scope === "common" ? "공통으로 확정" : (ACTION_WORD[p.action] ?? p.action);
+      return `<div class="card" data-card="${esc(l.id)}"><p><span class="id id-L">${esc(l.id)}</span> <b>${esc(tone)}</b> · ${esc(reasonWord(p.reason, l.scope))}</p><p>${esc(l.node ?? "-")} 「${esc(l.line ?? l.change.replace(/\s+/g, " ").slice(0, 120))}」</p><p class="muted">${esc(p.why)}</p></div>`;
     })
     .join("");
   const promoted = list.filter((l) => l.status === "promoted" && l.approved?.by === "L1" && (!l.approved.sprint || l.approved.sprint === sprint));

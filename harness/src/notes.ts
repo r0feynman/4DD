@@ -12,7 +12,10 @@
 
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { basename } from "node:path";
+import { fileURLToPath } from "node:url";
 import { parse, stringify } from "yaml";
+import { git } from "./git.ts";
 import { loadConfig } from "./config.ts";
 import { readEvents, type LedgerEvent } from "./ledger.ts";
 import { instructionPath, loadNodes, type NodeSet } from "./nodes.ts";
@@ -65,6 +68,8 @@ export function instructionHash(nodes: NodeSet, node: string): string | null {
 /** 공통 층의 항목 (5단계, 하네스 저장소의 learnings.yaml). 형식은 프로젝트 층과 같고 scope common, 어디서 왔나(from)를 둔다 */
 export interface CommonLearning extends Learning {
   from?: { project: string; root_commit?: string; id: string; harness?: string };
+  /** 다른 프로젝트에서 다시 견준 결과 (사람이 승인해 「공통」이 되거나 빠질 때 남김) */
+  checks?: { project: string; compare?: string; verdict: string; at: string }[];
 }
 
 /** 주의점이 될 수 있는 항목을 주의점으로 */
@@ -107,14 +112,43 @@ function ledgerIds(events: LedgerEvent[]): Set<string> {
 
 const byPromotion = (a: Learning, b: Learning) => (a.approved?.at ?? "").localeCompare(b.approved?.at ?? "") || Number(a.id.replace(/\D/g, "")) - Number(b.id.replace(/\D/g, ""));
 
-/** 공통 층 (5단계에서 하네스 저장소의 learnings.yaml을 읽음). 아직 없음 */
-export function readCommonLayer(_root?: string): CommonLearning[] {
-  return [];
+/** 공통 층 파일을 바꿔 끼우는 환경 변수 (시험용). 없으면 하네스 저장소의 learnings.yaml */
+export const COMMON_ENV = "FOURDD_COMMON";
+
+/** 공통 층 파일 (하네스 폴더의 learnings.yaml, 5단계) */
+export function commonFile(env: NodeJS.ProcessEnv = process.env): string {
+  return env[COMMON_ENV] ?? fileURLToPath(new URL("../learnings.yaml", import.meta.url));
 }
 
-/** 공통 층 항목 가운데 이 프로젝트에 넣을 수 있는 것 */
-function commonForProject(_root: string, list: CommonLearning[]): CommonLearning[] {
-  return list.filter((l) => (l.status === "trial" || l.status === "promoted") && l.node && l.line);
+/** 공통 층 (5단계): 모든 프로젝트의 4dd context가 함께 읽는다. 사람이 승인할 때만 바뀐다 */
+export function readCommonLayer(_root?: string, env: NodeJS.ProcessEnv = process.env): CommonLearning[] {
+  const f = commonFile(env);
+  if (!existsSync(f)) return [];
+  const list = parse(readFileSync(f, "utf8")) as unknown;
+  return Array.isArray(list) ? (list as CommonLearning[]).filter((l) => l && typeof l.id === "string") : [];
+}
+
+/** 이 프로젝트가 누구인가 (공통 층의 from과 견줌): 폴더 이름과 첫 커밋. 같은 저장소를 꺼낸 시험 세트의 폴더도 같은 프로젝트다 */
+export function projectIdentity(root: string): { project: string; root_commit?: string } {
+  let rootCommit: string | undefined;
+  try {
+    rootCommit = git(root, ["rev-list", "--max-parents=0", "HEAD"]).trim().split("\n").pop() || undefined;
+  } catch {
+    rootCommit = undefined;
+  }
+  return { project: basename(root), ...(rootCommit ? { root_commit: rootCommit } : {}) };
+}
+
+/** 이 프로젝트에서 공통 층으로 올린 줄인가 (그 줄은 프로젝트 층이 이미 넣음) */
+export function fromThisProject(root: string, l: CommonLearning): boolean {
+  if (!l.from) return false;
+  const me = projectIdentity(root);
+  return l.from.root_commit && me.root_commit ? l.from.root_commit === me.root_commit : l.from.project === me.project;
+}
+
+/** 공통 층 항목 가운데 이 프로젝트에 넣을 것: 공통(시험 중)과 공통, 이 프로젝트에서 올린 줄은 빼고 */
+function commonForProject(root: string, list: CommonLearning[]): CommonLearning[] {
+  return list.filter((l) => (l.status === "trial" || l.status === "promoted") && l.node && l.line && !fromThisProject(root, l)).map((l) => ({ ...l, scope: "common" }));
 }
 
 /**
@@ -124,7 +158,8 @@ function commonForProject(_root: string, list: CommonLearning[]): CommonLearning
  */
 export function activeNotes(root: string, nodes: NodeSet = loadNodes(), budget: Budget = budgetOf(root), events?: LedgerEvent[]): { notes: Note[]; issues: NoteIssue[] } {
   const ids = ledgerIds(events ?? readEvents(root).events);
-  const project = readLearnings(root).filter((l) => l.status === "promoted" && l.node && l.line).sort(byPromotion);
+  // 프로젝트 층: 승격된 항목 (공통 층 항목을 이 프로젝트에서 다시 견주려고 둔 사본(scope common)은 빼고)
+  const project = readLearnings(root).filter((l) => l.status === "promoted" && (l.scope ?? "project") === "project" && l.node && l.line).sort(byPromotion);
   const common = commonForProject(root, readCommonLayer(root)).sort(byPromotion);
   const notes: Note[] = [];
   const issues: NoteIssue[] = [];

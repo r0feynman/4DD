@@ -22,7 +22,8 @@ import { featureTitle, renderReviewPage } from "./review.ts";
 import { PRODUCT_FILE, hasProduct, readProduct } from "./product.ts";
 import { demoFile, openBugs, serviceComplete, sideFile, sprintProgress, verifyFile } from "./sprintreview.ts";
 import { retroFile } from "./retro.ts";
-import { applyProposals, keepByHuman, learnReviewFile, learnSprint, pendingProposals, renderLearnReview, retireByHuman, reviewedIds } from "./promote.ts";
+import { applyProposals, keepByHuman, lastCommonChange, learnReviewFile, learnSprint, pendingProposals, renderLearnReview, retireByHuman, reviewedIds } from "./promote.ts";
+import { commonByHuman } from "./common.ts";
 import { reopening } from "./feedback.ts";
 import { sprintTag } from "./route.ts";
 import { loadState, type State } from "./state.ts";
@@ -389,7 +390,7 @@ function approveLearnReview(root: string, review: ReviewEvent, quote: string, wh
   const done = applyProposals(root, H, ids, { review: review.id, channel: who.channel ?? "chat", ...whoHash(who.who), ...(who.comment ? { comment: who.comment } : {}), text_hash: hash }, review.sprint ?? null);
   const sha = commit(root, "N44", null, `N44: 승격 검토 승인 (${review.id}: ${done.join(", ") || "없음"})`, [`4DD-Review: ${review.id}`]);
   appendEvent(root, H, { type: "commit", sha, node: "N44", task: null });
-  return `${review.id} 승격 검토를 승인했습니다: ${done.join(", ") || "따를 제안이 없었습니다"} (.4dd/learnings.yaml). 다음 스프린트를 열 때부터 적용됩니다`;
+  return `${review.id} 승격 검토를 승인했습니다: ${done.join(", ") || "따를 제안이 없었습니다"} (.4dd/learnings.yaml). 다음 스프린트를 열 때부터 적용됩니다${harnessNote(lastCommonChange())}`;
 }
 
 /**
@@ -427,8 +428,14 @@ function fixLearnReview(root: string, review: ReviewEvent, quote: string, who: S
   return `${id} 승격 검토의 고칠 점을 남겼습니다 (${review.id}). 제안은 그대로입니다. PO의 말대로 4dd learn retire|keep <L…> --review ${review.id} --quote "<PO의 말>"로 하나씩 정합니다`;
 }
 
-/** 4dd learn retire|keep: 사람이 학습 항목을 하나씩 정함 (승격 검토 페이지의 고칠 점이나 채팅). PO 창구가 부른다 */
-export function decideLearnings(root: string, action: "retire" | "keep", ids: string[], quote: string, who: Speaker & { review?: string } = {}, env: NodeJS.ProcessEnv = process.env): string {
+/** 공통 층을 바꾸면 하네스 저장소에 커밋할 것을 알린다 */
+function harnessNote(c: { touched: boolean; bumped: string | null }): string {
+  if (!c.touched) return "";
+  return `\n하네스 공통 층(learnings.yaml)이 바뀌었습니다${c.bumped ? `. 하네스 버전을 ${c.bumped}로 올렸습니다` : ""}. 개발자가 하네스 저장소에 learnings.yaml과 nodes/nodes.yaml을 커밋합니다`;
+}
+
+/** 4dd learn retire|keep|common: 사람이 학습 항목을 하나씩 정함 (승격 검토 페이지의 고칠 점이나 채팅). PO 창구가 부른다 */
+export function decideLearnings(root: string, action: "retire" | "keep" | "common", ids: string[], quote: string, who: Speaker & { review?: string } = {}, env: NodeJS.ProcessEnv = process.env): string {
   refuseInSession(env);
   if (!ids.length) throw new PoError("정할 학습 항목 ID를 적습니다 (예: L5)");
   if (!quote.trim()) throw new PoError("PO의 말(까닭)을 그대로 남겨야 합니다 (--reason \"…\")");
@@ -442,11 +449,13 @@ export function decideLearnings(root: string, action: "retire" | "keep", ids: st
   const textId = `${who.review ?? "learn"}-${ids.join("-")}-${action}`;
   const hash = saveText(root, textId, quote);
   const d = { ...(who.review ? { review: who.review } : {}), channel: who.channel ?? "chat", ...whoHash(who.who), ...(who.comment ? { comment: who.comment } : {}), text_hash: hash, why: quote.trim() } as const;
-  const r = action === "retire" ? retireByHuman(root, H, ids, d, sprint) : keepByHuman(root, H, ids, d, sprint);
+  const r = action === "retire" ? retireByHuman(root, H, ids, d, sprint) : action === "keep" ? keepByHuman(root, H, ids, d, sprint) : commonByHuman(root, H, ids, d, sprint);
   if (!r.done.length) throw new PoError(r.problems.join(" · "));
-  const sha = commit(root, "N44", null, `N44: 학습 항목 ${action === "retire" ? "퇴역" : "그대로 둠"} (${r.done.join(", ")})`, [...(who.review ? [`4DD-Review: ${who.review}`] : [])]);
+  const verb = action === "retire" ? "퇴역" : action === "keep" ? "그대로 둠" : "공통 층으로";
+  const sha = commit(root, "N44", null, `N44: 학습 항목 ${verb} (${r.done.join(", ")})`, [...(who.review ? [`4DD-Review: ${who.review}`] : [])]);
   appendEvent(root, H, { type: "commit", sha, node: "N44", task: null });
-  return `${r.done.join(", ")}을 ${action === "retire" ? "퇴역시켰습니다" : "그대로 두었습니다 (제안을 지움)"}${r.problems.length ? ` · ${r.problems.join(" · ")}` : ""}. 다음 스프린트를 열 때부터 적용됩니다`;
+  const note = action === "common" ? harnessNote({ touched: true, bumped: (r as { bumped?: string | null }).bumped ?? null }) : "";
+  return `${r.done.join(", ")}을 ${action === "retire" ? "퇴역시켰습니다" : action === "keep" ? "그대로 두었습니다 (제안을 지움)" : "공통 층(시험 중)으로 올렸습니다"}${r.problems.length ? ` · ${r.problems.join(" · ")}` : ""}. 다음 스프린트를 열 때부터 적용됩니다${note}`;
 }
 
 // ---------------------------------------------------------------- 4dd human approve|reject --review

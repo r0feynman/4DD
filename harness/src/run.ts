@@ -314,7 +314,7 @@ export function runLoop(opts: RunOptions): RunOutcome {
     let learnLine = "";
     try {
       const pend = pendingProposals(root);
-      if (pend.length) learnLine = `\n승격 검토: 사람이 정할 학습 항목 ${pend.length}개 (${pend.map((l) => `${l.id} ${proposalWord(l.proposal!)}`).join(", ")}). PO 창구가 4dd review --learn으로 페이지를 만듭니다`;
+      if (pend.length) learnLine = `\n승격 검토: 사람이 정할 학습 항목 ${pend.length}개 (${pend.map((l) => `${l.id} ${proposalWord(l.proposal!, l.scope)}`).join(", ")}). PO 창구가 4dd review --learn으로 페이지를 만듭니다`;
     } catch {
       // 학습 항목을 못 읽어도 실행 결과는 그대로
     }

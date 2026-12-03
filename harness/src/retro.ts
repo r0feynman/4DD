@@ -355,6 +355,10 @@ export interface Learning {
   approved?: { by: "L1" | "human"; review?: string; at?: string; sprint?: string };
   /** 승격 리뷰(L1)가 승격하지 않음 (4단계): 그 시험 비교와 까닭. 다시 시험해야 다시 L1에 감 */
   held?: { compare: string; why: string; sprint?: string };
+  /** 공통 층으로 올린 항목의 공통 층 ID (5단계, LC1) */
+  common_id?: string;
+  /** 사람이 공통 층으로 올리지 않기로 함 (5단계, 다시 제안하지 않음) */
+  common_declined?: boolean;
   /** 사람이 정할 제안 (4단계: 퇴역, 5단계: 공통 층으로). 승격 검토 페이지에 보임 */
   proposal?: { action: "retire" | "retrial" | "common" | "uncommon"; reason: string; why: string; sprint?: string };
   /** 퇴역 까닭 */

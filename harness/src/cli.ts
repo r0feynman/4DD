@@ -52,7 +52,8 @@ const USAGE = `사용법: 4dd <명령>
   learn list [--root 폴더]                     학습 항목: 상태(후보·시험 중·승격·퇴역), 거르기, 노드와 줄, 시험 결과 (조각 5)
   learn trial [L5 L6 …] [--agent claude|codex] [--max-usd 30] [--timeout-min 120] [--root 폴더]   시험 중인 줄을 시험 세트로 견줌: 같은 하네스 커밋에 지금 주의점(기준)과 그 줄을 더한 것(후보). 줄을 주지 않으면 기다리는 줄을 설정의 수만큼. 그다음 승격 차례(나아진 줄은 승격 리뷰 L1, 퇴역은 사람에게 제안). 4dd run도 회고 뒤에 부름 (0 · 1 나빠짐 · 2 환경, 실제 에이전트라 사용량이 듦)
   learn retire <L…> --reason "<PO의 말>" [--review RV…] [--channel page --who <이름> --comment <댓글 ID>]   사람이 정한 퇴역 (PO 창구, 조각 5)
-  learn keep <L…> --reason "<PO의 말>" [--review RV…] [...]   사람이 제안(퇴역, 다시 시험)을 따르지 않기로 함: 제안을 지우고 그대로 둠 (PO 창구, 조각 5)
+  learn keep <L…> --reason "<PO의 말>" [--review RV…] [...]   사람이 제안(퇴역, 다시 시험, 공통 층)을 따르지 않기로 함: 제안을 지우고 그대로 둠 (PO 창구, 조각 5)
+  learn common <L…> --reason "<PO의 말>" [--review RV…] [...]   프로젝트 층의 승격된 주의점을 공통 층(시험 중, harness/learnings.yaml)으로 올림. 하네스 버전 끝자리를 올림 (PO 창구, 조각 5)
   progress [--root 폴더]                       N2D: 원장만으로 진행 요약을 만듦 (.4dd/progress.md). 4dd run도 멈출 때마다 만든다. 맨 위 두세 줄을 창구가 PO에게 전함 (조각 4)
   init <폴더> [--from <원본>] [--no-install]   시험 프로젝트를 새 git 저장소로 만들고 훅과 기준 해시를 건다
   setup codex [--codex-home 폴더]               Codex 사용자 설정(~/.codex/hooks.json)에 4DD 훅을 한 번 넣는다
@@ -646,7 +647,7 @@ function main(argv: string[]): number {
       out(p.text);
       return t.code;
     }
-    if (cmd === "learn" && (rest[0] === "retire" || rest[0] === "keep")) {
+    if (cmd === "learn" && (rest[0] === "retire" || rest[0] === "keep" || rest[0] === "common")) {
       const { pos, opt } = parseArgs(rest.slice(1));
       const root = resolve(str(opt.root) ?? ".");
       const ids = pos.filter((x) => /^LC?\d+$/.test(x));

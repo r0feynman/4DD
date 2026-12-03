@@ -9,7 +9,8 @@
 // 막는 곳: git pre-commit(커밋할 변경, --staged)과 CI(가지의 커밋마다, --range). 둘 다 4dd check version.
 
 import { execFileSync } from "node:child_process";
-import { relative } from "node:path";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
 /** 이 하네스 폴더 (src/의 한 단계 위) */
@@ -133,4 +134,22 @@ export function checkRange(base: string, head: string, repo: { top: string; sub:
   }
   if (bad.length) return { ok: false, detail: `버전을 올리지 않은 하네스 커밋 ${bad.length}개:\n- ${lines.join("\n- ")}`, bad };
   return { ok: true, detail: `커밋 ${commits.length}개: 하네스 파일을 바꾼 커밋은 모두 버전을 올렸습니다` };
+}
+
+/**
+ * 공통 층을 바꿀 때 (조각 5 5단계): 하네스 저장소의 nodes.yaml 버전이 마지막 커밋과 같으면 끝자리를 올린다
+ * (공통 층의 주의점만 바뀜). 이미 올렸으면 그대로 둔다. 커밋은 하지 않는다 (개발자가 하네스 저장소에 커밋).
+ * 돌려주는 값: 올린 새 버전, 올리지 않았으면 null
+ */
+export function bumpForCommonLayer(dir: string = HARNESS_DIR): string | null {
+  const repo = harnessRepo(dir);
+  const file = join(dir, NODES_FILE);
+  const text = readFileSync(file, "utf8");
+  const now = parseVersion(text);
+  const head = parseVersion(tryShow(repo.top, `HEAD:${nodesSpec(repo.sub)}`));
+  if (!now || (head && compareVersions(now, head) > 0)) return null;
+  const [a, b, c] = now.split(".").map(Number);
+  const next = `${a}.${b}.${c + 1}`;
+  writeFileSync(file, text.replace(/^version:\s*["']?\d+\.\d+\.\d+["']?/m, `version: ${next}`), "utf8");
+  return next;
 }

@@ -13,7 +13,7 @@ import { initProject } from "../src/init.ts";
 import { evidenceTasks, runTrials, trialQueue } from "../src/learn.ts";
 import { appendEvent, nextId, readEvents } from "../src/ledger.ts";
 import { loadNodes } from "../src/nodes.ts";
-import { NOTES_ENV, notesFor, notesHash, writeNotesFile } from "../src/notes.ts";
+import { COMMON_ENV, NOTES_ENV, notesFor, notesHash, writeNotesFile } from "../src/notes.ts";
 import { compareRuns, type HarnessVersion, type Runner } from "../src/replay.ts";
 import { readLearnings, type Learning } from "../src/retro.ts";
 import { runLoop } from "../src/run.ts";
@@ -217,5 +217,27 @@ describe("학습 후보 시험 (조각 5 3단계)", () => {
     expect(rp4.judged.find((j) => j.key === "backtracks")).toMatchObject({ base: 3, candidate: 3, verdict: "흔들림 안" });
     // 시험할 수 없는 줄
     expect(runTrials({ root: source, config: loadConfig(source), ids: ["L9"], version, runner }).text).toContain("L9는 학습 항목에 없습니다");
+  }, 300_000);
+  it("공통 층(시험 중)의 줄은 이 프로젝트에서 그 줄을 뺀 것과 견주고, 판정을 뒤집어 그 줄이 있는 쪽으로 남긴다 (5단계)", () => {
+    const dir = tempDir("4dd-trial-common-");
+    const file = join(dir, "learnings.yaml");
+    writeFileSync(file, stringify([{ ...learning("LC1", "구현 노드는 테스트를 읽고 먼저 구현한다", ["NR1"]), scope: "common", from: { project: "다른-앱", root_commit: "0".repeat(40), id: "L4" } }]));
+    const prev = process.env[COMMON_ENV];
+    process.env[COMMON_ENV] = file;
+    try {
+      const lines: string[] = [];
+      const t = runTrials({ root: source, config: loadConfig(source), ids: ["LC1"], version, runner, install: linkModules, log: (l) => lines.push(l) });
+      expect(lines[0]).toBe("공통 층(시험 중)의 줄을 이 프로젝트에서 다시 견줍니다: LC1");
+      // 기준은 지금 넣는 주의점(공통 층의 LC1 포함)이라 흔들림을 새로 잰다. 후보는 LC1을 뺀 것: 각본이 먼저 구현하지 않아 나빠짐 → 뒤집어 나아짐
+      expect(t.results).toEqual([{ id: "LC1", compare: expect.stringMatching(/^RP\d+$/), verdict: "better" }]);
+      const c = compareRuns(readEvents(source).events, t.results[0].compare!)!;
+      expect(c.verdict).toBe("나빠짐");
+      const mirror = readLearnings(source).find((l) => l.id === "LC1")!;
+      expect(mirror).toMatchObject({ scope: "common", status: "trial", trial: { verdict: "better" } });
+      expect(readEvents(source).events.filter((e) => e.type === "learning").at(-1)).toMatchObject({ id: "LC1", action: "trial", layer: "common", verdict: "better" });
+    } finally {
+      if (prev === undefined) delete process.env[COMMON_ENV];
+      else process.env[COMMON_ENV] = prev;
+    }
   }, 300_000);
 });

@@ -18,6 +18,7 @@ import { appendEvent, readEvents, type LedgerEvent } from "./ledger.ts";
 import { loadNodes, type NodeSet } from "./nodes.ts";
 import { activeNotes, budgetOf, ISSUE_WORD, notesHash as notesHashImpl, toNote, type Note } from "./notes.ts";
 import { proposalWord, trialHistory } from "./promote.ts";
+import { describeCommon, syncCommonMirrors } from "./common.ts";
 import { checkEntry, compareRuns, comparisonsOf, harnessCommit, pickSet, readReplayEntries, runReplay, type HarnessVersion, type ReplayEntry, type Runner, type SetItem } from "./replay.ts";
 import { listItems } from "./plan.ts";
 import { compareVersions } from "./version.ts";
@@ -125,7 +126,8 @@ export interface RuleEffect {
 export function ruleEffects(events: LedgerEvent[]): RuleEffect[] {
   const promoted = new Map<string, number>();
   events.forEach((e, i) => {
-    if (e.type === "learning" && (e.action === "promote" || e.action === "common") && e.node) promoted.set(e.id, i);
+    // 승격(promote). 공통 층으로 올린 일(common)은 이 프로젝트에서 처음 들어온 공통 층 줄일 때만 (이미 승격한 줄을 공통 층으로 올린 것은 효과의 시작이 아님)
+    if (e.type === "learning" && e.node && (e.action === "promote" || (e.action === "common" && !promoted.has(e.id)))) promoted.set(e.id, i);
   });
   return [...promoted.entries()].map(([id, i]) => {
     const e = events[i] as LearningEv;
@@ -343,12 +345,12 @@ const STATUS_WORD: Record<string, string> = { candidate: "후보", trial: "시�
 /** 4dd learn list: 학습 항목을 상태, 거르기, 노드와 줄, 시험 결과와 함께 */
 export function describeLearnings(root: string): string {
   const list = readLearnings(root);
-  if (!list.length) return "학습 항목이 없습니다 (.4dd/learnings.yaml). 회고(N44)와 사람의 힌트, PO의 되돌림 말이 후보를 만듭니다";
+  if (!list.length) return ["학습 항목이 없습니다 (.4dd/learnings.yaml). 회고(N44)와 사람의 힌트, PO의 되돌림 말이 후보를 만듭니다", ...describeCommon(root)].join("\n");
   const lines = [`학습 항목 ${list.length}개 (.4dd/learnings.yaml)`, "", "| ID | 상태 | 거르기 | 노드 · 줄 | 시험 | 근거 |", "|---|---|---|---|---|---|"];
   for (const l of list) {
     const tri = l.triage ? `${TRIAGE_WORD[l.triage]}${l.escalate ? " · 올림" : ""}${l.triage_sprint ? ` (${l.triage_sprint})` : ""}` : "아직";
     const where = l.node && l.line ? `${l.node} · ${l.line}` : `[${l.kind}] ${l.change.replace(/\s+/g, " ").slice(0, 80)}`;
-    const state = `${STATUS_WORD[l.status] ?? l.status}${l.retired ? ` (${l.retired.reason})` : ""}${l.approved ? ` · ${l.approved.by}` : ""}${l.held ? " · L1 보류" : ""}${l.proposal ? ` · 제안: ${proposalWord(l.proposal)}` : ""}`;
+    const state = `${STATUS_WORD[l.status] ?? l.status}${l.retired ? ` (${l.retired.reason})` : ""}${l.approved ? ` · ${l.approved.by}` : ""}${l.held ? " · L1 보류" : ""}${l.proposal ? ` · 제안: ${proposalWord(l.proposal, l.scope)}` : ""}${l.scope === "common" ? " · 공통 층 사본" : ""}${l.common_id ? ` · 공통 층 ${l.common_id}` : ""}`;
     const trials = trialHistory(l);
     lines.push(`| ${l.id} | ${state} | ${tri} | ${where} | ${trials.length ? trials.map((t) => `${t.compare} ${t.verdict}`).join(", ") : "-"} | ${l.evidence.join(", ")} |`);
   }
@@ -364,6 +366,7 @@ export function describeLearnings(root: string): string {
     if (issues.length) lines.push("", "넣지 않는 주의점 (정리 대상):", ...issues.map((i) => `- ${i.id} ${ISSUE_WORD[i.reason]}: ${i.detail}`));
     const pend = list.filter((l) => l.proposal && l.status !== "retired");
     if (pend.length) lines.push("", `사람이 정할 것 ${pend.length}개: 4dd review --learn으로 승격 검토 페이지를 만듭니다`);
+    lines.push(...describeCommon(root));
   } catch {
     // 노드 정의나 설정을 못 읽어도 목록은 보인다
   }
@@ -493,6 +496,9 @@ export function runTrials(opts: TrialOptions): TrialOutcome {
   const log = opts.log ?? (() => {});
   const H = loadNodes().version;
   const agent = opts.agent ?? config.agent;
+  // 5단계: 공통 층(시험 중)의 줄을 이 프로젝트에서 다시 견줄 사본을 둔다 (같은 시험 대기열로 돎)
+  const mirrored = syncCommonMirrors(root, H);
+  if (mirrored.length) log(`공통 층(시험 중)의 줄을 이 프로젝트에서 다시 견줍니다: ${mirrored.join(", ")}`);
   const list = readLearnings(root);
   const learn = config.learn ?? { max_candidates: 2, max_usd: 30, budget_lines: 5, budget_chars: 600 };
   const maxCandidates = opts.maxCandidates ?? learn.max_candidates;
@@ -579,14 +585,22 @@ export function runTrials(opts: TrialOptions): TrialOutcome {
       appendEvent(root, H, { type: "learning", id: l.id, action: "trial", node: l.node!, reason: "cost", ...(opts.sprint ? { sprint: opts.sprint } : {}) });
       continue;
     }
-    const r = runReplay({ ...common, tasks: tasksOf(sets.get(l.id)!), notes: { base, candidate: [...base, toNote(l)] }, learning: l.id, reuseBase: true });
+    // 공통 층 사본 (5단계): 그 줄은 이미 기준(지금 넣는 주의점)에 있다. 후보는 그 줄을 뺀 것이고, 판정은 뒤집어 「그 줄이 있는 쪽」으로 읽는다
+    const removal = l.scope === "common";
+    if (removal && !base.some((n) => n.id === l.id)) {
+      results.push({ id: l.id, deferred: "이 프로젝트에서 넣지 않는 공통 층 줄이라 견줄 수 없음 (4dd learn list의 정리 대상)" });
+      continue;
+    }
+    const candidate = removal ? base.filter((n) => n.id !== l.id) : [...base, toNote(l)];
+    const r = runReplay({ ...common, tasks: tasksOf(sets.get(l.id)!), notes: { base, candidate }, learning: l.id, reuseBase: true });
     if (!r.compare) {
       results.push({ id: l.id, deferred: r.text.split("\n")[0] });
       continue;
     }
     round.add(r.compare);
     const c = compareRuns(readEvents(root).events, r.compare)!;
-    const verdict = TRIAL_VERDICT[c.verdict] ?? "incomplete";
+    const raw = TRIAL_VERDICT[c.verdict] ?? "incomplete";
+    const verdict = removal ? (raw === "better" ? "worse" : raw === "worse" ? "better" : raw) : raw;
     if (verdict === "worse") worse = true;
     results.push({ id: l.id, compare: r.compare, verdict });
     const now = readLearnings(root);
@@ -595,7 +609,7 @@ export function runTrials(opts: TrialOptions): TrialOutcome {
     item.trial = { compare: r.compare, verdict, noise: noise!, ...(opts.sprint ? { sprint: opts.sprint } : {}), usd };
     item.trials = [...(item.trials ?? []), item.trial];
     writeLearnings(root, now);
-    appendEvent(root, H, { type: "learning", id: l.id, action: "trial", node: l.node!, compare: r.compare, verdict, ...(opts.sprint ? { sprint: opts.sprint } : {}) });
+    appendEvent(root, H, { type: "learning", id: l.id, action: "trial", node: l.node!, ...(removal ? { layer: "common" as const } : {}), compare: r.compare, verdict, ...(opts.sprint ? { sprint: opts.sprint } : {}) });
   }
   const usd = Math.round(spentOn(readEvents(root).events, round) * 100) / 100;
   return out(worse ? 1 : 0, noise, usd, `학습 후보 시험 (흔들림 ${noise}, 표시 가격 $${usd}):`);

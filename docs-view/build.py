@@ -1917,11 +1917,28 @@ def page_slice5(ctx):
         if psec else ""
     )
     promote_cards = bullet_cards(ctx, psec, "승격 차례") if psec else ""
+    # 5단계: 공통 층 (프로젝트 층 → 공통 층 → 다른 프로젝트)
+    csec = section(sd, "### 공통 층 (5단계)") if "### 공통 층 (5단계)" in sd else ""
+    common_flow = ""
+    for m in re.finditer(r"```\n(.*?)```", csec, flags=re.S):
+        cells = []
+        for name in (x.strip() for x in m.group(1).strip().split("─▶")):
+            if cells:
+                cells.append('<span class="sep" aria-hidden="true">→</span>')
+            who = "c-human" if "사람" in name else ("g-key c-plain" if "다시 견줌" in name else "c-plain")
+            cells.append(f'<div class="step {who}"><b>{chipify(ctx, name)}</b></div>')
+        common_flow += f'<div class="pipeline">{"".join(cells)}</div>'
+    common_cards = bullet_cards(ctx, csec, "공통 층") if csec else ""
     promote_html = (
         '<section>\n  <h2>승격 차례 (4단계)</h2>\n'
         '  <p>N44 뒤 시험 다음에 하네스가 돕니다. 주의점을 더하는 것은 리뷰 세션이, 빼는 것은 사람이 정하고, 둘 다 다음 스프린트를 열 때부터 적용됩니다.</p>\n'
         f'  {promote_flows}\n  <div class="cards onto-cards">{budget_meter}{promote_cards}</div>\n</section>'
         if psec else ""
+    ) + (
+        '\n<section>\n  <h2>공통 층 (5단계)</h2>\n'
+        '  <p>한 프로젝트에서 배운 줄을 다른 프로젝트도 처음부터 씁니다. 공통 층은 하네스 저장소의 파일 하나이고, 사람이 승인할 때만 바뀝니다.</p>\n'
+        f'  {common_flow}\n  <div class="cards onto-cards">{common_cards}</div>\n</section>'
+        if csec else ""
     )
     grades = "".join(
         f'<div class="less-row"><b>{inline(r["변경"])}</b><span class="before">{chipify(ctx, r["승인"])} · {chipify(ctx, r["조건"])}</span><span class="arrow" aria-hidden="true">→</span><span class="after">{chipify(ctx, r["이 조각에서"])}</span></div>'
