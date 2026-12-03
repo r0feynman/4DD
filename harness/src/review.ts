@@ -15,6 +15,7 @@ import { checkFeatureDir, parseSpec, parseTasks, scenariosForTask } from "./trac
 import { allRequirements, conditionLinks, hasProduct, NO_CONDITION, readProduct, requirementTags, stripTags } from "./product.ts";
 import { latestVerdicts, poFills, readDemo, readSide, readVerify, sprintProgress, type DemoItem } from "./sprintreview.ts";
 import { IMPROVEMENTS, parseImprovements, readRetro, RETRO_SECTIONS, sprintOrder } from "./retro.ts";
+import { learnReviewBody } from "./promote.ts";
 
 export interface ReviewPageInput {
   root: string;
@@ -28,6 +29,8 @@ export interface ReviewPageInput {
   hash: string;
   files: FileHash[];
   events: LedgerEvent[];
+  /** 승격 검토 페이지 (조각 5 4단계, N44 회고 뒤 사람이 정할 학습 항목) */
+  page?: "learn";
 }
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -478,7 +481,7 @@ h1 { font-size: 24px; margin: 6px 0 4px; } h2 { font-size: 18px; margin: 28px 0 
 .card { background:var(--surface); border:1px solid var(--line); border-radius:10px; padding:12px 14px; min-width:0; display:flex; flex-direction:column; gap:6px; }
 .card header { display:flex; flex-wrap:wrap; gap:6px; align-items:center; } .card p { margin:0; } .card footer { font-size:13px; color:var(--muted); display:flex; flex-wrap:wrap; gap:4px; align-items:center; }
 .id { font: 700 12px/1 ui-monospace, Menlo, monospace; border-radius:5px; padding:3px 6px; border:1px solid currentColor; }
-.id-R { color:var(--R); } .id-S { color:var(--S); } .id-T { color:var(--T); } .id-P { color:var(--P); } .id-none { color:var(--muted); border-style:dashed; }
+.id-R { color:var(--R); } .id-S { color:var(--S); } .id-T { color:var(--T); } .id-P { color:var(--P); } .id-L { color:var(--accent); } .id-none { color:var(--muted); border-style:dashed; }
 .cond .method { font-size:12px; font-weight:700; border-radius:999px; padding:1px 9px; } .cond.by-req .method { color:var(--R); border:1px solid var(--R); } .cond.by-po .method { color:var(--human); border:1px solid var(--human); background:var(--human-bg); }
 .cond { border-top:3px solid var(--P); } .reqs { margin:0; padding-left:18px; } .reqs li { margin:3px 0; }
 .stats { display:grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 120px), 1fr)); gap:8px; margin-top:12px; } .stats div { background:var(--surface); border:1px solid var(--line); border-radius:10px; padding:10px 12px; } .stats b { display:block; font-size:26px; line-height:1.1; color:var(--P); } .stats span { font-size:12.5px; color:var(--muted); }
@@ -606,14 +609,17 @@ function markCards(html: string): string {
 export function renderReviewPage(input: ReviewPageInput): string {
   const { root, node, feature, id, hash, files, events } = input;
   // 스프린트 리뷰 페이지 (N33, 조각 4): 승인이 아니라 PO의 답을 받는 페이지
-  const isSprintReview = !!node.answer && !!input.sprint;
+  const isLearn = input.page === "learn" && !!input.sprint;
+  const isSprintReview = !isLearn && !!node.answer && !!input.sprint;
   // 서비스 완성 검토 (N44, 조각 4)
-  const isDone = node.approve?.packet === "done" && !!input.sprint;
+  const isDone = !isLearn && node.approve?.packet === "done" && !!input.sprint;
   const isProduct = !isSprintReview && !isDone && (node.approve?.packet === "product" || feature === null);
-  const name = isDone ? "서비스 완성" : input.sprint ? `${input.sprint} 스프린트` : feature === null ? "제품 목표" : featureTitle(root, feature);
+  const name = isLearn ? `${input.sprint} 승격` : isDone ? "서비스 완성" : input.sprint ? `${input.sprint} 스프린트` : feature === null ? "제품 목표" : featureTitle(root, feature);
   const title = `${name} ${isSprintReview ? "리뷰" : "검토"}`;
   const isPlan = node.approve?.packet === "1-2";
-  const body = isDone
+  const body = isLearn
+    ? learnReviewBody(root, input.sprint!, files)
+    : isDone
     ? doneBody(root, input.sprint!, events)
     : isSprintReview
     ? sprintReviewBody(root, input.sprint!, input.features ?? [], events)
@@ -637,12 +643,12 @@ export function renderReviewPage(input: ReviewPageInput): string {
 </head>
 <body>
 <div class="wrap">
-<div class="meta"><span>${isDone ? `Stage 4 · N44 서비스 완성 승인 (${esc(input.sprint!)} 회고 뒤)` : isSprintReview ? "Stage 3 · N33 스프린트 리뷰 (피드백)" : isProduct ? "Stage 0 · N00 제품 목표와 완성 조건 승인" : isPlan ? "Stage 1 · N15 목표와 백로그 승인" : "Stage 0 · N04 스펙과 시나리오 승인"}</span><span>검토 ${esc(id)}</span><span>해시 ${esc(hash.slice(0, 8))}</span></div>
+<div class="meta"><span>${isLearn ? `Stage 4 · N44 승격 검토 (${esc(input.sprint!)} 회고 뒤, 사람이 정할 학습 항목)` : isDone ? `Stage 4 · N44 서비스 완성 승인 (${esc(input.sprint!)} 회고 뒤)` : isSprintReview ? "Stage 3 · N33 스프린트 리뷰 (피드백)" : isProduct ? "Stage 0 · N00 제품 목표와 완성 조건 승인" : isPlan ? "Stage 1 · N15 목표와 백로그 승인" : "Stage 0 · N04 스펙과 시나리오 승인"}</span><span>검토 ${esc(id)}</span><span>해시 ${esc(hash.slice(0, 8))}</span></div>
 <h1>${esc(isSprintReview ? `${name} 리뷰` : name)}</h1>
 ${markCards(body)}
 ${answerBox(id, hash, isSprintReview)}
 ${sources}
-<footer class="stamp">이 페이지는 하네스가 파일에서 바로 만들었습니다 (${esc(node.id)} · ${esc(id)} · ${esc(hash.slice(0, 12))}). ${isSprintReview ? "답은 이 스프린트의 리뷰에만 적용됩니다." : "승인은 이 해시의 파일에만 적용됩니다."}</footer>
+<footer class="stamp">이 페이지는 하네스가 파일에서 바로 만들었습니다 (${esc(node.id)} · ${esc(id)} · ${esc(hash.slice(0, 12))}). ${isLearn ? "승인은 이 해시의 제안에만 적용되고, 다음 스프린트를 열 때부터 맥락에 반영됩니다." : isSprintReview ? "답은 이 스프린트의 리뷰에만 적용됩니다." : "승인은 이 해시의 파일에만 적용됩니다."}</footer>
 </div>
 </body>
 </html>

@@ -22,6 +22,7 @@ import { featureTitle, renderReviewPage } from "./review.ts";
 import { PRODUCT_FILE, hasProduct, readProduct } from "./product.ts";
 import { demoFile, openBugs, serviceComplete, sideFile, sprintProgress, verifyFile } from "./sprintreview.ts";
 import { retroFile } from "./retro.ts";
+import { applyProposals, keepByHuman, learnReviewFile, learnSprint, pendingProposals, renderLearnReview, retireByHuman, reviewedIds } from "./promote.ts";
 import { reopening } from "./feedback.ts";
 import { sprintTag } from "./route.ts";
 import { loadState, type State } from "./state.ts";
@@ -319,7 +320,8 @@ export function buildReview(root: string, env: NodeJS.ProcessEnv = process.env):
 type ReviewEvent = Extract<LedgerEvent, { type: "review" }>;
 
 function lastBuilt(events: LedgerEvent[], node?: string): ReviewEvent | undefined {
-  return events.filter((e): e is ReviewEvent => e.type === "review" && e.action === "built" && (!node || e.node === node)).at(-1);
+  // 승격 검토 페이지(조각 5)는 사람 대기 없이 만드는 페이지라, 기다리는 승인의 최신 페이지를 셀 때 빼고 센다
+  return events.filter((e): e is ReviewEvent => e.type === "review" && e.action === "built" && (!node || (e.node === node && e.page !== "learn"))).at(-1);
 }
 
 /** 검토 페이지를 아티팩트로 게시한 주소를 남긴다 (사람 대기 시간을 재는 시작점) */
@@ -329,8 +331,122 @@ export function recordPublished(root: string, url: string, reviewId?: string, en
   const { events } = readEvents(root);
   const built = reviewId ? events.find((e): e is ReviewEvent => e.type === "review" && e.action === "built" && e.id === reviewId) : lastBuilt(events);
   if (!built) throw new PoError(reviewId ? `검토 페이지 ${reviewId}가 없습니다` : "만든 검토 페이지가 없습니다. 4dd review로 먼저 만듭니다");
-  appendEvent(root, nodes.version, { type: "review", id: built.id, action: "published", node: built.node, task: built.task, ...(built.feature ? { feature: built.feature } : {}), ...(built.sprint ? { sprint: built.sprint, features: built.features } : {}), files: built.files, hash: built.hash, url });
+  appendEvent(root, nodes.version, { type: "review", id: built.id, action: "published", node: built.node, task: built.task, ...(built.feature ? { feature: built.feature } : {}), ...(built.sprint ? { sprint: built.sprint, features: built.features } : {}), files: built.files, hash: built.hash, url, ...(built.page ? { page: built.page } : {}) });
   return `${built.id} 게시 주소를 남겼습니다: ${url}`;
+}
+
+// ---------------------------------------------------------------- 승격 검토 페이지 (조각 5 4단계)
+
+/**
+ * 4dd review --learn: 사람이 정할 학습 항목 제안(퇴역, 다시 시험, 공통 층)을 한 장에 모은 승격 검토 페이지를 만든다.
+ * 사람 대기 없이 만드는 페이지다(실행은 기다리지 않음). 승인하는 것은 제안 목록 파일(.4dd/sprint/<SP>/learn-review.md)의 해시
+ */
+export function buildLearnReview(root: string, env: NodeJS.ProcessEnv = process.env): ReviewBuilt {
+  refuseInSession(env);
+  const nodes = loadNodes();
+  const { state } = loadState(root);
+  const proposals = pendingProposals(root);
+  if (!proposals.length) throw new PoError("승격 검토 페이지에 올릴 제안이 없습니다 (4dd learn list로 학습 항목을 봅니다)");
+  const sprint = learnSprint(root, state.sprint);
+  if (!sprint) throw new PoError("스프린트가 없어 승격 검토 페이지를 만들 수 없습니다");
+  const rel = learnReviewFile(sprint);
+  mkdirSync(join(root, rel, ".."), { recursive: true });
+  writeFileSync(join(root, rel), renderLearnReview(root, sprint), "utf8");
+  const { events } = readEvents(root);
+  const id = nextId(events, "RV");
+  const files = hashFiles(root, [rel]);
+  const hash = combinedHash(files);
+  const start = events.find((e): e is Extract<LedgerEvent, { type: "sprint" }> => e.type === "sprint" && e.action === "start" && e.id === sprint);
+  const features = start?.features.length ? start.features : undefined;
+  const node = getNode(nodes, "N44");
+  const html = renderReviewPage({ root, node, feature: null, features: features ?? [], sprint, id, hash, files, events, page: "learn" });
+  mkdirSync(join(root, REVIEW_DIR), { recursive: true });
+  const file = `${REVIEW_DIR}/${id}.html`;
+  writeFileSync(join(root, file), html, "utf8");
+  appendEvent(root, nodes.version, { type: "review", id, action: "built", node: "N44", task: null, sprint, ...(features ? { features } : {}), files, hash, page: "learn" });
+  return { id, node: "N44", feature: null, file, title: `${sprint} 승격 검토`, hash };
+}
+
+/** 승격 검토 페이지의 승인: 설정의 PO만, 버튼 글의 검토 ID와 해시가 같아야 하고, 페이지를 만든 뒤 제안이 바뀌지 않았어야 한다 */
+function approveLearnReview(root: string, review: ReviewEvent, quote: string, who: Speaker): string {
+  const nodes = loadNodes();
+  const H = nodes.version;
+  const events = readEvents(root).events;
+  const newer = events.filter((e): e is ReviewEvent => e.type === "review" && e.action === "built" && e.page === "learn").at(-1);
+  if (newer && newer.id !== review.id) throw new PoError(`${review.id}보다 새 승격 검토 페이지 ${newer.id}가 있습니다. PO가 본 최신 페이지로 답합니다`);
+  if (!checkPageSpeaker(root, who, events)) refuseAsOpinion(root, nodes, "N44", review.id, quote, who, { task: null, ...(review.sprint ? { sprint: review.sprint } : {}) });
+  if (who.channel === "page") {
+    const b = parseButtonText(quote);
+    if (!b || b.kind !== "approve") throw new PoError(`버튼 승인 글은 「승인 ${review.id} · ${review.hash.slice(0, 8)}」 꼴입니다: ${quote.slice(0, 60)}`);
+    if (b.review !== review.id || b.hash !== review.hash.slice(0, 8)) throw new PoError(`버튼을 누른 페이지(${b.review} · ${b.hash})가 지금 승격 검토 페이지(${review.id} · ${review.hash.slice(0, 8)})와 다릅니다. 새 페이지를 보여 주고 다시 받습니다`);
+  }
+  const rel = review.files[0]?.path;
+  if (!rel || combinedHash(hashFiles(root, review.files.map((f) => f.path))) !== review.hash) throw new PoError(`승격 검토 페이지를 보낸 뒤 제안이 바뀌었습니다. 4dd review --learn으로 새 페이지를 만들어 다시 받습니다`);
+  // 페이지를 만든 뒤 하네스가 제안을 바꿨는지 (같은 제안 목록이어야 함)
+  if (renderLearnReview(root, review.sprint!) !== (readText(root, rel) ?? "")) throw new PoError(`승격 검토 페이지를 만든 뒤 학습 항목의 제안이 바뀌었습니다. 4dd review --learn으로 새 페이지를 만들어 다시 받습니다`);
+  const ids = reviewedIds(readText(root, rel) ?? "");
+  const hash = saveText(root, review.id, quote);
+  const done = applyProposals(root, H, ids, { review: review.id, channel: who.channel ?? "chat", ...whoHash(who.who), ...(who.comment ? { comment: who.comment } : {}), text_hash: hash }, review.sprint ?? null);
+  const sha = commit(root, "N44", null, `N44: 승격 검토 승인 (${review.id}: ${done.join(", ") || "없음"})`, [`4DD-Review: ${review.id}`]);
+  appendEvent(root, H, { type: "commit", sha, node: "N44", task: null });
+  return `${review.id} 승격 검토를 승인했습니다: ${done.join(", ") || "따를 제안이 없었습니다"} (.4dd/learnings.yaml). 다음 스프린트를 열 때부터 적용됩니다`;
+}
+
+/**
+ * 승격 검토 페이지의 고칠 점: 제안은 그대로 두고 PO의 말을 의견으로 남긴다(다음 할 일을 바꾸지 않음).
+ * 창구는 PO의 말대로 4dd learn retire|keep <L…> --review로 하나씩 정한다
+ */
+function fixLearnReview(root: string, review: ReviewEvent, quote: string, who: Speaker): string {
+  const nodes = loadNodes();
+  const H = nodes.version;
+  const events = readEvents(root).events;
+  const isPo = checkPageSpeaker(root, who, events);
+  if (who.channel === "page") {
+    const b = parseButtonText(quote);
+    if (!b || b.kind !== "fix" || b.review !== review.id) throw new PoError(`버튼 고칠 점 글은 「고칠 점 ${review.id} · <글>」 꼴입니다: ${quote.slice(0, 60)}`);
+    quote = b.body;
+  }
+  const id = nextId(events, "HU");
+  const hash = saveText(root, id, quote);
+  appendEvent(root, H, {
+    type: "human",
+    id,
+    node: "N44",
+    task: null,
+    kind: "opinion",
+    ...(review.sprint ? { sprint: review.sprint } : {}),
+    review: review.id,
+    ...(isPo ? { by: "po" as const } : {}),
+    channel: who.channel ?? "chat",
+    text_hash: hash,
+    ...whoHash(who.who),
+    ...(who.comment ? { comment: who.comment } : {}),
+  });
+  const sha = commit(root, "N44", null, `N44: 승격 검토 고칠 점 (${review.id})`, [`4DD-Human: ${id}`, `4DD-Review: ${review.id}`]);
+  appendEvent(root, H, { type: "commit", sha, node: "N44", task: null });
+  return `${id} 승격 검토의 고칠 점을 남겼습니다 (${review.id}). 제안은 그대로입니다. PO의 말대로 4dd learn retire|keep <L…> --review ${review.id} --quote "<PO의 말>"로 하나씩 정합니다`;
+}
+
+/** 4dd learn retire|keep: 사람이 학습 항목을 하나씩 정함 (승격 검토 페이지의 고칠 점이나 채팅). PO 창구가 부른다 */
+export function decideLearnings(root: string, action: "retire" | "keep", ids: string[], quote: string, who: Speaker & { review?: string } = {}, env: NodeJS.ProcessEnv = process.env): string {
+  refuseInSession(env);
+  if (!ids.length) throw new PoError("정할 학습 항목 ID를 적습니다 (예: L5)");
+  if (!quote.trim()) throw new PoError("PO의 말(까닭)을 그대로 남겨야 합니다 (--reason \"…\")");
+  const nodes = loadNodes();
+  const H = nodes.version;
+  const events = readEvents(root).events;
+  if (who.channel === "page" && !checkPageSpeaker(root, who, events)) throw new PoError(`${who.who}님은 설정의 PO가 아니라 학습 항목을 정할 수 없습니다`);
+  if (who.review && !events.some((e) => e.type === "review" && e.action === "built" && e.id === who.review && e.page === "learn")) throw new PoError(`${who.review}는 승격 검토 페이지가 아닙니다`);
+  const { state } = loadState(root);
+  const sprint = learnSprint(root, state.sprint);
+  const textId = `${who.review ?? "learn"}-${ids.join("-")}-${action}`;
+  const hash = saveText(root, textId, quote);
+  const d = { ...(who.review ? { review: who.review } : {}), channel: who.channel ?? "chat", ...whoHash(who.who), ...(who.comment ? { comment: who.comment } : {}), text_hash: hash, why: quote.trim() } as const;
+  const r = action === "retire" ? retireByHuman(root, H, ids, d, sprint) : keepByHuman(root, H, ids, d, sprint);
+  if (!r.done.length) throw new PoError(r.problems.join(" · "));
+  const sha = commit(root, "N44", null, `N44: 학습 항목 ${action === "retire" ? "퇴역" : "그대로 둠"} (${r.done.join(", ")})`, [...(who.review ? [`4DD-Review: ${who.review}`] : [])]);
+  appendEvent(root, H, { type: "commit", sha, node: "N44", task: null });
+  return `${r.done.join(", ")}을 ${action === "retire" ? "퇴역시켰습니다" : "그대로 두었습니다 (제안을 지움)"}${r.problems.length ? ` · ${r.problems.join(" · ")}` : ""}. 다음 스프린트를 열 때부터 적용됩니다`;
 }
 
 // ---------------------------------------------------------------- 4dd human approve|reject --review
@@ -350,6 +466,8 @@ function checkReview(root: string, nodes: NodeSet, reviewId: string): Waiting & 
 export function approveReview(root: string, reviewId: string, quote: string, who: Speaker = {}, env: NodeJS.ProcessEnv = process.env): string {
   refuseInSession(env);
   if (!quote.trim()) throw new PoError("PO의 말을 그대로 남겨야 합니다 (--quote \"…\")");
+  const learnPage = readEvents(root).events.find((e): e is ReviewEvent => e.type === "review" && e.action === "built" && e.id === reviewId && e.page === "learn");
+  if (learnPage) return approveLearnReview(root, learnPage, quote, who);
   const nodes = loadNodes();
   const H = nodes.version;
   const { review, node, feature, task, sprint, features } = checkReview(root, nodes, reviewId);
@@ -435,6 +553,8 @@ export interface RejectOptions extends Speaker {
 export function rejectReview(root: string, reviewId: string, quote: string, opts: RejectOptions = {}, env: NodeJS.ProcessEnv = process.env): string {
   refuseInSession(env);
   if (!quote.trim()) throw new PoError("PO의 말을 그대로 남겨야 합니다 (--quote \"…\")");
+  const learnPage = readEvents(root).events.find((e): e is ReviewEvent => e.type === "review" && e.action === "built" && e.id === reviewId && e.page === "learn");
+  if (learnPage) return fixLearnReview(root, learnPage, quote, opts);
   const nodes = loadNodes();
   const H = nodes.version;
   const { node, feature, task, sprint, features } = checkReview(root, nodes, reviewId);

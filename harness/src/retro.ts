@@ -347,14 +347,29 @@ export interface Learning {
   /** 주의점을 넣을 노드와 그대로 넣을 한 줄 (규칙인 지시문 후보) */
   node?: string;
   line?: string;
-  /** 시험 결과 (3단계) */
-  trial?: { compare: string; verdict: string; noise?: string; sprint?: string; usd?: number };
-  /** 승인 (4단계): L1이나 사람, 검토 ID */
-  approved?: { by: "L1" | "human"; review?: string; at?: string };
+  /** 시험 결과 (3단계). 가장 최근 시험 */
+  trial?: Trial;
+  /** 시험한 차례 모두 (4단계: 「차이 없음」이 세 스프린트 이어지면 퇴역 제안) */
+  trials?: Trial[];
+  /** 승인 (4단계): L1이나 사람, 검토 ID, 승격할 때 열린 스프린트 */
+  approved?: { by: "L1" | "human"; review?: string; at?: string; sprint?: string };
+  /** 승격 리뷰(L1)가 승격하지 않음 (4단계): 그 시험 비교와 까닭. 다시 시험해야 다시 L1에 감 */
+  held?: { compare: string; why: string; sprint?: string };
+  /** 사람이 정할 제안 (4단계: 퇴역, 5단계: 공통 층으로). 승격 검토 페이지에 보임 */
+  proposal?: { action: "retire" | "retrial" | "common" | "uncommon"; reason: string; why: string; sprint?: string };
   /** 퇴역 까닭 */
   retired?: { reason: string; why?: string; sprint?: string };
   /** 승격할 때 그 노드 지시문의 해시 (4단계: 지시문이 바뀌면 넣지 않음) */
   instruction_hash?: string;
+}
+
+/** 시험 한 차례 (조각 5 3단계) */
+export interface Trial {
+  compare: string;
+  verdict: string;
+  noise?: string;
+  sprint?: string;
+  usd?: number;
 }
 
 // ---- 조각 5: 거를 후보와 승격된 주의점 (회고 패킷이 보임, learn.ts가 씀)

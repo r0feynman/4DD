@@ -9,7 +9,9 @@ import { z } from "zod";
 import { CAUSES, NODE_ID, PACKETS } from "./nodes.ts";
 
 /** 학습 항목이 바뀐 일 (조각 5): 거르기, 시험, 승격, 퇴역, 공통 층으로 올림 */
-export const LEARNING_ACTIONS = ["triage", "trial", "promote", "retire", "common"] as const;
+export const LEARNING_ACTIONS = ["triage", "trial", "promote", "hold", "retire", "common"] as const;
+/** 학습 항목 ID: 프로젝트 층 L5, 공통 층 LC1 (조각 5 5단계: 공통 층은 하네스 저장소에 따로 번호를 매겨 프로젝트의 L 번호와 겹치지 않음) */
+export const LEARNING_ID = /^L(C)?\d+$/;
 /**
  * 학습 항목 판정 (조각 5). 거르기: rule(규칙) · spec(스펙에 둘 것) · once(한 번뿐)
  * · 시험: better(흔들림보다 크게 나아짐) · same(차이 없음) · worse(나빠짐) · incomplete(다 돌지 못함)
@@ -90,6 +92,8 @@ export const EventSchema = z.discriminatedUnion("type", [
     review_session: z.string().min(1).optional(),
     /** Figma 도구를 부른 수 (조각 3: 하루 읽기 한도 안에 드는지) */
     figma_calls: z.strictObject({ read: z.number().int().min(0), write: z.number().int().min(0) }).optional(),
+    /** 노드 안의 다른 차례 (조각 5 4단계): promote = N44 뒤 승격 리뷰(L1). 노드의 통과·실패와 상관없이 그 차례의 비용만 남긴다 */
+    part: z.enum(["promote"]).optional(),
   }),
   z.strictObject({
     type: z.literal("gate_run"),
@@ -201,6 +205,8 @@ export const EventSchema = z.discriminatedUnion("type", [
     files: z.array(FileHash).default([]),
     hash: z.string().min(1),
     url: z.string().url().optional(),
+    /** 승격 검토 페이지 (조각 5 4단계): 사람 대기 없이 만드는 N44의 페이지. 서비스 완성 검토와 따로 센다 */
+    page: z.enum(["learn"]).optional(),
   }),
   /** 스테이지 패킷: 승인된 산출물의 해시와 ID를 고정함 (설계 ②, 조각 2) */
   z.strictObject({
@@ -228,6 +234,8 @@ export const EventSchema = z.discriminatedUnion("type", [
     action: z.enum(["start", "drop", "end"]),
     features: z.array(Feature).default([]),
     reason: z.string().min(1).optional(),
+    /** 스프린트를 열 때 넣기로 정한 승격된 주의점 (조각 5 4단계). 스프린트 안에서는 이 목록만 넣는다 */
+    notes: z.array(z.string().regex(LEARNING_ID)).optional(),
   }),
   /** 가상 기기를 띄우거나 끔 (조각 3) */
   z.strictObject({
@@ -306,7 +314,7 @@ export const EventSchema = z.discriminatedUnion("type", [
     /** 이 실행에 넣은 승격된 주의점 목록의 해시 (조각 5: 같은 하네스 커밋에 줄 하나만 더한 후보와 견줄 때). 없으면 주의점 없이 돎 */
     notes: z.string().regex(/^[0-9a-f]{8,}$/).optional(),
     /** 후보가 시험한 학습 항목 (조각 5, 후보 역할에만) */
-    learning: Id("L").optional(),
+    learning: z.string().regex(LEARNING_ID).optional(),
   }),
   /**
    * 학습 항목의 상태가 바뀜 (조각 5, 명세 「원장 이벤트」). 항목의 글은 .4dd/learnings.yaml에 있고 원장에는 ID와 판정만.
@@ -317,7 +325,7 @@ export const EventSchema = z.discriminatedUnion("type", [
   z.strictObject({
     type: z.literal("learning"),
     ...Common,
-    id: Id("L"),
+    id: z.string().regex(LEARNING_ID, "L숫자나 LC숫자 꼴이어야 합니다"),
     action: z.enum(LEARNING_ACTIONS),
     /** 주의점을 넣을 노드 */
     node: Node.optional(),
@@ -330,6 +338,11 @@ export const EventSchema = z.discriminatedUnion("type", [
     escalate: z.boolean().optional(),
     /** 어느 스프린트의 회고에서 (거르기, 시험) */
     sprint: Sprint.optional(),
+    /** 사람이 승격 검토 페이지에서 정함 (조각 5 4단계): 경로, 보낸 사람(해시), 댓글 ID, 남긴 말(.4dd/human/) */
+    channel: z.enum(["chat", "terminal", "page"]).optional(),
+    who: z.string().min(1).optional(),
+    comment: z.string().min(1).optional(),
+    text_hash: z.string().min(1).optional(),
   }),
   z.strictObject({ type: z.literal("commit"), ...Common, sha: z.string().regex(/^[0-9a-f]{7,40}$/), node: Node, task: Task.nullable() }),
   /** paused: 작업 수 한도로 잠시 멈춤 (그대로 다시 돌리면 됨) · stopped: 사람이 고치고 승인해야 다시 감 · error: 하네스 오류 */

@@ -147,7 +147,9 @@ describe("학습 후보 시험 (조각 5 3단계)", () => {
     expect(evidenceTasks(events, [fail.type === "node_end" ? fail.id : ""])).toEqual(["T3"]);
     expect(evidenceTasks(events, [gate.type === "gate_run" ? gate.id : "", "RV9"])).toEqual(["T3"]);
     const list = [learning("L7", "b", []), learning("L2", "a", []), learning("L3", "c", [], { trial: { compare: "RP1", verdict: "same" } }), learning("L4", "d", [], { status: "candidate" })];
-    expect(trialQueue(list).map((l) => l.id)).toEqual(["L2", "L7"]);
+    expect(trialQueue(list).map((l) => l.id)).toEqual(["L2", "L7", "L3"]);
+    // 4단계: 「차이 없음」은 다음 스프린트에 다시 시험한다 (새 줄 뒤에). 이번 스프린트에 시험한 줄은 빼고
+    expect(trialQueue([...list.slice(0, 2), learning("L3", "c", [], { trial: { compare: "RP1", verdict: "same", sprint: "SP2" } })], "SP2").map((l) => l.id)).toEqual(["L2", "L7"]);
   });
 
   it("흔들림을 한 번 재고, 나아진 줄은 나아짐, 나빠진 줄은 나빠짐 (같은 하네스 커밋, 주의점만 다름)", () => {

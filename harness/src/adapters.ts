@@ -4,9 +4,9 @@
 
 import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 export type Agent = "claude" | "codex";
 
@@ -283,6 +283,8 @@ export const codexAdapter: Adapter = {
     });
     const timedOut = (r.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT";
     const parsed = parseCodexOutput(r.stdout ?? "", req.figma?.server);
+    // 출력 형식 파일의 임시 폴더를 지운다 (조각 5 4단계 정리: 차례마다 /tmp에 남았음)
+    if (schemaFile) rmSync(dirname(schemaFile), { recursive: true, force: true });
     return {
       ...parsed,
       sessionId: parsed.sessionId ?? req.sessionId,

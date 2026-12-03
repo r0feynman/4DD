@@ -22,6 +22,8 @@ import { demoLivePlatforms, runDemoNode, runFeedbackNode, runSideNode, runVerify
 import { poAnswered } from "./feedback.ts";
 import { completionLeft, writeRetroPacket } from "./retro.ts";
 import { applyRetroLearnings, runTrials, trialQueue, TRIAL_WORD, type TrialOptions } from "./learn.ts";
+import { activeNotes, ISSUE_WORD } from "./notes.ts";
+import { pendingProposals, proposalWord, runPromotion } from "./promote.ts";
 import { readLearnings } from "./retro.ts";
 import { readProduct } from "./product.ts";
 import { recordReplayTask } from "./replay.ts";
@@ -308,7 +310,15 @@ export function runLoop(opts: RunOptions): RunOutcome {
     appendEvent(root, H, { type: "run_end", run, reason });
     loadState(root);
     const progress = repeatNode("run_end") ? summarize(reason) : null;
-    return { reason, message: progress ? `${message}\n진행 요약: ${progress} (PO에게 전할 말이 맨 위에 있습니다)` : message, run };
+    // 조각 5: 사람이 정할 학습 항목 제안이 있으면 알린다 (실행은 기다리지 않음)
+    let learnLine = "";
+    try {
+      const pend = pendingProposals(root);
+      if (pend.length) learnLine = `\n승격 검토: 사람이 정할 학습 항목 ${pend.length}개 (${pend.map((l) => `${l.id} ${proposalWord(l.proposal!)}`).join(", ")}). PO 창구가 4dd review --learn으로 페이지를 만듭니다`;
+    } catch {
+      // 학습 항목을 못 읽어도 실행 결과는 그대로
+    }
+    return { reason, message: (progress ? `${message}\n진행 요약: ${progress} (PO에게 전할 말이 맨 위에 있습니다)` : message) + learnLine, run };
   };
   /** 사람 대기를 원장에 남기고 끝낸다 (기다리며 돌지 않음) */
   const awaitHuman = (node: string, reason: "review" | "story" | "not_ready", task: string | null, feature: string | null): RunOutcome => {
@@ -354,8 +364,12 @@ export function runLoop(opts: RunOptions): RunOutcome {
     // 조각 4: N04에서 승인된 기능을 모두 묶어 스프린트를 연다 (Stage 0에 남은 기능이 없을 때)
     if (step.kind === "sprint") {
       const id = nextId(events, "SP");
-      appendEvent(root, H, { type: "sprint", id, action: "start", features: state.approved });
+      // 조각 5: 이 스프린트에 넣을 승격된 주의점을 정해 남긴다. 스프린트 안에서는 이 목록만 넣는다 (규칙이 바뀌지 않음)
+      const act = activeNotes(root, nodes, undefined, events);
+      appendEvent(root, H, { type: "sprint", id, action: "start", features: state.approved, notes: act.notes.map((n) => n.id) });
       log(`${id} 스프린트를 열었습니다: ${state.approved.join(", ")}`);
+      if (act.notes.length) log(`${id}에 넣는 승격된 주의점: ${act.notes.map((n) => `${n.node} ${n.id}`).join(", ")}`);
+      if (act.issues.length) log(`넣지 않는 주의점 (정리 대상, 4dd learn list): ${act.issues.map((i) => `${i.id} ${ISSUE_WORD[i.reason]}`).join(", ")}`);
       continue;
     }
     if (step.kind === "complete") return finish("done", doneMessage(root));
@@ -512,6 +526,19 @@ export function runLoop(opts: RunOptions): RunOutcome {
           const done = t.results.filter((x) => x.verdict).map((x) => `${x.id} ${TRIAL_WORD[x.verdict!]}`);
           const c2 = attempt(() => commitNode(root, nodes, nodeId, null, runId, `학습 후보 시험${done.length ? `: ${done.join(", ")}` : ""}`, config, null));
           if (c2 instanceof Error) return finish("stopped", `${nodeId} 시험 결과 커밋이 막혔습니다: ${c2.message}`);
+        }
+      }
+      // 승격 차례 (조각 5 4단계): 「나아짐」인 줄을 승격 리뷰(L1)에 보내 승격하고, 퇴역·다시 시험은 사람에게 제안한다.
+      // 승격은 다음 스프린트를 열 때부터 적용된다
+      if (!task && state.sprint && node.gate?.checks?.includes("triage_complete")) {
+        const p = attempt(() => runPromotion({ root, adapter, nodes, sprint: state.sprint, log }));
+        if (p instanceof Error) log(`${nodeId} 승격 차례가 멈췄습니다: ${p.message}`);
+        else {
+          log(`${nodeId} ${p.text.split("\n").join(" · ")}`);
+          if (p.promoted.length || p.held.length || p.proposed.length) {
+            const c3 = attempt(() => commitNode(root, nodes, nodeId, null, p.runId ?? runId, `학습 승격${p.promoted.length ? `: ${p.promoted.join(", ")}` : ""}`, config, null));
+            if (c3 instanceof Error) return finish("stopped", `${nodeId} 승격 결과 커밋이 막혔습니다: ${c3.message}`);
+          }
         }
       }
       continue;

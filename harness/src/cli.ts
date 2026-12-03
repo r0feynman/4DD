@@ -23,7 +23,7 @@ import { bashViolation, canSessionWrite } from "./lock.ts";
 import { CAUSES, getNode, loadNodes, type Cause } from "./nodes.ts";
 import { loadState, type State } from "./state.ts";
 import { checkProject, formatIssues, nextIds } from "./trace.ts";
-import { approveReview, buildReview, recordFeedback, recordOpinion, recordPublished, rejectReview, tellProduct, tellStory, type Speaker } from "./po.ts";
+import { approveReview, buildLearnReview, buildReview, decideLearnings, recordFeedback, recordOpinion, recordPublished, rejectReview, tellProduct, tellStory, type Speaker } from "./po.ts";
 import { checkProductLinks, readProduct } from "./product.ts";
 import { writeProgress } from "./progress.ts";
 import { featureOfTask, STORY_TYPES, type StoryType } from "./plan.ts";
@@ -31,6 +31,7 @@ import { bootedSerial, DeviceError, deviceDown, deviceSettings, deviceUp } from 
 import { figmaAccess, figmaCheck, figmaSetupHint } from "./figma.ts";
 import { checkRange, checkStaged, VersionError } from "./version.ts";
 import { describeLearnings, renderLearningFlow, renderLearningReport, runTrials } from "./learn.ts";
+import { runPromotion } from "./promote.ts";
 
 const USAGE = `사용법: 4dd <명령>
 
@@ -39,6 +40,7 @@ const USAGE = `사용법: 4dd <명령>
   product "<PO의 말>" [--by po|dev|script] [--channel chat|terminal]   N00: PO가 말한 만들 서비스를 받는다. 스토리보다 먼저 제품 목표와 완성 조건을 쓰고 PO 승인을 받는다. 완성 조건을 바꿀 때도 같은 명령 (PO 창구, 조각 4)
   story --feature <이름> [--type mobile|web|backend] "<PO의 말>" [--by po|dev|script] [--channel chat|terminal]   N01: 스토리를 받아 줄에 세운다. 차례가 오면 그 기능의 Stage 0을 돌고, N04 승인을 받은 기능은 한 스프린트로 묶인다 (PO 창구). --type은 「기능 단위」 프로젝트에서 기능의 작업 유형
   review [--url <주소> [--id RV…]] [--root 폴더]   기다리는 승인(N00, N04, N15)의 검토 페이지나 스프린트 리뷰 페이지(N33)를 만든다. --url은 게시한 주소를 남긴다 (PO 창구)
+  review --learn [--root 폴더]                  사람이 정할 학습 항목 제안(퇴역, 다시 시험, 공통 층)을 한 장에 모은 승격 검토 페이지를 만든다. 실행은 기다리지 않음. 승인은 4dd human approve --review (PO 창구, 조각 5)
   feedback --review <RV…> --quote "<말>" [--by po|stakeholder|script] [--who <이름>] [--on <카드 ID>] [--fill P3]   N33: 스프린트 리뷰에서 PO와 이해관계자의 말을 그대로 남긴다. PO의 답(「의견 없음」도 답)이 오면 4dd run이 분류해 다음 스프린트의 스토리로 만든다. --fill은 PO가 「채움」이라고 한 완성 조건 (PO 창구, 조각 4)
   human approve --review <RV…> --quote "<PO의 말>" [--channel page --who <보낸 사람> --comment <댓글 ID>]   검토 해시를 확인하고 승인, 스테이지 패킷을 남긴다 (PO 창구). --channel page는 검토 페이지의 버튼 글(「승인 RV7 · 해시 8자」): 설정의 PO가 보낸 것만 승인, 다른 사람의 글은 의견으로 남고 거부 (조각 4)
   human opinion --review <RV…> --who <이름> [--on <카드 ID>] --comment <댓글 ID> --quote "<댓글 그대로>"   승인 페이지의 카드 댓글을 의견으로 남긴다. 승인·되돌림이 아님 (PO 창구, 조각 4)
@@ -48,7 +50,9 @@ const USAGE = `사용법: 4dd <명령>
   replay --set small|large --base <하네스 커밋> --candidate <하네스 커밋> [--agent claude|codex] [--tasks T3,T5] [--timeout-min 120] [--reuse-base] [--keep] [--root 폴더]   시험 세트: 쌓인 작업을 시작 커밋으로 꺼내 하네스 두 버전으로 Stage 2를 사람 없이 돌리고 비교표를 남김 (.4dd/replay/runs/). 같은 커밋 둘이면 흔들림 재기 (0 · 1 나빠짐 · 2 환경, 조각 4)
   replay list [--root 폴더]                    쌓인 작업(.4dd/replay/), 다시 돌릴 수 있는지, 작은 세트
   learn list [--root 폴더]                     학습 항목: 상태(후보·시험 중·승격·퇴역), 거르기, 노드와 줄, 시험 결과 (조각 5)
-  learn trial [L5 L6 …] [--agent claude|codex] [--max-usd 30] [--timeout-min 120] [--root 폴더]   시험 중인 줄을 시험 세트로 견줌: 같은 하네스 커밋에 지금 주의점(기준)과 그 줄을 더한 것(후보). 줄을 주지 않으면 기다리는 줄을 설정의 수만큼. 4dd run도 회고 뒤에 부름 (0 · 1 나빠짐 · 2 환경, 실제 에이전트라 사용량이 듦)
+  learn trial [L5 L6 …] [--agent claude|codex] [--max-usd 30] [--timeout-min 120] [--root 폴더]   시험 중인 줄을 시험 세트로 견줌: 같은 하네스 커밋에 지금 주의점(기준)과 그 줄을 더한 것(후보). 줄을 주지 않으면 기다리는 줄을 설정의 수만큼. 그다음 승격 차례(나아진 줄은 승격 리뷰 L1, 퇴역은 사람에게 제안). 4dd run도 회고 뒤에 부름 (0 · 1 나빠짐 · 2 환경, 실제 에이전트라 사용량이 듦)
+  learn retire <L…> --reason "<PO의 말>" [--review RV…] [--channel page --who <이름> --comment <댓글 ID>]   사람이 정한 퇴역 (PO 창구, 조각 5)
+  learn keep <L…> --reason "<PO의 말>" [--review RV…] [...]   사람이 제안(퇴역, 다시 시험)을 따르지 않기로 함: 제안을 지우고 그대로 둠 (PO 창구, 조각 5)
   progress [--root 폴더]                       N2D: 원장만으로 진행 요약을 만듦 (.4dd/progress.md). 4dd run도 멈출 때마다 만든다. 맨 위 두세 줄을 창구가 PO에게 전함 (조각 4)
   init <폴더> [--from <원본>] [--no-install]   시험 프로젝트를 새 git 저장소로 만들고 훅과 기준 해시를 건다
   setup codex [--codex-home 폴더]               Codex 사용자 설정(~/.codex/hooks.json)에 4DD 훅을 한 번 넣는다
@@ -388,6 +392,11 @@ function main(argv: string[]): number {
         out(recordPublished(root, url, str(opt.id)));
         return 0;
       }
+      if (opt.learn) {
+        const r = buildLearnReview(root);
+        out(`${r.id} 승격 검토 페이지를 만들었습니다: ${r.file}\n제목: ${r.title} · 해시 ${r.hash.slice(0, 12)}\n아티팩트로 게시한 뒤 4dd review --url <주소> --id ${r.id}로 주소를 남기고, PO가 승인하면 4dd human approve --review ${r.id} --quote "<PO의 말>"로 옮깁니다. 일부만 따르면 4dd learn retire|keep <L…> --review ${r.id} --reason "<PO의 말>"`);
+        return 0;
+      }
       const r = buildReview(root);
       const answer = loadNodes().nodes[r.node]?.answer;
       const how = answer
@@ -619,18 +628,31 @@ function main(argv: string[]): number {
         err(USAGE);
         return 1;
       }
+      const config = loadConfig(root);
+      const sprint = loadState(root).state.sprint;
       const t = runTrials({
         root,
-        config: loadConfig(root),
-        ids: pos.filter((x) => /^L\d+$/.test(x)),
-        sprint: loadState(root).state.sprint,
+        config,
+        ids: pos.filter((x) => /^LC?\d+$/.test(x)),
+        sprint,
         ...(agent ? { agent: agent as Agent } : {}),
         ...(str(opt["max-usd"]) ? { maxUsd: Number(str(opt["max-usd"])) } : {}),
         ...(str(opt["timeout-min"]) ? { timeoutMin: Number(str(opt["timeout-min"])) } : {}),
         log: (l) => err(l),
       });
       out(t.text);
+      // 승격 차례 (조각 5 4단계): 나아진 줄은 승격 리뷰(L1), 퇴역·다시 시험은 사람에게 제안. 결과는 학습 항목에 (커밋은 다음 노드 커밋에 함께)
+      const p = runPromotion({ root, adapter: adapterFor((agent as Agent | undefined) ?? config.agent), sprint, log: (l) => err(l) });
+      out(p.text);
       return t.code;
+    }
+    if (cmd === "learn" && (rest[0] === "retire" || rest[0] === "keep")) {
+      const { pos, opt } = parseArgs(rest.slice(1));
+      const root = resolve(str(opt.root) ?? ".");
+      const ids = pos.filter((x) => /^LC?\d+$/.test(x));
+      const reason = str(opt.reason) ?? str(opt.quote) ?? "";
+      out(decideLearnings(root, rest[0], ids, reason, { ...speaker(opt), ...(str(opt.review) ? { review: str(opt.review) } : {}) }));
+      return 0;
     }
     if (cmd === "check") return check(rest[0], rest.slice(1));
     if (cmd === "gate") return gate(rest);

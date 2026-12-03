@@ -1899,6 +1899,30 @@ def page_slice5(ctx):
     n_prop = len(rows) - n_owner
     scope_html = slice_scope(ctx, sd)
     lsteps, key_name = slice_pipeline(ctx, sd, "## 학습이 규칙이 되는 길")
+    # 4단계: 승격 차례 (더하는 길과 빼는 길 두 그림, 예산 점)
+    psec = section(sd, "### 승격 차례 (4단계)") if "### 승격 차례 (4단계)" in sd else ""
+    promote_flows = ""
+    for i, m in enumerate(re.finditer(r"```\n(.*?)```", psec, flags=re.S)):
+        cells = []
+        for name in (x.strip() for x in m.group(1).strip().split("─▶")):
+            if cells:
+                cells.append('<span class="sep" aria-hidden="true">→</span>')
+            who = "c-human" if ("사람" in name or "PO" in name) else ("g-key c-plain" if "L1" in name else "c-plain")
+            cells.append(f'<div class="step {who}"><b>{chipify(ctx, name)}</b></div>')
+        label = "더하는 길 · 리뷰 세션이 승인" if i == 0 else "빼는 길 · 사람이 승인 (실행은 기다리지 않음)"
+        promote_flows += f'<h3 class="sub">{esc(label)}</h3><div class="pipeline">{"".join(cells)}</div>'
+    budget_meter = (
+        '<div class="card top c-plain"><span class="k">노드마다 주의점 예산</span><span class="t">●●●●● 5줄 · 600자</span>'
+        '<span class="d">두 층(프로젝트 · 공통)을 합쳐 셉니다. 넘는 줄은 넣지 않고 정리 대상으로 알립니다</span></div>'
+        if psec else ""
+    )
+    promote_cards = bullet_cards(ctx, psec, "승격 차례") if psec else ""
+    promote_html = (
+        '<section>\n  <h2>승격 차례 (4단계)</h2>\n'
+        '  <p>N44 뒤 시험 다음에 하네스가 돕니다. 주의점을 더하는 것은 리뷰 세션이, 빼는 것은 사람이 정하고, 둘 다 다음 스프린트를 열 때부터 적용됩니다.</p>\n'
+        f'  {promote_flows}\n  <div class="cards onto-cards">{budget_meter}{promote_cards}</div>\n</section>'
+        if psec else ""
+    )
     grades = "".join(
         f'<div class="less-row"><b>{inline(r["변경"])}</b><span class="before">{chipify(ctx, r["승인"])} · {chipify(ctx, r["조건"])}</span><span class="arrow" aria-hidden="true">→</span><span class="after">{chipify(ctx, r["이 조각에서"])}</span></div>'
         for r in first_table(sd, "## 승격 등급")
@@ -1970,6 +1994,7 @@ def page_slice5(ctx):
   <p>굵은 테두리의 {esc(key_name)}이 결정적인 자리입니다. 지금 규칙과 후보 규칙을 같은 작업으로 다시 돌려 견주고, 흔들림보다 크게 나아진 것만 규칙이 됩니다.</p>
   <div class="pipeline">{lsteps}</div>
 </section>
+{promote_html}
 <section>
   <h2>승격 등급</h2>
   <p>무엇을 바꾸느냐에 따라 누가 승인하는지가 정해져 있습니다(설계 ⑥).</p>

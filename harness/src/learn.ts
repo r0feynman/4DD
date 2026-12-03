@@ -16,7 +16,8 @@ import type { Agent } from "./adapters.ts";
 import type { Config } from "./config.ts";
 import { appendEvent, readEvents, type LedgerEvent } from "./ledger.ts";
 import { loadNodes, type NodeSet } from "./nodes.ts";
-import { notesHash as notesHashImpl, type Note } from "./notes.ts";
+import { activeNotes, budgetOf, ISSUE_WORD, notesHash as notesHashImpl, toNote, type Note } from "./notes.ts";
+import { proposalWord, trialHistory } from "./promote.ts";
 import { checkEntry, compareRuns, comparisonsOf, harnessCommit, pickSet, readReplayEntries, runReplay, type HarnessVersion, type ReplayEntry, type Runner, type SetItem } from "./replay.ts";
 import { listItems } from "./plan.ts";
 import { compareVersions } from "./version.ts";
@@ -347,7 +348,24 @@ export function describeLearnings(root: string): string {
   for (const l of list) {
     const tri = l.triage ? `${TRIAGE_WORD[l.triage]}${l.escalate ? " · 올림" : ""}${l.triage_sprint ? ` (${l.triage_sprint})` : ""}` : "아직";
     const where = l.node && l.line ? `${l.node} · ${l.line}` : `[${l.kind}] ${l.change.replace(/\s+/g, " ").slice(0, 80)}`;
-    lines.push(`| ${l.id} | ${STATUS_WORD[l.status] ?? l.status}${l.retired ? ` (${l.retired.reason})` : ""} | ${tri} | ${where} | ${l.trial ? `${l.trial.compare} ${l.trial.verdict}` : "-"} | ${l.evidence.join(", ")} |`);
+    const state = `${STATUS_WORD[l.status] ?? l.status}${l.retired ? ` (${l.retired.reason})` : ""}${l.approved ? ` · ${l.approved.by}` : ""}${l.held ? " · L1 보류" : ""}${l.proposal ? ` · 제안: ${proposalWord(l.proposal)}` : ""}`;
+    const trials = trialHistory(l);
+    lines.push(`| ${l.id} | ${state} | ${tri} | ${where} | ${trials.length ? trials.map((t) => `${t.compare} ${t.verdict}`).join(", ") : "-"} | ${l.evidence.join(", ")} |`);
+  }
+  // 4단계: 지금 넣는 주의점과 노드마다 예산, 넣지 않는 주의점(정리 대상)
+  try {
+    const budget = budgetOf(root);
+    const { notes, issues } = activeNotes(root, loadNodes(), budget);
+    const byNode = new Map<string, Note[]>();
+    for (const n of notes) byNode.set(n.node, [...(byNode.get(n.node) ?? []), n]);
+    lines.push("", `지금 넣는 승격된 주의점 (노드마다 예산 ${budget.lines}줄·${budget.chars}자, 스프린트를 열 때 정함):`);
+    if (!byNode.size) lines.push("- 없음");
+    for (const [node, ns] of byNode) lines.push(`- ${node}: ${ns.length}줄·${ns.reduce((a, n) => a + n.line.length, 0)}자 · ${ns.map((n) => `${n.id}${n.layer === "common" ? "(공통)" : ""}`).join(", ")}`);
+    if (issues.length) lines.push("", "넣지 않는 주의점 (정리 대상):", ...issues.map((i) => `- ${i.id} ${ISSUE_WORD[i.reason]}: ${i.detail}`));
+    const pend = list.filter((l) => l.proposal && l.status !== "retired");
+    if (pend.length) lines.push("", `사람이 정할 것 ${pend.length}개: 4dd review --learn으로 승격 검토 페이지를 만듭니다`);
+  } catch {
+    // 노드 정의나 설정을 못 읽어도 목록은 보인다
   }
   return lines.join("\n");
 }
@@ -370,12 +388,21 @@ export function renderLearningFlow(root: string): string {
 const TRIAL_VERDICT: Record<string, "better" | "same" | "worse" | "incomplete"> = { 나아짐: "better", "차이 없음": "same", 나빠짐: "worse" };
 export const TRIAL_WORD = { better: "나아짐", same: "차이 없음", worse: "나빠짐", incomplete: "다 돌지 못함" } as const;
 
-/** 학습 항목을 주의점으로 */
-export const toNote = (l: Learning): Note => ({ id: l.id, node: l.node!, line: l.line!, layer: l.scope === "common" ? "common" : "project" });
+export { toNote } from "./notes.ts";
 
-/** 시험을 기다리는 줄: 시험 중이고 아직 시험하지 않았으며 노드와 줄이 있음. 오래된 것부터 */
-export function trialQueue(list: Learning[]): Learning[] {
-  return list.filter((l) => l.status === "trial" && !l.trial && l.node && l.line).sort((a, b) => Number(a.id.slice(1)) - Number(b.id.slice(1)));
+const idNum = (id: string) => Number(id.replace(/\D/g, ""));
+
+/**
+ * 시험을 기다리는 줄: 시험 중이고 노드와 줄이 있으며 사람이 정할 제안이 없음. 아직 시험하지 않은 줄이 먼저(오래된 것부터),
+ * 그다음 다시 시험할 줄(4단계): 지난 시험이 「차이 없음」·「다 돌지 못함」이었거나 「나아짐」인데 승격 리뷰가 승격하지 않았고, 이번 스프린트에 시험하지 않은 줄
+ */
+export function trialQueue(list: Learning[], sprint?: string | null): Learning[] {
+  const ready = list.filter((l) => l.status === "trial" && l.node && l.line && !l.proposal);
+  const fresh = ready.filter((l) => !l.trial).sort((a, b) => idNum(a.id) - idNum(b.id));
+  const again = ready
+    .filter((l) => l.trial && (!sprint || l.trial.sprint !== sprint) && (["same", "incomplete"].includes(l.trial.verdict) || (l.trial.verdict === "better" && l.held?.compare === l.trial.compare)))
+    .sort((a, b) => idNum(a.id) - idNum(b.id));
+  return [...fresh, ...again];
 }
 
 /** 근거 ID(NR, GR, HU, HR)가 가리키는 작업 */
@@ -489,7 +516,7 @@ export function runTrials(opts: TrialOptions): TrialOutcome {
       else if (l.status !== "trial" || !l.node || !l.line) notes.push(`${id}는 시험 중인 지시문 줄이 아닙니다 (${l.status}${l.triage ? `, ${TRIAGE_WORD[l.triage]}` : ""})`);
       else queue.push(l);
     }
-  } else queue = trialQueue(list).slice(0, maxCandidates);
+  } else queue = trialQueue(list, opts.sprint).slice(0, maxCandidates);
   if (!queue.length) return out(0, null, 0, "시험할 줄이 없습니다");
 
   const sha = opts.version?.sha ?? harnessCommit().sha;
@@ -517,7 +544,8 @@ export function runTrials(opts: TrialOptions): TrialOutcome {
     return out(2, null, 0, "시험 세트에 다시 돌릴 작업이 없습니다 (작업을 끝낼 때마다 쌓입니다)");
   }
   const tasksOf = (items: SetItem[]) => items.map((i) => i.entry.task).sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)));
-  const base: Note[] = list.filter((l) => l.status === "promoted" && l.node && l.line).map(toNote);
+  // 기준은 지금 넣는 승격된 주의점 (두 층, 정리 대상은 빼고). 후보는 거기에 시험할 줄 하나를 더함
+  const base: Note[] = activeNotes(root, loadNodes(), undefined, events).notes;
   const common = { root, set: "small" as const, base: sha, candidate: sha, ...(opts.agent ? { agent: opts.agent } : {}), ...(opts.timeoutMin ? { timeoutMin: opts.timeoutMin } : {}), ...(versions ? { versions } : {}), ...(opts.runner ? { runner: opts.runner } : {}), ...(opts.install ? { install: opts.install } : {}), log };
   const round = new Set<string>();
 
@@ -565,6 +593,7 @@ export function runTrials(opts: TrialOptions): TrialOutcome {
     const item = now.find((x) => x.id === l.id)!;
     const usd = Math.round(spentOn(readEvents(root).events, new Set([r.compare])) * 1000) / 1000;
     item.trial = { compare: r.compare, verdict, noise: noise!, ...(opts.sprint ? { sprint: opts.sprint } : {}), usd };
+    item.trials = [...(item.trials ?? []), item.trial];
     writeLearnings(root, now);
     appendEvent(root, H, { type: "learning", id: l.id, action: "trial", node: l.node!, compare: r.compare, verdict, ...(opts.sprint ? { sprint: opts.sprint } : {}) });
   }

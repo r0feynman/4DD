@@ -118,7 +118,7 @@ export function buildContext(opts: ContextOptions): BuiltContext {
     parts.push(text.trim());
     loaded.push({ kind: "instruction", id: opts.instruction ? `${nodeId}.review` : nodeId, hash: shortHash(text) });
     // 승격된 주의점 (조각 5): 그 노드의 지시문 뒤에. 관문·확인 리뷰(다른 지시문)에는 넣지 않는다
-    const notes = opts.instruction ? [] : notesFor(nodeId);
+    const notes = opts.instruction ? [] : notesFor(nodeId, process.env, root, nodes);
     if (notes.length) {
       parts.push(notesSection(notes));
       for (const n of notes) loaded.push({ kind: "learning", id: n.id, hash: shortHash(n.line) });

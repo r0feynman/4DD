@@ -731,8 +731,9 @@ export function runReplay(opts: ReplayOptions): ReplayOutcome {
     // 역할마다 넣을 주의점 목록 파일 (다시 돌리는 실행의 4dd context가 읽음)
     const noteEnv: Record<"base" | "candidate", Record<string, string>> = { base: {}, candidate: {} };
     for (const role of ["base", "candidate"] as const) {
+      // 목록이 비어도 파일을 넘긴다: 넘기지 않으면 꺼낸 프로젝트의 승격된 주의점(두 층)이 들어가 기준이 달라진다 (조각 5 4단계)
       const list = opts.notes?.[role];
-      if (!list?.length) continue;
+      if (!list) continue;
       const file = join(work, `notes-${role}.yaml`);
       writeNotesFile(file, list);
       noteEnv[role] = { [NOTES_ENV]: file };
