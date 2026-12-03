@@ -13,6 +13,7 @@ import { loadConfig } from "./config.ts";
 import { HUMAN_DIR } from "./context.ts";
 import { git } from "./git.ts";
 import { appendEvent, DIR, nextId, readEvents } from "./ledger.ts";
+import { sprintTag } from "./route.ts";
 import { computeBaseline, writeBaseline } from "./lock.ts";
 import { CAUSES, getNode, loadNodes, type Cause } from "./nodes.ts";
 import { loadState } from "./state.ts";
@@ -69,10 +70,15 @@ export function humanAction(root: string, kind: HumanKind, arg?: string, minutes
   const reason = (CAUSES as readonly string[]).includes(state.waiting?.reason ?? "") ? (state.waiting?.reason as Cause) : undefined;
   const { events } = readEvents(root);
   const id = nextId(events, "HU");
-  // 작업 없이 Stage 0·1을 도는 기능이면 기능으로 묶는다 (조각 2: 다음 차례의 맥락이 그 기능의 사람 말을 찾음)
+  // 작업 없이 Stage 0을 도는 기능이면 기능으로 묶는다 (조각 2: 다음 차례의 맥락이 그 기능의 사람 말을 찾음).
+  // 스프린트의 Stage 1이면 스프린트로 묶고, 기다리는 노드가 기능마다 도는 노드면 그 기능도 (조각 4)
+  const sprint = !task ? sprintTag(state, nodes, node) : undefined;
+  const waitedOn = events.filter((e) => e.type === "await_human").at(-1);
+  const sprintFeature = sprint && waitedOn?.type === "await_human" && waitedOn.sprint === sprint ? waitedOn.feature : undefined;
   const extra = {
     ...(minutes !== undefined ? { minutes } : {}),
-    ...(!task && state.planning ? { feature: state.planning } : {}),
+    ...(!task && state.planning && !sprint ? { feature: state.planning } : {}),
+    ...(sprint ? { sprint, ...(sprintFeature ? { feature: sprintFeature } : {}) } : {}),
     ...(opts.by ? { by: opts.by } : {}),
     ...(opts.channel ? { channel: opts.channel } : {}),
   };

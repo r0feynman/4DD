@@ -83,7 +83,8 @@ for (const file of files) {
     rmSync(out, { recursive: true, force: true });
     const env = { ...process.env, PATH: `${join(sdk, "platform-tools")}:${process.env.PATH}` };
     const run = () => {
-      const r = spawnSync(maestro, ["test", file, "--test-output-dir", out], { cwd: root, encoding: "utf8", env, maxBuffer: 64 * 1024 * 1024 });
+      // 플로우가 이 시험 서버의 포트를 알 수 있게 넘긴다 (플로우에서 ${E2E_ANDROID_PORT})
+      const r = spawnSync(maestro, ["test", file, "-e", `E2E_ANDROID_PORT=${port}`, "--test-output-dir", out], { cwd: root, encoding: "utf8", env, maxBuffer: 64 * 1024 * 1024 });
       process.stdout.write(r.stdout ?? "");
       process.stderr.write(r.stderr ?? "");
       return r;

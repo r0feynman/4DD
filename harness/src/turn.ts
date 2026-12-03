@@ -13,6 +13,7 @@ import { appendEvent, nextId, readEvents } from "./ledger.ts";
 import { ledgerIntact, ledgerSnapshot } from "./lock.ts";
 import { getNode, resolveWrites, sessionScope, type Cause, type NodeDef, type NodeSet } from "./nodes.ts";
 import { matchesAny } from "./glob.ts";
+import { sprintTag } from "./route.ts";
 import { loadState, type State } from "./state.ts";
 import type { LedgerEvent } from "./ledger.ts";
 
@@ -29,14 +30,20 @@ export interface SessionNodeOptions {
   timeoutMs?: number;
 }
 
-/** 이어 쓸 작업 세션: 작업마다(task) 또는 기능의 스테이지마다(stage, 조각 2) */
-export function pickSession(events: LedgerEvent[], nodes: NodeSet, node: NodeDef, task: string | null, feature: string | null, state: State): string | null {
+/** 이어 쓸 작업 세션: 작업마다(task) 또는 기능의 스테이지마다(stage, 조각 2). 스프린트의 Stage 1은 스프린트에 하나 (조각 4) */
+export function pickSession(events: LedgerEvent[], nodes: NodeSet, node: NodeDef, task: string | null, feature: string | null, state: State, sprint?: string): string | null {
   const scope = sessionScope(node);
   if (scope === "task") return task && state.task === task ? state.session : null;
+  // 제품 목표(N00, 조각 4): 마지막으로 받은 PO의 말 뒤의 N00 세션만 이어 쓴다 (예전에 제품 목표를 쓴 세션은 쓰지 않음)
+  if (node.approve?.packet === "product") {
+    const since = events.findLastIndex((e) => e.type === "human" && e.kind === "product");
+    const hit = events.slice(since + 1).filter((e): e is Extract<LedgerEvent, { type: "node_end" }> => e.type === "node_end" && e.node === node.id && !!e.session).at(-1);
+    return hit?.session ?? null;
+  }
   // stage: 같은 스테이지의 작업 세션 노드끼리 · design: 디자인 노드(N00F·N03W·N03F)끼리 (조각 3: 스테이지 세션과 따로)
   const hit = events
     .filter((e): e is Extract<LedgerEvent, { type: "node_end" }> => e.type === "node_end" && !!e.session)
-    .filter((e) => e.task === task && (task !== null || e.feature === feature))
+    .filter((e) => e.task === task && (task !== null || (sprint ? e.sprint === sprint : !e.sprint && e.feature === feature)))
     .filter((e) => {
       const n = nodes.nodes[e.node];
       return n?.actor === "worker" && n.stage === node.stage && sessionScope(n) === scope;
@@ -69,8 +76,9 @@ export function runSessionNode(opts: SessionNodeOptions): SessionNodeOutcome {
   const { events } = readEvents(root);
   const { state } = loadState(root);
   const runId = nextId(events, "NR");
-  const session = pickSession(events, nodes, node, task, feature, state);
-  const featureField = feature ? { feature } : {};
+  const sprint = sprintTag(state, nodes, nodeId);
+  const session = pickSession(events, nodes, node, task, feature, state, sprint);
+  const featureField = { ...(feature ? { feature } : {}), ...(sprint ? { sprint } : {}) };
   appendEvent(root, H, { type: "node_start", id: runId, node: nodeId, task, ...featureField, session });
 
   const ctx = buildContext({ root, nodes, nodeId, task, feature });
@@ -295,7 +303,7 @@ export function runReviewNode(opts: SessionNodeOptions): SessionNodeOutcome & { 
   return { runId, passed, ...(cause ? { cause } : {}), ...(stop ? { stop } : {}), turn, reverted: diff.violations, summary, verdict };
 }
 
-function safeJson(text: string): unknown {
+export function safeJson(text: string): unknown {
   const m = /\{[\s\S]*\}/.exec(text);
   if (!m) return undefined;
   try {

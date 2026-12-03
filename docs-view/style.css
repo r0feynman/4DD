@@ -523,6 +523,7 @@ details.source[open] summary { margin-bottom: 12px; }
   .less-row { grid-template-columns: 1fr; gap: 4px; }
   .less-row .arrow { display: none; }
   .less-row .before::after { content: " →"; }
+  .less-row.pair .before::after { content: none; }
   .onto-def { grid-template-columns: 1fr; }
   .od-op { transform: rotate(90deg); padding: 0; line-height: 1; }
   .orel { display: flex; flex-wrap: wrap; gap: 4px 6px; }

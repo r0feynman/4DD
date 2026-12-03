@@ -8,16 +8,33 @@
 //     작업 노드(N24 등)가 횟수 제한을 넘었는데 사람이 앞 스테이지 원인(스펙·설계)으로 바로잡으면,
 //     같은 스테이지 뒤 판단 노드(N26, N27)의 그 원인 경로를 쓴다 (사람 승인 뒤 N02 → N04 → 원래 작업의 N22)
 //   검토 승인(조각 2) → 다음 노드. 앞 스테이지로 돌아갔던 작업이면 처음 실패한 곳의 then으로 돌아옴
+//   조각 4: 스토리마다 Stage 0을 돌아 N04 승인까지 가고, Stage 0에 남은 기능이 없으면 승인된 기능을 모두 한 스프린트로 묶는다.
+//     스프린트의 Stage 1은 N11(스프린트에 한 번) → 기능마다 N12~N14 → N15(스프린트에 한 번) 순서로 돈다.
+//   조각 4: PO가 제품 목표를 말하면(4dd product) 하던 작업·스프린트가 끝난 뒤, 스토리의 Stage 0보다 먼저 N00을 돈다.
+//     N00은 프로젝트가 일감이다(기능, 스프린트 없음). 통과하면 검토 승인을 기다리고, 되돌리면 PO의 말로 다시 쓴다.
+//   조각 4: 스프린트의 백로그를 모두 끝내면 Stage 3(N31 → N31F → N32 → N33)을 스프린트에 한 번 돈다. 지휘 프로그램이 고를 작업이
+//     없을 때 첫 노드를 시작하고(firstReviewNode), 그 뒤로는 원장의 Stage 3 기록으로 이어 간다. 끝나면 스프린트를 닫는다.
+//     N33은 PO의 답(4dd feedback)을 기다렸다가 분류 세션을 돌린다. 분류된 새 요구·화면 수정·버그는 다음 스프린트의 스토리로 줄에 서고,
+//     다시 연 기능(화면 수정·버그)의 Stage 0은 그 분류 뒤의 기록만 본다 (앞서 끝낸 N04 승인을 다시 쓰지 않음).
 
+import { reopenIndex } from "./feedback.ts";
+import { serviceComplete } from "./sprintreview.ts";
 import type { LedgerEvent } from "./ledger.ts";
-import { failRoute, getNode, goesBack, nextNode, onceDone, stageRoute, type Cause, type NodeSet, type WorkType } from "./nodes.ts";
+import { approvalNode, failRoute, getNode, goesBack, isProductNode, nextNode, onceDone, stageRoute, type Cause, type NodeSet, type WorkType } from "./nodes.ts";
 import type { State } from "./state.ts";
 
 export type Step =
   | { kind: "pick" }
-  | { kind: "node"; node: string }
+  /** N04에서 승인된 기능을 모두 묶어 스프린트를 연다 (조각 4) */
+  | { kind: "sprint" }
+  /** 스프린트를 닫는다 (조각 4: 기능이 모두 빠짐) */
+  | { kind: "end_sprint"; reason: string }
+  /** feature: 스프린트의 Stage 1에서 기능마다 도는 노드의 기능 (조각 4) */
+  | { kind: "node"; node: string; feature?: string }
   /** reason: 실패 원인, review(검토 승인을 기다림), story(스토리를 기다림), not_ready(N12), stopped */
-  | { kind: "human"; node: string; reason: string };
+  | { kind: "human"; node: string; reason: string }
+  /** 서비스 완성 (조각 4): N44에서 PO가 승인했고 스프린트를 닫음. 더 돌지 않는다 */
+  | { kind: "complete" };
 
 type NodeEnd = Extract<LedgerEvent, { type: "node_end" }>;
 type Human = Extract<LedgerEvent, { type: "human" }>;
@@ -144,10 +161,153 @@ function afterHuman(nodes: NodeSet, h: Human, end: NodeEnd, failures: Failure[],
   }
 }
 
-/** 이 일감의 노드 기록인가: 작업이 있으면 그 작업, 없으면 Stage 0·1을 도는 기능 */
+/** 제품 목표(N00)를 돌 차례인가 (조각 4): PO가 말했고 승인 전이며, 하던 작업과 스프린트가 없음 */
+export const productTurn = (s: State): boolean => s.product === "asked" && !s.task && !s.sprint;
+
+/** 스프린트의 Stage 1을 도는 중인가 (조각 4) */
+export const sprintPlanning = (s: State): boolean => !s.task && !!s.sprint && !s.sprint_planned;
+
+/** 스프린트의 Stage 1 노드나 개발을 마친 뒤의 Stage 3 이후 노드면 그 스프린트 ID (조각 4: 노드 기록을 스프린트로 묶음) */
+export function sprintTag(state: State, nodes: NodeSet, nodeId: string): string | undefined {
+  const stage = nodes.nodes[nodeId]?.stage;
+  if (sprintPlanning(state) && stage === 1) return state.sprint ?? undefined;
+  if (!state.task && state.sprint && state.sprint_planned && stage !== undefined && stage >= 3) return state.sprint;
+  return undefined;
+}
+
+const reviewNodes = (nodes: NodeSet) => nodes.order.filter((id) => nodes.nodes[id].stage >= 3 && !nodes.nodes[id].repeat);
+
+/** 스프린트 리뷰(Stage 3 이후)를 도는 중인가: 개발을 마쳤고 원장에 그 스프린트의 Stage 3 기록이 있음 */
+export function sprintReviewing(state: State, events: LedgerEvent[], nodes: NodeSet): boolean {
+  if (state.task || !state.sprint || !state.sprint_planned) return false;
+  return events.some((e) => e.type === "node_end" && e.task === null && e.sprint === state.sprint && (nodes.nodes[e.node]?.stage ?? 0) >= 3);
+}
+
+/** 백로그를 모두 끝낸 스프린트가 처음 돌 Stage 3 노드 (hold: 이 스프린트에서 건너뛸 노드). 없으면 null */
+export function firstReviewNode(nodes: NodeSet, hold: (node: string) => boolean = () => false): string | null {
+  return reviewNodes(nodes).find((id) => !hold(id)) ?? null;
+}
+
+/**
+ * 스프린트 리뷰와 회고 (조각 4). Stage 3·4 노드를 파일 순서대로 한 번씩. 작업 노드라 실패하면 같은 노드를 다시 하고(횟수 제한은 지휘 프로그램),
+ * 사람이 확인하거나 힌트를 주면 다시 한다. 사람의 답을 먼저 받는 노드(N33)는 기다린 뒤 PO의 답(feedback)이 오면 다시 돈다(분류 세션).
+ * 사람 승인이 있는 마지막 노드(N44)는 통과하면, 그 스프린트의 진행도가 완성 조건을 모두 채웠고 열린 버그가 없을 때만 서비스 완성 승인을 기다린다.
+ * 아니면 스프린트를 닫고 다음 스프린트로 간다. 승인하면 스프린트를 닫고 서비스 완성, 되돌리면 스프린트를 닫고 다음 스프린트의 스토리를 기다린다
+ */
+function decideReview(events: LedgerEvent[], nodes: NodeSet, state: State, hold: (node: string) => boolean): Step {
+  const order = reviewNodes(nodes);
+  const after = (id: string) => order.slice(order.indexOf(id) + 1).find((n) => !hold(n)) ?? null;
+  const ends = events.filter((e): e is NodeEnd => e.type === "node_end" && e.task === null && e.sprint === state.sprint && (nodes.nodes[e.node]?.stage ?? 0) >= 3);
+  const end = ends.at(-1)!;
+  const since = events.slice(events.lastIndexOf(end) + 1);
+  const humans = since.filter((e): e is Human => e.type === "human" && e.kind !== "opinion" && e.task === null && e.sprint === state.sprint);
+  const human = humans.length > 0;
+  const def = nodes.nodes[end.node];
+  // 서비스 완성 검토 (N44): PO가 승인하면 서비스 완성, 되돌리면 다음 스프린트로
+  const verdict = humans.filter((h) => !!h.review && (h.kind === "approve" || h.kind === "reject")).at(-1);
+  if (def?.approve && end.result === "pass" && verdict) {
+    return verdict.kind === "approve"
+      ? { kind: "end_sprint", reason: "서비스 완성 (PO 승인)" }
+      : { kind: "end_sprint", reason: "PO가 서비스 완성을 미룸: 다음 스프린트의 스토리를 기다림" };
+  }
+  const answered = !!nodes.nodes[end.node]?.answer && since.some((e) => e.type === "feedback" && e.sprint === state.sprint && e.by !== "stakeholder");
+  if (human || (end.result === "wait" && answered)) return { kind: "node", node: end.node };
+  if (end.result === "wait") return { kind: "human", node: end.node, reason: nodes.nodes[end.node]?.answer ? "review" : (end.cause ?? "env") };
+  if (end.result === "pass") {
+    if (def?.approve) {
+      if (serviceComplete(events, state.sprint!)) return { kind: "human", node: end.node, reason: "review" };
+      return { kind: "end_sprint", reason: "회고를 마침: 완성 조건이 남았거나 열린 버그가 있어 다음 스프린트로" };
+    }
+    const n = after(end.node);
+    return n ? { kind: "node", node: n } : { kind: "end_sprint", reason: "스프린트 리뷰와 회고를 마침" };
+  }
+  return getNode(nodes, end.node).kind === "work" ? { kind: "node", node: end.node } : { kind: "human", node: end.node, reason: end.cause ?? "env" };
+}
+
+/** 이 일감의 노드 기록인가: 작업이 있으면 그 작업, 스프린트의 Stage 1이면 그 스프린트, 아니면 Stage 0을 도는 기능 (N00은 기능이 없어 빠짐) */
 function inUnit(e: LedgerEvent, state: State): e is NodeEnd {
   if (e.type !== "node_end") return false;
-  return state.task ? e.task === state.task : e.task === null && !!e.feature && e.feature === state.planning;
+  if (state.task) return e.task === state.task;
+  if (sprintPlanning(state)) return e.task === null && e.sprint === state.sprint;
+  return e.task === null && !e.sprint && !!e.feature && e.feature === state.planning;
+}
+
+/**
+ * 이 일감에 남은 사람 개입인가 (조각 4: 다른 기능의 스토리가 줄에 들어와도 지금 일감의 다음 할 일을 바꾸지 않는다).
+ * 제품 목표(N00)의 개입은 기능이 없지만 Stage 0을 도는 기능의 것이 아니다
+ */
+function unitHuman(e: LedgerEvent, state: State, nodes: NodeSet): e is Human {
+  // PO가 아닌 사람의 의견(조각 4 7단계)은 다음 할 일을 바꾸지 않는다
+  if (e.type !== "human" || e.kind === "opinion" || isProductNode(nodes, e.node)) return false;
+  if (state.task) return e.task === state.task;
+  if (sprintPlanning(state)) return e.task === null && e.sprint === state.sprint;
+  return e.task === null && !e.sprint && (e.feature === undefined || e.feature === state.planning);
+}
+
+/** 스프린트의 Stage 1 (조각 4). N11·N15는 스프린트에 한 번(unit: sprint), 그 사이 노드는 기능마다 차례로 */
+function decideSprint(events: LedgerEvent[], nodes: NodeSet, state: State, next: Next): Step {
+  const feats = state.sprint_features;
+  const stage1 = Object.keys(nodes.nodes).filter((id) => nodes.nodes[id].stage === 1);
+  const perFeature = stage1.filter((id) => nodes.nodes[id].unit !== "sprint");
+  const atSprint = (id: string) => nodes.nodes[id]?.unit === "sprint";
+  const ends = events.filter((e): e is NodeEnd => inUnit(e, state));
+  const end = ends.at(-1);
+  // 기능마다 도는 노드를 아직 마치지 않은 첫 기능부터. 모두 마쳤으면 스프린트에 한 번 도는 마지막 노드(N15)
+  const lastPer = perFeature.at(-1);
+  const afterFeatures = (): Step => {
+    if (!feats.length) return { kind: "end_sprint", reason: "스프린트의 기능이 모두 빠졌습니다" };
+    const f = feats.find((x) => !ends.some((e) => e.node === lastPer && e.result === "pass" && e.feature === x));
+    if (f && perFeature.length) return { kind: "node", node: perFeature[0], feature: f };
+    const last = stage1.filter(atSprint).at(-1);
+    return last ? { kind: "node", node: last } : { kind: "pick" };
+  };
+  const at = (node: string, feature?: string): Step => (atSprint(node) || !feature ? { kind: "node", node } : { kind: "node", node, feature });
+  if (!end) return stage1.length ? at(stage1[0]) : { kind: "pick" };
+
+  const idx = events.lastIndexOf(end);
+  const human = events.slice(idx + 1).filter((e): e is Human => unitHuman(e, state, nodes)).at(-1);
+  const node = getNode(nodes, end.node);
+  // 그 노드의 기능이 스프린트에서 빠졌다 (스토리를 다시 받음, 보류): 남은 기능으로 이어 간다
+  if (end.feature && !feats.includes(end.feature) && (!human || human.kind === "story" || human.kind === "hold")) return afterFeatures();
+  if (human) {
+    if (human.review && human.kind === "approve") return { kind: "pick" };
+    if (human.review && human.kind === "reject") return human.to ? at(human.to, human.feature ?? feats[0]) : { kind: "human", node: end.node, reason: "review" };
+    if (human.kind === "story" || human.kind === "hold") return afterFeatures();
+    if (human.kind === "approve" && human.to) return at(human.to, end.feature);
+    // 원인 단어 없이 실패한 판단 노드(N12)를 사람이 승인했다: 그 기능의 다음 노드로 (조각 2의 N01 대신, 스프린트에서는 이어 감)
+    if (human.kind === "approve" && end.result === "fail" && node.kind === "decision" && !end.cause) {
+      const n = next(end.node);
+      return n && nodes.nodes[n]?.stage === 1 ? at(n, end.feature) : afterFeatures();
+    }
+    return at(end.node, end.feature);
+  }
+  if (end.result === "wait") return { kind: "human", node: end.node, reason: node.approve ? "review" : (end.cause ?? "env") };
+  if (end.result === "pass") {
+    if (node.approve) return { kind: "human", node: end.node, reason: "review" };
+    if (atSprint(end.node)) return afterFeatures();
+    const n = next(end.node);
+    return n && nodes.nodes[n]?.stage === 1 && !atSprint(n) ? at(n, end.feature) : afterFeatures();
+  }
+  if (node.kind === "work") return at(end.node, end.feature);
+  if (!end.cause && node.otherwise) return { kind: "human", node: end.node, reason: "not_ready" };
+  return { kind: "human", node: end.node, reason: end.cause ?? "env" };
+}
+
+/**
+ * 제품 목표 (조각 4). 마지막으로 받은 PO의 말(4dd product) 뒤의 N00 기록만 본다.
+ * 아직 안 돌았으면 N00 · 통과하면 검토 승인을 기다림 · 실패, 되돌림, 힌트면 다시 (승인되면 상태가 approved라 여기 오지 않음)
+ */
+function decideProduct(events: LedgerEvent[], nodes: NodeSet): Step {
+  const id = approvalNode(nodes, "product");
+  if (!id) return { kind: "pick" };
+  const since = events.findLastIndex((e) => e.type === "human" && e.kind === "product");
+  const ends = events.slice(since + 1).filter((e): e is NodeEnd => e.type === "node_end" && e.node === id && e.task === null);
+  const end = ends.at(-1);
+  if (!end) return { kind: "node", node: id };
+  const human = events.slice(events.lastIndexOf(end) + 1).some((e) => e.type === "human" && e.kind !== "opinion" && e.node === id && e.task === null);
+  if (human) return { kind: "node", node: id };
+  if (end.result === "pass" || end.result === "wait") return { kind: "human", node: id, reason: "review" };
+  return { kind: "node", node: id };
 }
 
 /**
@@ -160,14 +320,21 @@ export function decideNext(events: LedgerEvent[], nodes: NodeSet, workType: Work
   const next: Next = (id) => nextNode(nodes, id, workType, skip);
   if (state.status === "waiting_human" && state.waiting) return { kind: "human", node: state.waiting.node, reason: state.waiting.reason };
   if (state.status === "stopped") return { kind: "human", node: state.node ?? "N21", reason: "stopped" };
-  if (!state.task && !state.planning) return { kind: "pick" };
+  if (productTurn(state)) return decideProduct(events, nodes);
+  if (sprintPlanning(state)) return decideSprint(events, nodes, state, next);
+  if (sprintReviewing(state, events, nodes)) return decideReview(events, nodes, state, hold);
+  // 서비스 완성 뒤에는 돌지 않는다 (PO가 제품 목표를 다시 말하면 productTurn으로 다시 연다)
+  if (state.project_done) return { kind: "complete" };
+  if (!state.task && !state.planning) return !state.sprint && state.approved.length ? { kind: "sprint" } : { kind: "pick" };
 
+  // 다시 연 기능(스프린트 리뷰의 화면 수정·버그)의 Stage 0은 다시 연 뒤의 기록만 본다: 스펙(N02)부터 다시 돌고 N04 승인을 새로 받는다
+  if (!state.task) events = events.slice(reopenIndex(events, state.planning) + 1);
   const idx = events.findLastIndex((e) => inUnit(e, state));
   // 기능의 첫 노드: 스토리(N01) 다음
   if (idx < 0) return state.task ? { kind: "pick" } : { kind: "node", node: next("N01") ?? "N02" };
   const end = events[idx] as NodeEnd;
   const ends = events.filter((e): e is NodeEnd => inUnit(e, state));
-  const human = events.slice(idx + 1).filter((e): e is Human => e.type === "human").at(-1);
+  const human = events.slice(idx + 1).filter((e): e is Human => unitHuman(e, state, nodes)).at(-1);
   if (human) return afterHuman(nodes, human, end, unitFailures(events, nodes, state), state, next);
 
   const node = getNode(nodes, end.node);

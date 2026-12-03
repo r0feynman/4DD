@@ -14,6 +14,11 @@ import { DIR, readEvents, type LedgerEvent } from "./ledger.ts";
 import { getNode, instructionPath, resolveWrites, type NodeDef, type NodeSet } from "./nodes.ts";
 import { e2eFile, featureFiles, featureIds, featurePath, readSprint, readText, SPRINT_FILE } from "./plan.ts";
 import { checkProject, featureNames, nextIds, parseSpec, parseTasks, scenariosForTask, type FeatureTrace } from "./trace.ts";
+import { PRODUCT_FILE, readProduct } from "./product.ts";
+import { verifyBrief } from "./sprintreview.ts";
+import { feedbackBrief, KIND_WORD, readQuote, reopening, reopenIndex } from "./feedback.ts";
+import { loadState } from "./state.ts";
+import { retroFile, writeRetroPacket } from "./retro.ts";
 
 export const HUMAN_DIR = `${DIR}/human`;
 
@@ -88,7 +93,10 @@ export function buildContext(opts: ContextOptions): BuiltContext {
   const loaded: Loaded[] = [];
   const parts: string[] = [];
 
-  const unit = task ? `작업 ${task}` : `기능 ${feature ?? "-"}`;
+  // 스프린트에 한 번 도는 노드(N11, N15)는 기능 없이 스프린트로, 제품 목표(N00)는 프로젝트로 (조각 4)
+  const sprintLevel = !task && node.unit === "sprint";
+  const productLevel = !task && node.approve?.packet === "product";
+  const unit = task ? `작업 ${task}` : sprintLevel ? `스프린트 ${loadState(root).state.sprint ?? "-"}` : productLevel ? "제품 목표" : `기능 ${feature ?? "-"}`;
   parts.push(`# 4DD 하네스 · ${node.id} ${node.name}${opts.readOnly ? " (리뷰)" : ""} · ${unit}`);
   const resolved = resolveWrites(node, feature);
   const writes = !opts.readOnly && resolved.length ? globsText(resolved) : "없음 (읽기 전용)";
@@ -99,7 +107,7 @@ export function buildContext(opts: ContextOptions): BuiltContext {
       `- 이 노드에서 고칠 수 있는 곳: ${writes}. 다른 곳을 고치려 하면 막히고, 고쳐도 하네스가 되돌립니다.`,
       "- 커밋하지 않습니다. 하네스가 합니다.",
       ...(opts.readOnly ? ["- 지적(why)은 한국어로 씁니다. PO가 검토 페이지에서, 사람이 회고에서 읽습니다."] : []),
-      ...(node.stage >= 2 ? ["- 테스트는 `npx vitest run <파일>`로 직접 돌려 봐도 됩니다."] : ["- 사람 명령(4dd human, story, review)은 쓰지 않습니다. 승인은 PO가 합니다."]),
+      ...(node.stage >= 2 && node.stage < 4 ? ["- 테스트는 `npx vitest run <파일>`로 직접 돌려 봐도 됩니다."] : ["- 사람 명령(4dd human, story, review)은 쓰지 않습니다. 승인은 PO가 합니다."]),
     ].join("\n"),
   );
 
@@ -110,6 +118,15 @@ export function buildContext(opts: ContextOptions): BuiltContext {
     loaded.push({ kind: "instruction", id: opts.instruction ? `${nodeId}.review` : nodeId, hash: shortHash(text) });
   }
 
+  if (productLevel) {
+    parts.push(productWork(root, node).join("\n\n"));
+    return { prompt: parts.join("\n\n") + "\n", loaded };
+  }
+  // 스프린트에 한 번 도는 노드 (Stage 1의 N11·N15, Stage 3의 N32)
+  if (sprintLevel) {
+    parts.push(sprintWork(root, node, nodes).join("\n\n"));
+    return { prompt: parts.join("\n\n") + "\n", loaded };
+  }
   if (node.stage < 2) {
     if (!feature) throw new Error(`${nodeId}: 어느 기능의 노드인지 모릅니다`);
     parts.push(planWork(root, node, feature, task, nodes).join("\n\n"));
@@ -319,8 +336,96 @@ export function stage2Writes(nodes: NodeSet, feature: string | null): string {
   ].join("\n");
 }
 
-function planWork(root: string, node: NodeDef, feature: string, task: string | null, nodes: NodeSet): string[] {
+/** 제품 목표(N00)의 맥락: PO의 말, 지금 파일, 이미 있는 기능의 요구사항 (조각 4) */
+function productWork(root: string, node: NodeDef): string[] {
   const { events } = readEvents(root);
+  const reads = new Set(node.reads);
+  const since = events.findLastIndex((e) => e.type === "human" && e.kind === "product");
+  const work: string[] = ["## 제품 목표 (프로젝트에 한 번)"];
+  if (reads.has("product")) {
+    const asked = since >= 0 ? events[since] : undefined;
+    const file = asked ? join(root, HUMAN_DIR, `${(asked as { id: string }).id}.md`) : "";
+    work.push(file && existsSync(file) ? `### PO가 말한 만들 서비스 (${(asked as { id: string }).id})\n${readFileSync(file, "utf8").trim()}` : "### PO가 말한 만들 서비스\n(없음)");
+    const now = readText(root, PRODUCT_FILE);
+    if (now) work.push(`### 지금 제품 목표 (${PRODUCT_FILE})\n이번 차례는 제품 목표를 바꾸는 차례입니다. 이미 있는 조건 ID는 그대로 둡니다.\n${now.trim()}`);
+  }
+  if (reads.has("other_specs")) {
+    const features = featureNames(root);
+    const lines = features.map((f) => {
+      const reqs = parseSpec(readText(root, featurePath(f, "spec.md")) ?? "", "spec.md").requirements;
+      return `- ${f}: ${reqs.map((r) => `${r.id} ${r.text}`).join(" / ")}`;
+    });
+    work.push(features.length ? `### 이미 있는 기능의 요구사항 (모두 완성 조건에 잇습니다)\n${lines.join("\n")}` : "### 이미 있는 기능의 요구사항\n없습니다. `## 이미 있는 요구사항`에는 `- 없음`을 씁니다.");
+  }
+  const mine = (e: { node: string; task: string | null }) => e.node === node.id && e.task === null;
+  const after = events.slice(since + 1);
+  if (reads.has("last_gate")) {
+    const f = lastFailure(root, after, mine);
+    if (f) work.push(f);
+  }
+  if (reads.has("hint")) work.push(...humanWords(root, after, (e) => mine(e) && e.kind !== "product"));
+  return work;
+}
+
+/** 스프린트에 한 번 도는 노드(N11, N15)의 맥락: 스프린트의 기능마다 스토리·스펙·작업 목록 (조각 4) */
+function sprintWork(root: string, node: NodeDef, nodes: NodeSet): string[] {
+  const { state } = loadState(root);
+  const { events } = readEvents(root);
+  const sp = state.sprint;
+  if (!sp) throw new Error(`${node.id}: 열린 스프린트가 없습니다`);
+  const reads = new Set(node.reads);
+  const work: string[] = [`## 이번 스프린트 (${sp})`, [`- 스프린트 ID: ${sp}`, `- 이번 스프린트의 기능: ${state.sprint_features.join(", ")}`].join("\n")];
+  for (const f of state.sprint_features) {
+    const fp = (file: string) => featurePath(f, file);
+    const part: string[] = [`### 기능 ${f}`];
+    if (reads.has("story")) {
+      const story = readText(root, fp("story.md"));
+      if (story) part.push(`#### 스토리 (PO의 말, ${fp("story.md")})\n${story.replace(/^#.*\n+/, "").trim()}`);
+    }
+    if (reads.has("spec")) {
+      const spec = readText(root, fp("spec.md"));
+      if (spec) part.push(`#### 스펙 (${fp("spec.md")})\n${spec.replace(/^#.*\n+/, "").trim()}`);
+    }
+    if (reads.has("tasks")) {
+      const t = readText(root, fp("tasks.md"));
+      if (t) part.push(`#### 작업 목록 (${fp("tasks.md")})\n${t.replace(/^#.*\n+/, "").trim()}`);
+    }
+    if (part.length > 1) work.push(part.join("\n\n"));
+  }
+  if (reads.has("sprint")) {
+    const s = readText(root, SPRINT_FILE);
+    work.push(s ? `### 스프린트 파일 (${SPRINT_FILE})\n${s.trim()}` : `### 스프린트 파일\n${SPRINT_FILE}이 아직 없습니다.`);
+  }
+  // 조각 4: 스프린트 리뷰 (N32). 제품의 완성 조건, 판정할 요구사항과 그 시연 증거
+  if (reads.has("product")) {
+    const p = readProduct(root);
+    if (p) work.push([`### 제품의 완성 조건 (${PRODUCT_FILE})`, `제품 목표: ${p.goal}`, ...p.conditions.map((c) => `- ${c.id} [${c.method}] ${c.text}`)].join("\n"));
+  }
+  if (reads.has("demo")) work.push(verifyBrief(root, sp, state.sprint_features, events));
+  // 조각 4: 스프린트 리뷰 피드백 (N33 분류 세션). 분류할 피드백과 프로젝트의 기능 목록
+  if (reads.has("feedback")) work.push(feedbackBrief(root, loadConfig(root), sp, state.sprint_features, events));
+  // 조각 4: 회고 (N41~N44). 하네스가 원장으로 뽑은 회고 패킷 (원장 대신 읽음)과 지금까지 쓴 회고
+  if (reads.has("retro_packet")) {
+    const packet = writeRetroPacket(root, events, nodes, sp);
+    work.push(`### 회고 패킷 (${packet.file})\n${packet.text.replace(/^#.*\n+/, "").trim()}`);
+  }
+  if (reads.has("retro")) {
+    const r = readText(root, retroFile(sp));
+    work.push(r ? `### 지금까지 쓴 회고 (${retroFile(sp)})\n이 파일에 이어 씁니다. 앞 칸은 그대로 둡니다.\n\n${r.trim()}` : `### 회고 파일\n${retroFile(sp)}이 아직 없습니다. 이 차례에 만듭니다. 맨 위 줄은 \`# 회고 · ${sp}\`입니다.`);
+  }
+  const atSprint = (e: { task: string | null; sprint?: string; feature?: string }) => e.task === null && e.sprint === sp && !e.feature;
+  if (reads.has("last_gate")) {
+    const f = lastFailure(root, events, atSprint);
+    if (f) work.push(f);
+  }
+  if (reads.has("hint")) work.push(...humanWords(root, events, (e) => e.task === null && e.sprint === sp));
+  return work;
+}
+
+function planWork(root: string, node: NodeDef, feature: string, task: string | null, nodes: NodeSet): string[] {
+  const all = readEvents(root).events;
+  // 다시 연 기능(스프린트 리뷰의 화면 수정·버그)은 다시 연 뒤의 기록만 본다 (앞 스프린트의 되돌림 말이 섞이지 않게)
+  const events = task ? all : all.slice(reopenIndex(all, feature) + 1);
   const reads = new Set(node.reads);
   const fp = (file: string) => featurePath(feature, file);
   const others = featureNames(root).filter((f) => f !== feature);
@@ -342,9 +447,40 @@ function planWork(root: string, node: NodeDef, feature: string, task: string | n
     const story = readText(root, fp("story.md"));
     if (story) work.push(`### 스토리 (PO의 말, ${fp("story.md")})\n${story.replace(/^#.*\n+/, "").trim()}`);
   }
+  // 조각 4: 스프린트 리뷰의 피드백으로 다시 연 기능 (N04 승인 전까지). 이미 있는 요구사항은 지키고 고칠 곳만 바꾼다
+  const re = !task ? reopening(all, feature) : null;
+  if (re && node.stage === 0) {
+    const kinds = re.kinds.map((k) => KIND_WORD[k]).join("·");
+    work.push(
+      [
+        `### 다시 연 기능 (스프린트 리뷰의 ${kinds}: ${re.feedback.join(", ")})`,
+        "이미 만든 기능을 PO와 이해관계자의 피드백으로 다시 열었습니다. 스토리 파일의 「다시 연 스토리」가 이번에 고칠 것입니다.",
+        "- 이미 있는 요구사항은 빼지 않고, 이어진 완성 조건 ID도 바꾸지 않습니다. 고칠 곳만 문장과 규칙을 바꾸고, 새로 바라는 동작은 새 ID로 더합니다.",
+        ...(re.kinds.includes("bug") ? [`- 버그가 남은 요구사항: ${re.refs.filter((r) => /^R\d+$/.test(r)).join(", ") || "-"}. 시나리오(N03)는 그 잘못을 잡는 새 시나리오를 하나 이상 더합니다(새 시나리오 ID, 그 요구사항 ID를 붙여).`] : []),
+        ...re.feedback.map((id) => `- ${id}: 「${readQuote(root, id).replace(/\s+/g, " ")}」`),
+      ].join("\n"),
+    );
+  }
+  // 다시 연 기능의 Stage 1 (N04 승인 뒤, 다음 스프린트 계획): 끝난 설계와 작업은 지키고, 바뀐 것을 새 작업으로 더한다
+  const ri = !task && node.stage === 1 ? reopenIndex(all, feature) : -1;
+  if (ri >= 0 && !all.slice(ri + 1).some((e) => e.type === "packet" && e.boundary === "1-2" && e.feature === feature)) {
+    work.push(
+      [
+        "### 다시 연 기능 (스프린트 리뷰의 피드백)",
+        "이미 만든 기능을 스프린트 리뷰의 피드백으로 다시 열었고, 바뀐 스펙과 시나리오를 PO가 승인했습니다. 스토리 파일의 「다시 연 스토리」가 이번에 고칠 것입니다.",
+        "- 설계는 이미 있는 내용을 지키고 바뀌는 곳만 고칩니다. 「기존 기능에 주는 영향」에 무엇이 바뀌는지 적습니다.",
+        "- 작업 목록의 끝난 작업(`[x]`)은 그대로 둡니다. 고칠 것은 새 작업 ID로 더합니다(문장이 바뀐 요구사항도 새 작업으로). 새 작업이 없으면 다음 스프린트에서 할 일이 없습니다.",
+      ].join("\n"),
+    );
+  }
   if (reads.has("spec")) {
     const spec = readText(root, fp("spec.md"));
     if (spec) work.push(`### 스펙 (${fp("spec.md")})\n${spec.trim()}`);
+  }
+  if (reads.has("product")) {
+    // 조각 4: 제품의 완성 조건. 요구사항 줄 끝에 채우는 조건 ID를 단다
+    const p = readProduct(root);
+    if (p) work.push([`### 제품의 완성 조건 (${PRODUCT_FILE})`, `제품 목표: ${p.goal}`, ...p.conditions.map((c) => `- ${c.id} [${c.method}] ${c.text}`), "", "요구사항 줄 끝에 그 요구사항이 채우는 조건 ID를 답니다: `(P1)`, 둘 이상이면 `(P1, P2)`, 어느 조건에도 들지 않으면 `(P-)`."].join("\n"));
   }
   if (reads.has("ids")) {
     const own = featureIds(root, feature);

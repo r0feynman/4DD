@@ -15,7 +15,7 @@ import { DIR, EventSchema } from "./ledger.ts";
 import type { NodeDef } from "./nodes.ts";
 
 /** 하네스만 쓰고, 하네스가 노드마다 함께 커밋하는 파일 */
-export const HARNESS_FILES = [".4dd/events.jsonl", ".4dd/baseline.json", ".4dd/learnings.yaml", ".4dd/human/**"];
+export const HARNESS_FILES = [".4dd/events.jsonl", ".4dd/baseline.json", ".4dd/learnings.yaml", ".4dd/human/**", ".4dd/progress.md", ".4dd/sprint/**", ".4dd/replay/**"];
 export const HARNESS_DIR = `${DIR}/**`;
 
 export interface Decision {
@@ -101,8 +101,8 @@ export function bashViolation(command: string): string | null {
   return null;
 }
 
-/** 사람만 부르는 4dd 명령 (조각 2): 승인·되돌림, 스토리, 검토 페이지 */
-const HUMAN_SUBCOMMANDS = new Set(["human", "story", "review"]);
+/** 사람만 부르는 4dd 명령 (조각 2): 승인·되돌림, 스토리, 검토 페이지. 조각 4: 제품 목표, 스프린트 리뷰 피드백 */
+const HUMAN_SUBCOMMANDS = new Set(["human", "story", "review", "product", "feedback"]);
 
 /** 셸 명령이 사람 명령을 부르나 (4dd human …, node …/cli.ts story …, npx 4dd review …) */
 export function humanCommandViolation(command: string): string | null {
@@ -158,7 +158,7 @@ export function baselineDiff(root: string, config: Config): { changed: string[];
 // ---------------------------------------------------------------- 차례 뒤 변경 검사
 
 /** 세션 동안 바뀌어도 되는 하네스 파일. 원장은 훅이 덧붙이고(덧붙기만 했는지는 ledgerIntact로 따로 본다), state.json은 원장에서 다시 만든다. */
-export const SESSION_HARNESS_FILES = [".4dd/events.jsonl", ".4dd/state.json", ".4dd/*.tmp"];
+export const SESSION_HARNESS_FILES = [".4dd/events.jsonl", ".4dd/state.json", ".4dd/*.tmp", ".4dd/progress.md", ".4dd/sprint/**"];
 
 /** 세션 한 차례 동안 바뀐 파일 가운데 이 노드에서 고칠 수 없는 것. .4dd/의 다른 파일(훅 설정, 기준 해시)을 고쳤으면 잡는다. */
 export function diffViolations(changed: string[], node: NodeDef): string[] {

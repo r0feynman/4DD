@@ -134,7 +134,7 @@ describe("Stage 0·1 관문 검사", () => {
 
   it("N11과 N15: 목표 한 문장과 기능, 백로그의 작업 ID", () => {
     put("specs/sprint.md", SPRINT.replace(`- ${F}`, "- login"));
-    expect(failed("N11")).toContain(`## 기능에 ${F}가 없습니다`);
+    expect(failed("N11")).toContain(`## 기능에 없는 이번 스프린트 기능: ${F}`);
     put("specs/sprint.md", SPRINT.replace("- T5\n", "- T9\n"));
     const msg = failed("N15");
     expect(msg).toContain("이번 스프린트 기능에 없는 작업: T9");
@@ -142,7 +142,7 @@ describe("Stage 0·1 관문 검사", () => {
     put("specs/sprint.md", SPRINT);
     expect(gate("N11").passed).toBe(true);
     expect(gate("N15").passed).toBe(true);
-    expect(readSprint(root)).toEqual({ goal: "비밀번호를 잊은 사용자가 스스로 다시 로그인할 수 있다.", features: [F], backlog: ["T4", "T5"] });
+    expect(readSprint(root)).toEqual({ id: null, goal: "비밀번호를 잊은 사용자가 스스로 다시 로그인할 수 있다.", features: [F], backlog: ["T4", "T5"] });
   });
 
   it("N12: 승인된 패킷이 없으면 실패, 승인 뒤 파일이 바뀌면 실패", () => {
@@ -211,6 +211,12 @@ const awaitReview = (node: string): LedgerEvent => ({ ...base, type: "await_huma
 const packet = (boundary: "0-1" | "1-2"): LedgerEvent =>
   ({ ...base, type: "packet", id: `PK${++n}`, boundary, feature: F, files: [{ path: "x", hash: "y" }], refs: [], review: "RV1" }) as LedgerEvent;
 const next = (events: LedgerEvent[]) => decideNext(events, nodes, "backend", rebuildState(events));
+/** 조각 4: 스프린트 이벤트와, 스프린트의 Stage 1 노드 기록 (N11·N15는 기능 없이) */
+const sprint = (action: "start" | "drop" | "end", features: string[] = [F], id = "SP1"): LedgerEvent => ({ ...base, type: "sprint", id, action, features }) as LedgerEvent;
+const send = (node: string, result: "pass" | "fail" | "wait", feature?: string, extra: Record<string, unknown> = {}): LedgerEvent =>
+  ({ ...base, type: "node_end", id: `NR${++n}`, node, task: null, ...(feature ? { feature } : {}), sprint: "SP1", result, loaded: [], minutes: 0, ...extra }) as LedgerEvent;
+const shuman = (kind: string, node: string, extra: Record<string, unknown> = {}): LedgerEvent =>
+  ({ ...base, type: "human", id: `HU${++n}`, node, task: null, kind, sprint: "SP1", ...extra }) as LedgerEvent;
 
 describe("다음 할 일 정하기 (Stage 0·1)", () => {
   it("스토리를 받으면 N02부터 순서대로, N04에서 사람 승인을 기다린다", () => {
@@ -225,27 +231,68 @@ describe("다음 할 일 정하기 (Stage 0·1)", () => {
     expect(next(wait)).toEqual({ kind: "human", node: "N04", reason: "review" });
   });
 
-  it("N04 승인이면 N11, 되돌림이면 원인 경로(N02)로", () => {
+  it("N04 승인이면 스프린트로 묶고(조각 4) N11, 되돌림이면 원인 경로(N02)로", () => {
     const wait = [story(), end("N02", "pass"), end("N03", "pass"), end("N04", "wait"), awaitReview("N04")];
-    expect(next([...wait, human("approve", "N04", { review: "RV1" }), packet("0-1")])).toEqual({ kind: "node", node: "N11" });
+    const ok = [...wait, human("approve", "N04", { review: "RV1" }), packet("0-1")];
+    expect(rebuildState(ok)).toMatchObject({ planning: null, stories: [], approved: [F], sprint: null });
+    expect(next(ok)).toEqual({ kind: "sprint" });
+    expect(rebuildState([...ok, sprint("start")])).toMatchObject({ approved: [], sprint: "SP1", sprint_features: [F], sprint_planned: false });
+    expect(next([...ok, sprint("start")])).toEqual({ kind: "node", node: "N11" });
     expect(next([...wait, human("reject", "N04", { review: "RV1", cause: "spec_missing_state" })])).toEqual({ kind: "node", node: "N02" });
   });
 
   it("N15가 통과하면 승인을 기다리고, 승인되면 패킷 1 → 2와 함께 작업 고르기로", () => {
-    const upTo15 = [story(), end("N02", "pass"), end("N03", "pass"), end("N04", "wait"), human("approve", "N04", { review: "RV1" }), packet("0-1"), end("N11", "pass"), end("N12", "pass"), end("N13", "pass"), end("N14", "pass"), end("N15", "pass")];
-    expect(next(upTo15)).toEqual({ kind: "human", node: "N15", reason: "review" });
-    const approved = [...upTo15, awaitReview("N15"), human("approve", "N15", { review: "RV2" }), packet("1-2")];
-    expect(rebuildState(approved).planning).toBeNull();
+    const start = [story(), end("N02", "pass"), end("N03", "pass"), end("N04", "wait"), human("approve", "N04", { review: "RV1" }), packet("0-1"), sprint("start")];
+    expect(next([...start, send("N11", "pass")])).toEqual({ kind: "node", node: "N12", feature: F });
+    expect(next([...start, send("N11", "pass"), send("N12", "pass", F)])).toEqual({ kind: "node", node: "N13", feature: F });
+    const upTo15 = [...start, send("N11", "pass"), send("N12", "pass", F), send("N13", "pass", F), send("N14", "pass", F)];
+    expect(next(upTo15)).toEqual({ kind: "node", node: "N15" });
+    const passed = [...upTo15, send("N15", "pass")];
+    expect(next(passed)).toEqual({ kind: "human", node: "N15", reason: "review" });
+    const approved = [...passed, awaitReview("N15"), shuman("approve", "N15", { review: "RV2" }), { ...packet("1-2"), sprint: "SP1", features: [F] } as LedgerEvent];
+    expect(rebuildState(approved)).toMatchObject({ planning: null, sprint: "SP1", sprint_planned: true });
     expect(next(approved)).toEqual({ kind: "pick" });
-    expect(next([...upTo15, awaitReview("N15"), human("reject", "N15", { review: "RV2", to: "N14" })])).toEqual({ kind: "node", node: "N14" });
+    expect(next([...passed, awaitReview("N15"), shuman("reject", "N15", { review: "RV2", to: "N14", feature: F })])).toEqual({ kind: "node", node: "N14", feature: F });
+    expect(next([...passed, awaitReview("N15"), shuman("reject", "N15", { review: "RV2", to: "N11" })])).toEqual({ kind: "node", node: "N11" });
+    // 다시 한 N14가 통과하면 다른 기능은 이미 마쳤으므로 N15로
+    expect(next([...passed, awaitReview("N15"), shuman("reject", "N15", { review: "RV2", to: "N14", feature: F }), send("N14", "pass", F)])).toEqual({ kind: "node", node: "N15" });
   });
 
-  it("N12가 준비 안 됨이면 사람을 기다리고, 승인 뒤 스토리(N01)부터", () => {
-    const ev = [story(), end("N02", "pass"), end("N03", "pass"), end("N04", "wait"), human("approve", "N04", { review: "RV1" }), packet("0-1"), end("N11", "pass"), end("N12", "fail")];
+  it("N12가 준비 안 됨이면 사람을 기다리고, 스토리를 다시 받거나 보류하면 그 기능은 스프린트에서 빠진다", () => {
+    const ev = [story(), end("N02", "pass"), end("N03", "pass"), end("N04", "wait"), human("approve", "N04", { review: "RV1" }), packet("0-1"), sprint("start"), send("N11", "pass"), send("N12", "fail", F)];
     expect(next(ev)).toEqual({ kind: "human", node: "N12", reason: "not_ready" });
-    expect(next([...ev, human("approve", "N12")])).toEqual({ kind: "node", node: "N01" });
-    expect(next([...ev, human("approve", "N12"), story()])).toEqual({ kind: "node", node: "N02" });
-    expect(rebuildState([...ev, human("hold", "N12")]).planning).toBeNull();
+    // 개발자가 준비됐다고 승인하면 그 기능의 다음 노드로
+    expect(next([...ev, shuman("approve", "N12", { feature: F })])).toEqual({ kind: "node", node: "N13", feature: F });
+    // 기능이 모두 빠지면 스프린트를 닫고, 다시 받은 스토리는 다음 스프린트의 Stage 0으로
+    const retold = [...ev, story()];
+    expect(rebuildState(retold)).toMatchObject({ sprint_features: [], stories: [F], planning: null });
+    expect(next(retold)).toEqual({ kind: "end_sprint", reason: "스프린트의 기능이 모두 빠졌습니다" });
+    expect(rebuildState([...retold, sprint("end")]).planning).toBe(F);
+    expect(rebuildState([...ev, shuman("hold", "N12", { feature: F })])).toMatchObject({ sprint_features: [], planning: null });
+  });
+
+  it("스토리 둘: 차례로 Stage 0을 돌고, 둘 다 승인되면 한 스프린트로 묶어 Stage 1은 기능마다 N12~N14 (조각 4)", () => {
+    const G = "logout";
+    const gstory = (): LedgerEvent => ({ ...human("story", "N01", { by: "po", channel: "chat" }), feature: G }) as LedgerEvent;
+    const gend = (node: string, result: "pass" | "fail" | "wait"): LedgerEvent => ({ ...end(node, result), feature: G }) as LedgerEvent;
+    // 두 번째 스토리는 첫 기능이 N04를 기다리는 동안 들어와도 줄에 설 뿐, 첫 기능의 다음 할 일을 바꾸지 않는다
+    const waitF = [story(), end("N02", "pass"), end("N03", "pass"), end("N04", "wait"), awaitReview("N04"), gstory()];
+    expect(rebuildState(waitF)).toMatchObject({ planning: F, stories: [F, G], status: "waiting_human" });
+    const fOk = [...waitF, human("approve", "N04", { review: "RV1" }), packet("0-1")];
+    expect(rebuildState(fOk)).toMatchObject({ planning: G, stories: [G], approved: [F] });
+    expect(next(fOk)).toEqual({ kind: "node", node: "N02" });
+    const gOk = [...fOk, gend("N02", "pass"), gend("N03", "pass"), gend("N04", "wait"), { ...human("approve", "N04", { review: "RV3" }), feature: G } as LedgerEvent, { ...packet("0-1"), feature: G } as LedgerEvent];
+    expect(rebuildState(gOk)).toMatchObject({ planning: null, approved: [F, G] });
+    expect(next(gOk)).toEqual({ kind: "sprint" });
+    const planned = [...gOk, sprint("start", [F, G]), send("N11", "pass"), send("N12", "pass", F), send("N13", "pass", F), send("N14", "pass", F)];
+    expect(next(planned)).toEqual({ kind: "node", node: "N12", feature: G });
+    expect(next([...planned, send("N12", "pass", G), send("N13", "pass", G), send("N14", "pass", G)])).toEqual({ kind: "node", node: "N15" });
+    // 스프린트가 도는 중에 들어온 스토리는 스프린트가 끝난 뒤에 Stage 0을 돈다
+    const H3 = "profile";
+    const late = [...planned, { ...human("story", "N01", { by: "po", channel: "chat" }), feature: H3 } as LedgerEvent];
+    expect(rebuildState(late)).toMatchObject({ planning: null, stories: [H3], sprint: "SP1" });
+    expect(next(late)).toEqual({ kind: "node", node: "N12", feature: G });
+    expect(rebuildState([...late, sprint("end", [])]).planning).toBe(H3);
   });
 
   it("Stage 2의 설계 원인(arch_wrong)은 승인 뒤 N13 → N14 → N15 승인 → 다음 작업 고르기", () => {

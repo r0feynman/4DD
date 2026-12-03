@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import { git } from "../src/git.ts";
 import { fixtureDir, initProject } from "../src/init.ts";
+import { seedProduct } from "./product-seed.ts";
 import { appendEvent, nextId, readEvents } from "../src/ledger.ts";
 import { bashViolation } from "../src/lock.ts";
 import { loadNodes } from "../src/nodes.ts";
@@ -47,8 +48,8 @@ const SPEC = (questions: string) => `# 요구사항 스펙: 비밀번호 재설�
 비밀번호를 잊은 사용자가 재설정 링크로 새 비밀번호를 정한다.
 
 ## 요구사항
-- R4 재설정을 요청하면 30분 동안 쓸 수 있는 링크를 만든다.
-- R5 링크로 새 비밀번호를 정하면 잠긴 계정도 풀린다.
+- R4 재설정을 요청하면 30분 동안 쓸 수 있는 링크를 만든다. (P2)
+- R5 링크로 새 비밀번호를 정하면 잠긴 계정도 풀린다. (P2)
 
 ## 범위 밖
 - 메일 발송 서버
@@ -79,6 +80,7 @@ const FEATURE = `# language: ko
 beforeAll(() => {
   root = join(mkdtempSync(join(tmpdir(), "4dd-po-")), "proj");
   initProject(root, { from: fixtureDir("login-reset"), install: false });
+  seedProduct(root);
 });
 
 it("4dd init이 PO 창구 스킬을 프로젝트에 넣는다 (명령 경로를 채워서)", () => {
@@ -110,8 +112,9 @@ describe("4dd story (N01)", () => {
     expect(dirty()).toBe("");
   });
 
-  it("Stage 0·1을 도는 기능이 있으면 새 스토리를 받지 않는다", () => {
-    expect(() => tellStory(root, "signup", "가입", {}, ENV)).toThrow(/이미 Stage 0·1을 도는 기능이 있습니다/);
+  it("같은 기능의 스토리를 두 번 받거나 이미 있는 기능 이름을 쓰지 않는다 (다른 새 기능은 줄에 선다, 조각 4)", () => {
+    expect(() => tellStory(root, F, "또", {}, ENV)).toThrow(/이미 받은 스토리입니다/);
+    expect(() => tellStory(root, "login", "로그인", {}, ENV)).toThrow(/이미 있는 기능입니다/);
   });
 });
 
@@ -137,7 +140,11 @@ describe("검토 페이지와 승인 (N04)", () => {
     expect(html).toContain('<span class="id id-S">S5</span>');
     expect(html).toContain("모든 시나리오의 시작");
     expect(html).toContain('prefers-color-scheme: dark');
-    expect(html).not.toMatch(/<script/i);
+    // 바깥 스크립트는 없고, 버튼으로 답하기(조각 4 7단계)의 스크립트 하나만 페이지 안에 있다
+    expect(html).not.toMatch(/<script[^>]+src=/i);
+    expect(html.match(/<script>/g)).toHaveLength(1);
+    expect(html).toContain(`data-ok="승인 RV1 · ${r.hash.slice(0, 8)}" data-fix="고칠 점 RV1 · "`);
+    expect(html).toContain('data-card="R4" id="card-R4" data-comment-target');
     const ev = readEvents(root).events.filter((e) => e.type === "review").at(-1);
     expect(ev).toMatchObject({ type: "review", id: "RV1", action: "built", node: "N04", feature: F });
     expect(dirty()).toBe("");
@@ -172,15 +179,15 @@ describe("검토 페이지와 승인 (N04)", () => {
     put(`specs/${F}/spec.md`, SPEC("- 없음"));
   });
 
-  it("승인: 패킷 0 → 1에 파일 해시와 ID를 고정하고 N11로", () => {
+  it("승인: 패킷 0 → 1에 파일 해시와 ID를 고정하고 스프린트로 묶기로 (조각 4)", () => {
     expect(recordPublished(root, "https://claude.ai/artifact/abc", undefined, ENV)).toContain("RV2 게시 주소");
     const msg = approveReview(root, "RV2", "좋아요 승인", {}, ENV);
     expect(msg).toContain("패킷 0-1");
     const pk = readEvents(root).events.filter((e) => e.type === "packet").at(-1);
     expect(pk).toMatchObject({ type: "packet", boundary: "0-1", feature: F, review: "RV2", refs: ["R4", "R5", "S4", "S5"] });
     expect(pk?.type === "packet" ? pk.files.map((f) => f.path) : []).toEqual([`specs/${F}/${F}.feature`, `specs/${F}/spec.md`, `specs/${F}/story.md`]);
-    expect(next()).toEqual({ kind: "node", node: "N11" });
-    expect(loadState(root).state.status).toBe("running");
+    expect(next()).toEqual({ kind: "sprint" });
+    expect(loadState(root).state).toMatchObject({ status: "running", approved: [F], planning: null });
     expect(git(root, ["log", "-1", "--format=%B"])).toContain("4DD-Review: RV2");
   });
 });

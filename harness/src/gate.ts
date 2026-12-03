@@ -16,6 +16,12 @@ import { getNode, GATE_CHECKS, type Cause, type NodeSet } from "./nodes.ts";
 import { DESIGN_SECTIONS, E2E_DIR, E2E_EXT, e2eFile, featureIds, featureOfTask, featurePath, featurePlatforms, featureWorkType, lastPacket, openQuestions, packetDrift, readSprint, readText, sections, SPEC_SECTIONS, SPRINT_FILE, type Platform } from "./plan.ts";
 import { countAtRef, countSource, countWorktree } from "./testscan.ts";
 import { checkProject, parseSpec, scenariosForTask, type TraceMode } from "./trace.ts";
+import { loadState } from "./state.ts";
+import { checkProductLinks, checkProductSections } from "./product.ts";
+import { checkDemo, checkVerify } from "./sprintreview.ts";
+import { checkFeedback, reopening, requirementsAt, scenariosAt } from "./feedback.ts";
+import { checkLearnings, checkRetro } from "./retro.ts";
+import { conditionLinks } from "./product.ts";
 
 export const GATE_DIR = `${DIR}/gates`;
 /** 통과한 리뷰 세션이 남긴 참고 지적의 머리말 (검토 페이지가 찾음) */
@@ -148,7 +154,7 @@ function gnuTimeout(): boolean {
   return hasTimeout;
 }
 
-function runCommand(root: string, command: string, timeoutMs: number): { exit: number; output: string; timedOut: boolean; seconds: number } {
+export function runCommand(root: string, command: string, timeoutMs: number): { exit: number; output: string; timedOut: boolean; seconds: number } {
   const started = Date.now();
   // 시간 제한에 걸리면 명령의 자식까지 함께 끈다. spawnSync의 시간 제한은 바깥 sh만 끄므로, 그 안의 npm·node(플로우 스크립트)가
   // 남아 가상 기기를 계속 쓰고 시험 서버를 남겼다 (2026-11-27 실제 실행). GNU timeout은 자기 프로세스 묶음 전체를 끈다
@@ -168,7 +174,7 @@ function runCommand(root: string, command: string, timeoutMs: number): { exit: n
 }
 
 /** gate_run에 더 남길 것 (조각 3) */
-interface RunExtra {
+export interface RunExtra {
   seconds?: number;
   /** 시간 제한을 넘어 끊었으면 그 제한(초). 원장에는 남기지 않고 요약에만 씀 */
   timedOutSec?: number;
@@ -179,7 +185,7 @@ interface RunExtra {
   tolerance?: number;
 }
 
-function record(ctx: GateContext, command: string, exit: number, result: "pass" | "fail", flakyRerun: boolean, output: string, platform?: Platform, extra: RunExtra = {}): GateRunResult {
+export function record(ctx: GateContext, command: string, exit: number, result: "pass" | "fail", flakyRerun: boolean, output: string, platform?: Platform, extra: RunExtra = {}): GateRunResult {
   const { events } = readEvents(ctx.root);
   const id = nextId(events, "GR");
   mkdirSync(join(ctx.root, GATE_DIR), { recursive: true });
@@ -320,9 +326,64 @@ function runCheck(name: GateCheck, ctx: GateContext, scenarios: { ids: string[];
   }
 }
 
+/** 스프린트 파일의 검사 (N11 목표, N15 백로그). 스프린트가 열려 있으면 그 스프린트의 ID와 기능을 본다 (조각 4) */
+function sprintCheck(name: "sprint_goal" | "backlog_ids", ctx: GateContext): GateCheckResult {
+  const { root } = ctx;
+  const { state } = loadState(root);
+  const expected = state.sprint ? state.sprint_features : ctx.feature ? [ctx.feature] : [];
+  switch (name) {
+    case "sprint_goal": {
+      const s = readSprint(root);
+      if (!s) return { name, ok: false, detail: `${SPRINT_FILE}이 없습니다` };
+      const missing = expected.filter((x) => !s.features.includes(x));
+      const extra = state.sprint ? s.features.filter((x) => !expected.includes(x)) : [];
+      const problems = [
+        ...(state.sprint && s.id !== state.sprint ? [`## 스프린트에 이번 스프린트 ID ${state.sprint}를 씁니다${s.id ? ` (지금 ${s.id})` : ""}`] : []),
+        ...(s.goal ? [] : ["## 목표에 한 문장이 있어야 합니다"]),
+        ...(s.goal.split(/\r?\n/).filter((l) => l.trim()).length > 1 ? ["## 목표는 한 문장으로 씁니다"] : []),
+        ...(missing.length ? [`## 기능에 없는 이번 스프린트 기능: ${missing.join(", ")}`] : []),
+        ...(extra.length ? [`## 기능에 이번 스프린트가 아닌 기능: ${extra.join(", ")}`] : []),
+      ];
+      return problems.length ? { name, ok: false, detail: `sprint.md: ${problems.join(" · ")}` } : { name, ok: true, detail: `목표: ${s.goal}` };
+    }
+    case "backlog_ids": {
+      const s = readSprint(root);
+      if (!s) return { name, ok: false, detail: `${SPRINT_FILE}이 없습니다` };
+      const traces = checkProject(root).filter((t) => s.features.includes(t.dir.split("/").pop() ?? ""));
+      const tasks = new Map(traces.flatMap((t) => t.tasks.map((k) => [k.id, k] as const)));
+      const unknown = s.backlog.filter((id) => !tasks.has(id));
+      const done = s.backlog.filter((id) => tasks.get(id)?.done);
+      const dups = s.backlog.filter((id, i) => s.backlog.indexOf(id) !== i);
+      const left = [...tasks.values()].filter((k) => !k.done && !s.backlog.includes(k.id)).map((k) => k.id);
+      const problems = [
+        ...(s.backlog.length ? [] : ["## 백로그에 작업 ID가 없습니다"]),
+        ...(unknown.length ? [`이번 스프린트 기능에 없는 작업: ${unknown.join(", ")}`] : []),
+        ...(done.length ? [`이미 끝난 작업: ${done.join(", ")}`] : []),
+        ...(dups.length ? [`두 번 넣은 작업: ${[...new Set(dups)].join(", ")}`] : []),
+        ...(left.length ? [`백로그에 빠진 작업: ${left.join(", ")}`] : []),
+      ];
+      return problems.length ? { name, ok: false, detail: `백로그: ${problems.join(" · ")}` } : { name, ok: true, detail: `백로그: ${s.backlog.join(" → ")}` };
+    }
+  }
+}
+
 /** Stage 0·1의 검사 (조각 2). 기능(ctx.feature)을 본다. */
 function planCheck(name: GateCheck, ctx: GateContext, events: LedgerEvent[]): GateCheckResult {
   const { root } = ctx;
+  if (name === "sprint_goal" || name === "backlog_ids") return sprintCheck(name, ctx);
+  // 조각 4: 제품 목표. N00은 기능 없이 product.md를, N02는 그 기능의 요구사항 줄 끝 완성 조건 ID를 본다
+  if (name === "product_sections") return { name, ...checkProductSections(root) };
+  if (name === "product_links") return { name, ...checkProductLinks(root, ctx.feature) };
+  // 조각 4: 스프린트 리뷰 (기능 없이 열린 스프린트를 본다)
+  if (name === "demo_complete" || name === "verify_complete") {
+    const { state } = loadState(root);
+    return name === "demo_complete" ? { name, ...checkDemo(root, ctx.config, state.sprint, state.sprint_features) } : { name, ...checkVerify(root, state.sprint, state.sprint_features, events) };
+  }
+  // 조각 4: 스프린트 리뷰 피드백의 분류 (N33)
+  if (name === "feedback_classified") return { name, ...checkFeedback(root, ctx.config, loadState(root).state.sprint, events) };
+  // 조각 4: 회고 (N41~N44). 노드가 맡은 칸과 줄마다 근거 ID · 개선 항목은 후보의 꼴로, 학습 항목 파일은 그대로
+  if (name === "retro_evidence") return { name, ...checkRetro(root, loadState(root).state.sprint, getNode(ctx.nodes, ctx.nodeId).gate?.sections ?? [], events) };
+  if (name === "learnings_append_only") return { name, ...checkLearnings(root, loadState(root).state.sprint, events) };
   const f = ctx.feature;
   if (!f) return { name, ok: false, detail: `${name}: 어느 기능인지 모릅니다 (하네스 오류)` };
   const traceErrors = (mode: TraceMode) =>
@@ -347,6 +408,27 @@ function planCheck(name: GateCheck, ctx: GateContext, events: LedgerEvent[]): Ga
         : { name, ok: true, detail: `spec.md: 요구사항 ${reqs.length}개, 물을 것 ${openQuestions(text).length}개` };
     }
     case "requirements_kept": {
+      // 조각 4: 스프린트 리뷰의 화면 수정·버그로 다시 연 기능은 이미 있는 요구사항을 지킨다 (빼지 않고, 이어진 완성 조건을 바꾸지 않음).
+      // 새 요구사항은 새 ID로 더할 수 있다 (다시 연 스토리가 곧 새 스토리다)
+      const re = !ctx.task ? reopening(events, f) : null;
+      if (re) {
+        const before = requirementsAt(root, f, re.commit ?? "HEAD");
+        const links = conditionLinks(root);
+        const now = new Set(featureIds(root, f).R);
+        const removed = [...before.keys()].filter((r) => !now.has(r));
+        const relinked = [...before]
+          .filter(([r]) => now.has(r))
+          .filter(([r, ps]) => [...(links.get(r) ?? [])].sort().join(",") !== ps.join(","))
+          .map(([r, ps]) => `${r} (${ps.join(", ") || "없음"} → ${(links.get(r) ?? []).join(", ") || "없음"})`);
+        const added = [...now].filter((r) => !before.has(r));
+        return removed.length || relinked.length
+          ? {
+              name,
+              ok: false,
+              detail: `다시 연 기능(${re.feedback.join(", ")})은 이미 있는 요구사항을 지킵니다: ${removed.length ? `뺌 ${removed.join(", ")}` : ""}${removed.length && relinked.length ? " · " : ""}${relinked.length ? `완성 조건을 바꿈 ${relinked.join(", ")}` : ""}. 고칠 곳만 문장을 바꾸고, 새 요구는 새 ID로 더합니다`,
+            }
+          : { name, ok: true, detail: `다시 연 기능: 이미 있는 요구사항 ${before.size}개를 지킴${added.length ? `, 새 요구사항 ${added.join(", ")}` : ""}` };
+      }
       // Stage 2에서 스펙을 고치러 돌아왔을 때만: 요구사항을 더하거나 빼지 않는다 (조각 2 정한 것)
       if (!ctx.task) return { name, ok: true, detail: "처음 쓰는 스펙이라 해당 없음" };
       const packet = lastPacket(events, f, "0-1");
@@ -358,6 +440,21 @@ function planCheck(name: GateCheck, ctx: GateContext, events: LedgerEvent[]): Ga
       return added.length || removed.length
         ? { name, ok: false, detail: `Stage 2에서 돌아온 스펙은 요구사항을 더하거나 빼지 않습니다 (새 요구는 새 스토리로): 더함 ${added.join(", ") || "-"}, 뺌 ${removed.join(", ") || "-"}` }
         : { name, ok: true, detail: `요구사항 ${now.length}개가 승인 때와 같습니다` };
+    }
+    case "bug_scenario": {
+      // 조각 4: 버그 피드백으로 다시 연 기능은 N03에서 그 잘못을 잡는 시나리오(버그가 남은 요구사항을 확인하는 새 시나리오)를 하나 이상 더한다
+      const re = !ctx.task ? reopening(events, f) : null;
+      if (!re || !re.kinds.includes("bug")) return { name, ok: true, detail: "버그로 다시 연 기능이 아니라 해당 없음" };
+      const before = new Set(scenariosAt(root, f, re.commit ?? "HEAD"));
+      const bugReqs = re.refs.filter((r) => /^R\d+$/.test(r));
+      const fresh = checkProject(root, "auto", { [f]: "scenarios" })
+        .filter((t) => t.dir === `specs/${f}`)
+        .flatMap((t) => t.scenarios)
+        .filter((sc) => !before.has(sc.id));
+      const catching = fresh.filter((sc) => sc.reqs.some((r) => bugReqs.includes(r)));
+      return catching.length
+        ? { name, ok: true, detail: `버그(${re.feedback.join(", ")})를 잡는 새 시나리오: ${catching.map((sc) => `${sc.id}(${sc.reqs.join(",")})`).join(", ")}` }
+        : { name, ok: false, detail: `버그 피드백(${re.feedback.join(", ")})으로 다시 연 기능입니다. 버그가 남은 요구사항(${bugReqs.join(", ")})을 확인하는 새 시나리오를 하나 이상 더합니다 (새 시나리오 ID로, 그 요구사항 ID를 붙여)` };
     }
     case "trace_scenarios":
     case "trace_full": {
@@ -378,34 +475,6 @@ function planCheck(name: GateCheck, ctx: GateContext, events: LedgerEvent[]): Ga
         ...(unmentioned.length ? [`설계에서 다루는 곳을 ID로 적지 않은 요구사항·시나리오: ${unmentioned.join(", ")}`] : []),
       ];
       return problems.length ? { name, ok: false, detail: `design.md: ${problems.join(" · ")}` } : { name, ok: true, detail: "design.md 칸과 ID가 모두 있습니다" };
-    }
-    case "sprint_goal": {
-      const s = readSprint(root);
-      if (!s) return { name, ok: false, detail: `${SPRINT_FILE}이 없습니다` };
-      const problems = [
-        ...(s.goal ? [] : ["## 목표에 한 문장이 있어야 합니다"]),
-        ...(s.goal.split(/\r?\n/).filter((l) => l.trim()).length > 1 ? ["## 목표는 한 문장으로 씁니다"] : []),
-        ...(s.features.includes(f) ? [] : [`## 기능에 ${f}가 없습니다`]),
-      ];
-      return problems.length ? { name, ok: false, detail: `sprint.md: ${problems.join(" · ")}` } : { name, ok: true, detail: `목표: ${s.goal}` };
-    }
-    case "backlog_ids": {
-      const s = readSprint(root);
-      if (!s) return { name, ok: false, detail: `${SPRINT_FILE}이 없습니다` };
-      const traces = checkProject(root).filter((t) => s.features.includes(t.dir.split("/").pop() ?? ""));
-      const tasks = new Map(traces.flatMap((t) => t.tasks.map((k) => [k.id, k] as const)));
-      const unknown = s.backlog.filter((id) => !tasks.has(id));
-      const done = s.backlog.filter((id) => tasks.get(id)?.done);
-      const dups = s.backlog.filter((id, i) => s.backlog.indexOf(id) !== i);
-      const left = [...tasks.values()].filter((k) => !k.done && !s.backlog.includes(k.id)).map((k) => k.id);
-      const problems = [
-        ...(s.backlog.length ? [] : ["## 백로그에 작업 ID가 없습니다"]),
-        ...(unknown.length ? [`이번 스프린트 기능에 없는 작업: ${unknown.join(", ")}`] : []),
-        ...(done.length ? [`이미 끝난 작업: ${done.join(", ")}`] : []),
-        ...(dups.length ? [`두 번 넣은 작업: ${[...new Set(dups)].join(", ")}`] : []),
-        ...(left.length ? [`백로그에 빠진 작업: ${left.join(", ")}`] : []),
-      ];
-      return problems.length ? { name, ok: false, detail: `백로그: ${problems.join(" · ")}` } : { name, ok: true, detail: `백로그: ${s.backlog.join(" → ")}` };
     }
     case "packet_unchanged": {
       const packet = lastPacket(events, f, "0-1");

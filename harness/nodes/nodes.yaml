@@ -2,6 +2,15 @@
 #
 # 조각 1은 Stage 2(N21~N29), 조각 2는 Stage 0·1(N01~N04, N11~N15)을 둔다.
 # Figma 노드(N00F, N03W, N03F, N26F)는 조각 3에서, N00은 조각 4에서 더한다.
+# 조각 4: 스토리 여러 개를 Stage 0에서 각각 승인받은 뒤 한 스프린트로 묶는다. Stage 1의 unit: sprint 노드(N11, N15)는 스프린트에 한 번,
+# 나머지(N12~N14)는 스프린트의 기능마다 차례로 돈다.
+# 조각 4: N00(제품 목표와 완성 조건)은 기능이 아니라 프로젝트를 일감으로 돈다. PO가 4dd product로 말하면 스토리의 Stage 0보다 먼저 돌고,
+# PO가 승인하면 패킷 product를 남긴다. 그 뒤 N02는 요구사항마다 완성 조건 ID를 단다.
+# 조각 4: N2D(진행 요약)는 반복 노드(repeat)라 노드 순서로 가지 않는다.
+# 조각 4: 스프린트의 백로그를 모두 끝내면 Stage 3(N31 시연 → N31F 나란히 비교 → N32 검증·진행도 → N33 스프린트 리뷰)을 스프린트에 한 번 돈다.
+# 조각 4: N33 다음은 Stage 4 회고(N41~N44)를 회고 세션 하나가 돈다. 완성 조건을 모두 채우면 N44에서 PO가 서비스 완성을 승인한다.
+# 조각 4: N33은 PO의 답(4dd feedback)을 먼저 받고(answer: feedback), 분류 세션이 피드백을 새 요구·화면 수정·버그·의견으로 나눈다.
+#         앞의 셋은 다음 스프린트의 스토리가 된다(화면 수정·버그는 그 기능을 다시 엶).
 # 노드 순서는 이 파일에 적힌 순서이고, next로 바꿀 수 있다.
 #
 # actor:    harness(지휘 프로그램이 직접) | worker(작업 세션) | reviewer(별도 리뷰 세션) | human(사람, PO 창구가 옮김)
@@ -24,6 +33,22 @@ defaults:
 
 # ---------------------------------------------------------------- Stage 0 백로그 정리
 
+N00:
+  name: 제품 목표와 완성 조건 (프로젝트에 한 번)
+  stage: 0
+  method: scrum
+  kind: work
+  actor: worker                   # 작업 세션이 PO의 말로 초안을 쓰고, PO가 검토 페이지에서 승인
+  once: project                   # PO가 4dd product로 제품 목표를 바꾸면 다시 돎
+  instruction: instructions/N00.md
+  reads: [product, other_specs, last_gate, hint]
+  writes: ["specs/product.md"]
+  gate:
+    checks: [product_sections, product_links]   # 칸과 줄 형식, 이미 있는 요구사항이 모두 완성 조건에 이어짐
+  review: [product]
+  approve: {packet: product, requires: [no_open_questions]}
+  on_reject: [N00]                # PO의 말을 붙여 같은 노드 다시
+
 N01:
   name: 사용자 스토리 작성
   stage: 0
@@ -39,10 +64,10 @@ N02:
   kind: work
   actor: worker
   instruction: instructions/N02.md
-  reads: [story, spec, other_specs, ids, last_gate, hint]
+  reads: [story, spec, product, other_specs, ids, last_gate, hint]
   writes: ["specs/{feature}/spec.md"]
   gate:
-    checks: [spec_sections, requirements_kept]   # requirements_kept: Stage 2에서 돌아왔을 때 요구사항을 더하거나 빼지 않음
+    checks: [spec_sections, requirements_kept, product_links]   # requirements_kept: Stage 2에서 돌아왔을 때 요구사항을 더하거나 빼지 않음 · product_links: 요구사항마다 완성 조건 ID (조각 4)
 
 N03:
   name: 시나리오 작성
@@ -54,7 +79,7 @@ N03:
   reads: [story, spec, scenarios, ids, last_gate, hint]
   writes: ["specs/{feature}/*.feature"]
   gate:
-    checks: [trace_scenarios]
+    checks: [trace_scenarios, bug_scenario]   # bug_scenario: 버그 피드백으로 다시 연 기능이면 그 잘못을 잡는 시나리오를 하나 이상 더함 (조각 4)
 
 # ---------------------------------------------------------------- Stage 0 화면 기능의 디자인 (조각 3)
 # 디자인 세션(session: design)이 Figma에 그리고, 리뷰 세션(L1)이 확인한다. 백엔드 기능은 applies_to로 건너뛴다.
@@ -132,6 +157,7 @@ N11:
   method: scrum
   kind: work
   actor: worker
+  unit: sprint                    # 스프린트에 한 번 (조각 4). N12~N14는 스프린트의 기능마다
   instruction: instructions/N11.md
   reads: [story, spec, sprint, last_gate, hint]
   writes: ["specs/sprint.md"]
@@ -182,6 +208,7 @@ N15:
   method: scrum
   kind: work
   actor: worker
+  unit: sprint                    # 스프린트에 한 번 (조각 4). N12~N14는 스프린트의 기능마다
   instruction: instructions/N15.md
   reads: [sprint, tasks, hint]
   writes: ["specs/sprint.md"]
@@ -353,3 +380,127 @@ N29:
   actor: harness
   writes: ["specs/*/tasks.md"]
   next: N21
+
+# ---------------------------------------------------------------- Stage 3 스프린트 리뷰 (조각 4)
+# 스프린트의 백로그를 모두 끝내면 스프린트에 한 번씩 돈다. 결과는 .4dd/sprint/<SP>/에 남는다.
+
+N31:
+  name: 시연 증거 모으기
+  stage: 3
+  method: bdd
+  kind: work
+  actor: harness                  # 시나리오를 확인하는 곳마다 결과와 끝 화면. 마지막 N28 뒤로 코드가 그대로면 그 결과를 씀
+  unit: sprint
+  gate:
+    checks: [demo_complete]       # 실패한 시나리오는 「실패」로 남기고 넘어감. 기기·빌드 도구 문제만 env
+
+N31F:
+  name: 화면 나란히 비교
+  stage: 3
+  method: figma
+  kind: work
+  actor: harness                  # 프레임·Android·웹 화면을 한 장으로, 차이 비율과 함께. 화면 기능이 없는 스프린트는 건너뜀
+  unit: sprint
+  applies_to: [mobile, web]
+
+N32:
+  name: 요구사항 검증과 완성 조건 진행도
+  stage: 3
+  method: sdd
+  kind: work
+  actor: reviewer                 # 리뷰 세션(읽기 전용)이 요구사항마다 검증됨·안 됨과 근거. 하네스가 진행도를 세어 원장(progress)에
+  unit: sprint
+  instruction: instructions/N32.md
+  reads: [spec, product, demo, last_gate, hint]
+  gate:
+    checks: [verify_complete]     # 판정이 빠진 요구사항이 있으면 같은 노드 다시. 「안 됨」은 되돌리지 않고 스프린트 리뷰에서 PO가 봄
+
+N33:
+  name: 스프린트 리뷰와 피드백 분류
+  stage: 3
+  method: scrum
+  kind: work
+  actor: reviewer                 # PO와 이해관계자가 스프린트 리뷰 페이지를 보고 답하면, 분류 세션(읽기 전용)이 피드백마다 넷으로 나눔
+  unit: sprint
+  answer: feedback                # 세션 전에 PO의 답(4dd feedback, 「의견 없음」도 답)을 기다림. 이해관계자의 말은 받아 두기만 함
+  instruction: instructions/N33.md
+  reads: [feedback, product, last_gate, hint]
+  writes: ["specs/backlog.md", "specs/*/story.md"]   # 하네스가 분류 결과로 쓰는 곳 (세션은 읽기 전용): 다음 스프린트로 넘어갈 것과 그 스토리
+  gate:
+    checks: [feedback_classified]   # 피드백마다 분류가 있고, 나눈 말은 PO의 말 그대로이며, 기능과 카드가 맞음. 통과하면 하네스가 진행도를 다시 셈
+
+# ---------------------------------------------------------------- Stage 4 회고 (조각 4)
+# 회고 세션 하나(session: stage)가 N41~N44를 차례로 맡는다. 세션은 원장을 읽지 않고, 하네스가 원장으로 뽑은 회고 패킷
+# (.4dd/sprint/<SP>/retro-packet.md)을 받는다. 줄마다 근거 ID를 붙이고 관문이 그 ID가 원장에 있는지 본다.
+# N44의 개선 항목은 하네스가 .4dd/learnings.yaml에 후보로만 더한다(개발 세션은 읽지 않음, 승격은 조각 5).
+# N44 뒤: 완성 조건을 모두 채웠고 열린 버그가 없으면 PO의 서비스 완성 승인을 기다리고, 아니면 다음 스프린트로 간다.
+
+N41:
+  name: 잘된 점과 아쉬운 점
+  stage: 4
+  method: scrum
+  kind: work
+  actor: worker                   # 회고 세션 (N41이 연 세션을 N42~N44가 이어 씀)
+  session: stage
+  unit: sprint
+  instruction: instructions/N41.md
+  reads: [retro_packet, retro, last_gate, hint]
+  writes: ["retro/*.md"]
+  gate:
+    checks: [retro_evidence]      # 칸이 있고 줄마다 원장에 있는 근거 ID
+    sections: [잘된 점, 아쉬운 점]
+
+N42:
+  name: 스펙과 화면 품질 점검
+  stage: 4
+  method: sdd
+  kind: work
+  actor: worker
+  session: stage
+  unit: sprint
+  instruction: instructions/N42.md
+  reads: [retro_packet, retro, last_gate, hint]
+  writes: ["retro/*.md"]
+  gate:
+    checks: [retro_evidence]
+    sections: [잘된 점, 아쉬운 점, 스펙과 화면 품질]
+
+N43:
+  name: 테스트 지표 점검
+  stage: 4
+  method: tdd
+  kind: work
+  actor: worker
+  session: stage
+  unit: sprint
+  instruction: instructions/N43.md
+  reads: [retro_packet, retro, last_gate, hint]
+  writes: ["retro/*.md"]
+  gate:
+    checks: [retro_evidence]
+    sections: [잘된 점, 아쉬운 점, 스펙과 화면 품질, 테스트 지표]
+
+N44:
+  name: 개선 항목과 서비스 완성
+  stage: 4
+  method: scrum
+  kind: work
+  actor: worker
+  session: stage
+  unit: sprint
+  instruction: instructions/N44.md
+  reads: [retro_packet, retro, last_gate, hint]
+  writes: ["retro/*.md"]
+  gate:
+    checks: [retro_evidence, learnings_append_only]   # 개선 항목마다 근거 ID, 바꾸는 것 하나, 잴 지표 하나. 하네스가 후보로만 더함
+    sections: [잘된 점, 아쉬운 점, 스펙과 화면 품질, 테스트 지표, 개선 항목]
+  review: [product, retro]        # 서비스 완성 검토 페이지: 완성 조건 진행도와 회고
+  approve: {packet: done, requires: [service_complete]}   # 완성 조건을 모두 채우고 열린 버그가 없을 때만 기다림. 승인하면 서비스 완성
+
+N2D:
+  name: 진행 요약
+  stage: 2
+  method: scrum
+  kind: work
+  actor: harness                  # 원장으로 .4dd/progress.md를 씀 (토큰을 쓰지 않음, 조각 4). 창구가 PO에게 두세 줄로 전함
+  repeat: {on: [run_end, daily]}  # 순서와 상관없이: 실행이 멈출 때마다, 실행이 이어지면 그날 처음 끝난 작업 뒤에 한 번

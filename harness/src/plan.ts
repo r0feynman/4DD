@@ -59,6 +59,8 @@ export function featureFiles(root: string, feature: string): string[] {
 }
 
 export interface Sprint {
+  /** `## 스프린트` 칸의 ID (조각 4) */
+  id: string | null;
   goal: string;
   features: string[];
   backlog: string[];
@@ -69,6 +71,7 @@ export function readSprint(root: string): Sprint | null {
   if (text === null) return null;
   const s = sections(text);
   return {
+    id: /\bSP\d+\b/.exec(s.get("스프린트") ?? "")?.[0] ?? null,
     goal: (s.get("목표") ?? "").trim(),
     features: listItems(s.get("기능")).map((x) => x.replace(/`/g, "").split(/\s/)[0]),
     backlog: listItems(s.get("백로그")).map((x) => /^(T\d+)\b/.exec(x)?.[1] ?? x),

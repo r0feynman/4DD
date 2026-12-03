@@ -6,11 +6,15 @@ import { beforeAll, describe, expect, it } from "vitest";
 import type { Adapter, TurnRequest, TurnResult } from "../src/adapters.ts";
 import { humanAction } from "../src/human.ts";
 import { fixtureDir, initProject } from "../src/init.ts";
+import { seedProduct } from "./product-seed.ts";
+import { classifyAll, verifyAll } from "./verify-helper.ts";
+import { answerSprintReview, approveService } from "./review-helper.ts";
 import { appendEvent, nextId, readEvents } from "../src/ledger.ts";
 import { loadNodes } from "../src/nodes.ts";
 import { approveReview, buildReview, tellStory } from "../src/po.ts";
 import { runLoop } from "../src/run.ts";
 import { loadState } from "../src/state.ts";
+import { writeRetroTurn } from "./retro-helper.ts";
 
 const nodes = loadNodes();
 const F = "password-reset";
@@ -24,7 +28,7 @@ const put = (rel: string, text: string) => {
 };
 
 const SPEC = (extra = "") =>
-  `# 요구사항 스펙: 비밀번호 재설정 (N02)\n\n## 목적\n링크로 새 비밀번호를 정한다.\n\n## 요구사항\n- R4 재설정을 요청하면 링크를 만든다.${extra}\n- R5 링크로 새 비밀번호를 정한다.\n\n## 범위 밖\n- 메일 서버\n\n## 제약\n- 한 번만 쓴다.\n\n## 물을 것\n- 없음\n`;
+  `# 요구사항 스펙: 비밀번호 재설정 (N02)\n\n## 목적\n링크로 새 비밀번호를 정한다.\n\n## 요구사항\n- R4 재설정을 요청하면 링크를 만든다.${extra} (P2)\n- R5 링크로 새 비밀번호를 정한다. (P2)\n\n## 범위 밖\n- 메일 서버\n\n## 제약\n- 한 번만 쓴다.\n\n## 물을 것\n- 없음\n`;
 const FEATURE = `# language: ko\n기능: 비밀번호 재설정\n\n  @S4 @R4\n  시나리오: 링크 만들기\n    만일 요청하면\n    그러면 202이다\n\n  @S5 @R5\n  시나리오: 바꾸기\n    만일 바꾸면\n    그러면 200이다\n`;
 const DESIGN = `# 설계\n\n## 구조\nsrc/t4.ts (R4), src/t5.ts (R5)\n\n## API\nS4, S5\n\n## 데이터 모델\n토큰\n\n## 규칙\n30분\n\n## 기존 기능에 주는 영향\n없음\n`;
 
@@ -47,15 +51,18 @@ function agentWithSpecGap(): Adapter & { calls: string[] } {
       if (req.readOnly) {
         // N26 분류 차례: 스펙이 모호하다고 고른다. 그 밖(N13·N14·N27 리뷰)은 통과.
         if (node === "N26") return done({ structured: { cause: "spec_ambiguous", evidence: "링크를 몇 번 쓸 수 있는지 스펙에 없음" } });
+        if (node === "N32") return done({ structured: verifyAll(req.prompt) });
+        if (node === "N33") return done({ structured: classifyAll(req.prompt) });
         return done({ structured: { pass: true, cause: null, fix_in: null, findings: [] } });
       }
+      if (writeRetroTurn(req)) return done();
       // Stage 2에서 돌아온 N02는 PO의 답을 반영해 R4의 문장만 고친다
       if (node === "N02") put(`specs/${F}/spec.md`, SPEC(task ? " 링크는 한 번만 쓸 수 있다." : ""));
       if (node === "N03") put(`specs/${F}/${F}.feature`, FEATURE);
-      if (node === "N11") put("specs/sprint.md", `# 스프린트\n\n## 목표\n스스로 다시 로그인한다.\n\n## 기능\n- ${F}\n\n## 백로그\n`);
+      if (node === "N11") put("specs/sprint.md", `# 스프린트\n\n## 스프린트\nSP1\n\n## 목표\n스스로 다시 로그인한다.\n\n## 기능\n- ${F}\n\n## 백로그\n`);
       if (node === "N13") put(`specs/${F}/design.md`, DESIGN);
       if (node === "N14") put(`specs/${F}/tasks.md`, "# 작업 목록\n\n- [ ] T4 링크 API (R4)\n- [ ] T5 바꾸기 (R5)\n");
-      if (node === "N15") put("specs/sprint.md", `# 스프린트\n\n## 목표\n스스로 다시 로그인한다.\n\n## 기능\n- ${F}\n\n## 백로그\n- T4\n- T5\n`);
+      if (node === "N15") put("specs/sprint.md", `# 스프린트\n\n## 스프린트\nSP1\n\n## 목표\n스스로 다시 로그인한다.\n\n## 기능\n- ${F}\n\n## 백로그\n- T4\n- T5\n`);
       if (task) {
         const k = task.slice(1);
         if (node === "N22") put(`tests/acceptance/S${k}.test.ts`, `import { test, expect } from "vitest";\nimport { ok } from "../../src/t${k}.ts";\ntest("S${k}", () => { expect(ok).toBe(true); });\n`);
@@ -81,6 +88,7 @@ describe("Stage 2에서 스펙으로 돌아갔다 오기", () => {
   beforeAll(() => {
     root = join(mkdtempSync(join(tmpdir(), "4dd-excursion-")), "proj");
     initProject(root, { from: fixtureDir("login-reset") });
+    seedProduct(root);
     tellStory(root, F, "링크로 비밀번호를 바꾸고 싶어요", SCRIPT, ENV);
     expect(runLoop({ root, adapter: agent }).reason).toBe("wait_human");
     approveReview(root, buildReview(root, ENV).id, "승인", SCRIPT, ENV);
@@ -106,7 +114,13 @@ describe("Stage 2에서 스펙으로 돌아갔다 오기", () => {
   it("N04를 다시 승인하면 원래 작업의 N22로 돌아와 T4와 T5를 끝낸다", () => {
     const rv = buildReview(root, ENV);
     approveReview(root, rv.id, "승인", SCRIPT, ENV);
-    const r = runLoop({ root, adapter: agent });
+    let r = runLoop({ root, adapter: agent });
+    expect(r.reason, r.message).toBe("wait_human");
+    answerSprintReview(root);
+    r = runLoop({ root, adapter: agent });
+    expect(r.reason, r.message).toBe("wait_human");
+    approveService(root);
+    r = runLoop({ root, adapter: agent });
     expect(r.reason, r.message).toBe("done");
     const t4 = readEvents(root).events.filter((e) => e.type === "node_end" && e.task === "T4").map((e) => (e.type === "node_end" ? e.node : ""));
     const back = t4.lastIndexOf("N04");
@@ -115,6 +129,6 @@ describe("Stage 2에서 스펙으로 돌아갔다 오기", () => {
     // 돌아온 N02는 PO의 답을 맥락으로 받았다
     expect(agent.calls.filter((c) => c === "N02/T4")).toHaveLength(1);
     const packets = readEvents(root).events.filter((e) => e.type === "packet").map((e) => (e.type === "packet" ? e.boundary : ""));
-    expect(packets).toEqual(["0-1", "1-2", "0-1"]);
+    expect(packets).toEqual(["product", "0-1", "1-2", "0-1", "done"]);
   });
 });

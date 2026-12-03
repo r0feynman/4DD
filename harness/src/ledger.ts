@@ -8,6 +8,10 @@ import { join } from "node:path";
 import { z } from "zod";
 import { CAUSES, NODE_ID, PACKETS } from "./nodes.ts";
 
+/** 스프린트 리뷰 피드백의 분류 (조각 4 N33): 새 요구, 화면 수정, 버그, 의견 */
+export const FEEDBACK_KINDS = ["new", "screen", "bug", "opinion"] as const;
+export type FeedbackKind = (typeof FEEDBACK_KINDS)[number];
+
 export const SCHEMA_VERSION = 1;
 export const DIR = ".4dd";
 export const EVENTS_FILE = "events.jsonl";
@@ -21,6 +25,8 @@ const Id = (prefix: string) => z.string().regex(new RegExp(`^${prefix}\\d+$`), `
 /** 기능 폴더 이름 (specs/<기능>/) */
 export const FEATURE_NAME = /^[a-z0-9][a-z0-9-]*$/;
 const Feature = z.string().regex(FEATURE_NAME, "기능 이름은 영문 소문자, 숫자, -만 씁니다");
+/** 스프린트 ID (조각 4: 스토리 여러 개를 한 스프린트로 묶음) */
+const Sprint = Id("SP");
 const FileHash = z.strictObject({ path: z.string().min(1), hash: z.string().min(1) });
 
 const Common = {
@@ -37,7 +43,7 @@ const Loaded = z.strictObject({
 
 export const EventSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("run_start"), ...Common, run: Id("RUN"), agent: z.enum(["claude", "codex"]), feature: z.string().min(1), stage: z.number().int().min(0).max(4).optional() }),
-  z.strictObject({ type: z.literal("node_start"), ...Common, id: Id("NR"), node: Node, task: Task.nullable(), feature: Feature.optional(), session: z.string().min(1).nullable() }),
+  z.strictObject({ type: z.literal("node_start"), ...Common, id: Id("NR"), node: Node, task: Task.nullable(), feature: Feature.optional(), sprint: Sprint.optional(), session: z.string().min(1).nullable() }),
   z.strictObject({
     type: z.literal("node_end"),
     ...Common,
@@ -46,6 +52,8 @@ export const EventSchema = z.discriminatedUnion("type", [
     task: Task.nullable(),
     /** Stage 0·1의 노드에는 작업이 없으므로 기능으로 묶는다 (조각 2) */
     feature: Feature.optional(),
+    /** Stage 1의 노드는 스프린트로 묶는다 (조각 4). N11·N15는 기능 없이, N12~N14는 기능과 함께 */
+    sprint: Sprint.optional(),
     result: z.enum(["pass", "fail", "wait"]),
     cause: Cause.optional(),
     /** N29에서 작업을 끝냈을 때 true */
@@ -104,22 +112,39 @@ export const EventSchema = z.discriminatedUnion("type", [
     target: z.string().optional(),
     result: z.enum(["allowed", "blocked"]),
   }),
-  z.strictObject({
-    type: z.literal("classify"),
-    ...Common,
-    run: Id("NR"),
-    node: Node,
-    cause: Cause,
-    by: z.enum(["harness", "agent", "human"]),
-    needs_human: z.boolean(),
-  }),
+  /**
+   * 분류. 실패 원인 분류(조각 1~3: cause)이거나, 스프린트 리뷰 피드백의 분류(조각 4 N33: feedback, kind) 가운데 하나다.
+   * 피드백 분류 kind: new(새 요구 → 새 기능의 스토리) · screen(화면 수정 → 그 기능을 다시 엶) · bug(버그 → 그 기능을 다시 엶, refs의 요구사항은 다시 못 채움)
+   * · opinion(의견 → 스토리가 되지 않음). 앞의 셋은 다음 스프린트의 스토리가 된다 (출처는 피드백 ID)
+   */
+  z
+    .strictObject({
+      type: z.literal("classify"),
+      ...Common,
+      run: Id("NR"),
+      node: Node,
+      cause: Cause.optional(),
+      by: z.enum(["harness", "agent", "human"]),
+      needs_human: z.boolean(),
+      feedback: Id("FB").optional(),
+      kind: z.enum(FEEDBACK_KINDS).optional(),
+      /** 이어진 기능 (새 요구면 새 기능 이름) */
+      feature: Feature.optional(),
+      /** 피드백이 겨냥하는 요구사항·시나리오 */
+      refs: z.array(z.string().regex(/^[RS]\d+$/)).optional(),
+    })
+    .refine((e) => (e.cause ? !e.feedback && !e.kind : !!e.feedback && !!e.kind), { message: "실패 원인(cause)이나 피드백 분류(feedback, kind) 가운데 하나만 씁니다" }),
   z.strictObject({
     type: z.literal("human"),
     ...Common,
     id: Id("HU"),
     node: Node,
     task: Task.nullable(),
-    kind: z.enum(["approve", "edit", "hint", "reject", "reclassify", "hold", "story"]),
+    /**
+     * product: PO가 만들 서비스를 말함 (조각 4, 4dd product). 그 말이 N00의 입력이다
+     * · opinion: 설정의 PO가 아닌 사람이 검토 페이지에서 보낸 승인·고칠 점 (조각 4 7단계). 의견으로만 남고 기다림을 풀지 않는다
+     */
+    kind: z.enum(["approve", "edit", "hint", "reject", "reclassify", "hold", "story", "product", "opinion"]),
     reason: Cause.optional(),
     /** reclassify일 때 바로잡은 원인, reject(N04)일 때 고칠 곳의 원인 */
     cause: Cause.optional(),
@@ -132,12 +157,21 @@ export const EventSchema = z.discriminatedUnion("type", [
     review: Id("RV").optional(),
     /** po: PO의 말을 창구가 옮김 · dev: 개발자가 직접 · script: 각본 PO (사람 개입 수에 넣지 않음) */
     by: z.enum(["po", "dev", "script"]).optional(),
-    channel: z.enum(["chat", "terminal"]).optional(),
+    /** page: 검토 페이지의 버튼(아티팩트 댓글의 Claude에게 보내기)으로 온 답 (조각 4 7단계) */
+    channel: z.enum(["chat", "terminal", "page"]).optional(),
+    /** 보낸 사람 이름의 해시 (조각 4 7단계: 버튼과 댓글) */
+    who: z.string().min(1).optional(),
+    /** 버튼 글이나 댓글의 아티팩트 댓글 ID (나중에 대조할 수 있게) */
+    comment: z.string().min(1).optional(),
+    /** 카드 댓글이면 그 카드 (조각 4 7단계, 의견) */
+    on: z.string().regex(/^[RSTP]\d+$/).optional(),
     /** 작업 노드의 승인을 되돌릴 때 고칠 노드 (N15 → N11·N13·N14·N15) */
     to: Node.optional(),
+    /** 스프린트의 Stage 1에서 한 개입 (조각 4) */
+    sprint: Sprint.optional(),
   }),
   /** 사람 승인이나 스토리를 기다리기 시작함 (조각 2). 기다리는 동안 지휘 프로그램은 돌지 않는다 */
-  z.strictObject({ type: z.literal("await_human"), ...Common, node: Node, task: Task.nullable(), feature: Feature.optional(), reason: z.enum(["review", "story", "not_ready"]) }),
+  z.strictObject({ type: z.literal("await_human"), ...Common, node: Node, task: Task.nullable(), feature: Feature.optional(), sprint: Sprint.optional(), reason: z.enum(["review", "story", "not_ready"]) }),
   /** 검토 페이지를 만들거나(built) 게시함(published) (조각 2) */
   z.strictObject({
     type: z.literal("review"),
@@ -146,7 +180,11 @@ export const EventSchema = z.discriminatedUnion("type", [
     action: z.enum(["built", "published"]),
     node: Node,
     task: Task.nullable(),
-    feature: Feature,
+    /** 제품 목표의 검토(N00)에는 기능이 없다 (조각 4) */
+    feature: Feature.optional(),
+    /** 스프린트의 검토 페이지(N15)면 스프린트와 그 기능 모두 (feature는 첫 기능) (조각 4) */
+    sprint: Sprint.optional(),
+    features: z.array(Feature).min(1).optional(),
     files: z.array(FileHash).default([]),
     hash: z.string().min(1),
     url: z.string().url().optional(),
@@ -157,10 +195,26 @@ export const EventSchema = z.discriminatedUnion("type", [
     ...Common,
     id: Id("PK"),
     boundary: z.enum(PACKETS),
-    feature: Feature,
+    /** 제품 목표의 패킷(product)에는 기능이 없다 (조각 4) */
+    feature: Feature.optional(),
+    /** 스프린트의 패킷 1 → 2는 스프린트의 기능 모두를 고정한다 (feature는 첫 기능) (조각 4) */
+    sprint: Sprint.optional(),
+    features: z.array(Feature).min(1).optional(),
     files: z.array(FileHash).min(1),
     refs: z.array(z.string()).default([]),
     review: Id("RV"),
+  }),
+  /**
+   * 스프린트 (조각 4). start: N04에서 승인된 기능을 모두 묶어 Stage 1을 시작함 · drop: 기능이 스프린트에서 빠짐(보류, 스토리를 다시 받음)
+   * · end: 스프린트가 끝남
+   */
+  z.strictObject({
+    type: z.literal("sprint"),
+    ...Common,
+    id: Sprint,
+    action: z.enum(["start", "drop", "end"]),
+    features: z.array(Feature).default([]),
+    reason: z.string().min(1).optional(),
   }),
   /** 가상 기기를 띄우거나 끔 (조각 3) */
   z.strictObject({
@@ -170,6 +224,72 @@ export const EventSchema = z.discriminatedUnion("type", [
     avd: z.string().min(1),
     result: z.enum(["ok", "already", "fail"]),
     boot_seconds: z.number().int().min(0).optional(),
+  }),
+  /**
+   * 완성 조건 진행도 (조각 4). N32가 끝나면 하네스가 센다. filled: 채운 완성 조건 ID · total: 완성 조건 수 · open_bugs: 백로그에 남은 버그 피드백
+   * · verified/failed: 이 N32까지 「검증됨」, 「안 됨」인 요구사항 (요구사항마다 가장 최근 판정)
+   */
+  z.strictObject({
+    type: z.literal("progress"),
+    ...Common,
+    sprint: Sprint,
+    run: Id("NR"),
+    filled: z.array(z.string().regex(/^P\d+$/)).default([]),
+    total: z.number().int().min(0),
+    open_bugs: z.number().int().min(0).default(0),
+    verified: z.array(z.string().regex(/^R\d+$/)).default([]),
+    failed: z.array(z.string().regex(/^R\d+$/)).default([]),
+  }),
+  /**
+   * 스프린트 리뷰 피드백 (조각 4, 4dd feedback). PO나 이해관계자의 말을 그대로 .4dd/human/<FB>.md에 두고 원장에는 해시만.
+   * by: po(PO의 답, 스프린트 리뷰의 대기를 풂) · stakeholder(이해관계자, 대기를 풀지 않음) · script(각본 PO)
+   * fills: PO가 확인하는 완성 조건을 PO가 「채움」이라고 함 · who: 보낸 사람 이름의 해시 · on: 어느 카드에 단 말인가
+   */
+  z.strictObject({
+    type: z.literal("feedback"),
+    ...Common,
+    id: Id("FB"),
+    node: Node,
+    sprint: Sprint,
+    review: Id("RV"),
+    by: z.enum(["po", "stakeholder", "script"]),
+    who: z.string().min(1).optional(),
+    quote_hash: z.string().min(1),
+    on: z.string().regex(/^[RSTP]\d+$/).optional(),
+    fills: z.array(z.string().regex(/^P\d+$/)).optional(),
+    channel: z.enum(["chat", "terminal", "page"]),
+    /** 버튼 글이나 카드 댓글의 아티팩트 댓글 ID (조각 4 7단계) */
+    comment: z.string().min(1).optional(),
+  }),
+  /**
+   * 서비스 완성 (조각 4). 완성 조건을 모두 채우고 열린 버그가 없는 스프린트의 회고(N44) 뒤 PO가 승인함.
+   * 그 뒤 4dd run은 「서비스 완성」이라 답하고 돌지 않는다. PO가 제품 목표를 다시 말하면(4dd product) 다시 연다
+   */
+  z.strictObject({ type: z.literal("project_done"), ...Common, sprint: Sprint, filled: z.array(z.string().regex(/^P\d+$/)).min(1), review: Id("RV") }),
+  /**
+   * 시험 세트의 작업 하나를 하네스 한 버전으로 다시 돌린 결과 (조각 4, 4dd replay). compare: 한 번의 비교(같은 세트를 base와 candidate로)
+   * · harness_commit: 그 하네스 버전의 커밋 · result: done(끝까지 감) · stopped(사람이 필요해져 그 자리에서 멈춤, 시간 초과 포함) · error(하네스 오류)
+   * · first_pass/decisions: 판단 노드 첫 통과 · backtracks: 되돌림(실패한 노드 실행) · stopped: 멈춘 횟수 · from: 앞 비교의 결과를 다시 씀(--reuse-base)
+   */
+  z.strictObject({
+    type: z.literal("replay"),
+    ...Common,
+    compare: Id("RP"),
+    set: z.enum(["small", "large"]),
+    role: z.enum(["base", "candidate"]),
+    task: Task,
+    harness_commit: z.string().regex(/^[0-9a-f]{7,40}$/),
+    platforms: z.array(z.enum(["android", "web"])).default([]),
+    result: z.enum(["done", "stopped", "error"]),
+    first_pass: z.number().int().min(0),
+    decisions: z.number().int().min(0),
+    backtracks: z.number().int().min(0),
+    tokens: z.number().int().min(0),
+    cost_usd: z.number().min(0).optional(),
+    minutes: z.number().min(0),
+    stopped: z.number().int().min(0),
+    agent: z.enum(["claude", "codex"]).optional(),
+    from: Id("RP").optional(),
   }),
   z.strictObject({ type: z.literal("commit"), ...Common, sha: z.string().regex(/^[0-9a-f]{7,40}$/), node: Node, task: Task.nullable() }),
   /** paused: 작업 수 한도로 잠시 멈춤 (그대로 다시 돌리면 됨) · stopped: 사람이 고치고 승인해야 다시 감 · error: 하네스 오류 */
@@ -249,9 +369,12 @@ const ID_FIELDS: Record<string, (e: LedgerEvent) => string | undefined> = {
   HU: (e) => (e.type === "human" ? e.id : undefined),
   RV: (e) => (e.type === "review" ? e.id : undefined),
   PK: (e) => (e.type === "packet" ? e.id : undefined),
+  SP: (e) => (e.type === "sprint" && e.action === "start" ? e.id : undefined),
+  FB: (e) => (e.type === "feedback" ? e.id : undefined),
+  RP: (e) => (e.type === "replay" ? e.compare : undefined),
 };
 
-/** 원장에서 이 종류의 다음 ID를 정한다 (RUN, NR, GR, HR, HU, RV, PK). */
+/** 원장에서 이 종류의 다음 ID를 정한다 (RUN, NR, GR, HR, HU, RV, PK, SP, FB, RP). */
 export function nextId(events: LedgerEvent[], prefix: keyof typeof ID_FIELDS): string {
   const pick = ID_FIELDS[prefix];
   let max = 0;

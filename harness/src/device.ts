@@ -77,6 +77,17 @@ function kvmWritable(): boolean {
 
 const shq = (s: string) => `'${s.replaceAll("'", "'\\''")}'`;
 
+/**
+ * 기기의 화면 밀도를 Figma 프레임에 맞춘다 (조각 4 10단계에서 찾음). N03F는 360×800 프레임을 3배(1080×2400)로 받으므로,
+ * 기기의 논리 폭도 360dp여야 같은 테마 값이 프레임과 같은 크기로 그려진다. AVD의 기본 밀도(420, 논리 폭 411dp)로 두면
+ * 화면이 프레임보다 작게 찍혀 N26F가 실패하고, 작업 세션이 기기 밀도로 크기를 다시 재는 꼼수를 쓰게 된다.
+ */
+export const FRAME_DENSITY = 480;
+
+function fitDensity(d: DeviceSettings, serial: string): void {
+  adb(d, ["-s", serial, "shell", "wm", "density", String(FRAME_DENSITY)]);
+}
+
 export interface UpResult {
   serial: string;
   bootSeconds: number;
@@ -94,6 +105,7 @@ export function deviceUp(root: string, d: DeviceSettings, harness = "0.0.0", opt
   const useSg = opts.sg ?? !kvmWritable();
   const have = bootedSerial(d);
   if (have) {
+    fitDensity(d, have);
     appendEvent(root, harness, { type: "device", action: "up", avd: d.avd, result: "already" });
     return { serial: have, bootSeconds: 0, already: true };
   }
@@ -111,6 +123,7 @@ export function deviceUp(root: string, d: DeviceSettings, harness = "0.0.0", opt
     sleepMs(pollMs);
     const serial = bootedSerial(d);
     if (serial) {
+      fitDensity(d, serial);
       const bootSeconds = Math.round((Date.now() - start) / 1000);
       appendEvent(root, harness, { type: "device", action: "up", avd: d.avd, result: "ok", boot_seconds: bootSeconds });
       return { serial, bootSeconds, already: false };
