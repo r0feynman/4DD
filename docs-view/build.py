@@ -1867,6 +1867,9 @@ def slice5_counts():
     done = len(steps_done(sd))
     if props:
         return {"slice5_stage": "명세", "slice5_label": f"제안 {props}개 · 오너 승인 전 · 구현 {steps}단계"}
+    if done == steps:
+        crit = sum(1 for l in section(sd, "## 완료 기준").splitlines() if l.startswith("- [x] "))
+        return {"slice5_stage": "끝", "slice5_label": f"구현 {done}/{steps}단계 끝 · 완료 기준 {crit}개"}
     return {"slice5_stage": "구현", "slice5_label": f"구현 {done}/{steps}단계 끝"}
 
 
@@ -2146,6 +2149,8 @@ def page_slice5(ctx):
   <h2>완료 기준</h2>
   <ul class="chk">{done_html}</ul>
 </section>
+{slice_run(ctx, sd, "## 실제 실행 (9단계)", cards=(("### 승격과 공통 층", "승격과 공통 층 (첫 프로젝트 → 두 번째 프로젝트)"), ("### 찾아 고친 것", "찾아 고친 것")), compare=("### 두 프로젝트 견줌", "두 프로젝트 견줌 (4dd report --compare)"))}
+{slice_run(ctx, sd, "## 실제 실행 (10단계)", cards=(("### 명세와 달라진 점·판단", "명세와 달라진 점·판단"),), compare=("### Claude와 나란히", "Claude와 나란히 (첫 프로젝트 회고 다시)"))}
 <section>
   <h2>구현하며 확인할 것</h2>
   <div class="cards onto-cards">{verify}</div>
