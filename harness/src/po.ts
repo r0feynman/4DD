@@ -19,6 +19,7 @@ import { computeBaseline, writeBaseline } from "./lock.ts";
 import { allowedCauses, approvalNode, getNode, isProductNode, loadNodes, type Cause, type NodeSet, type Profile } from "./nodes.ts";
 import { hasDesignSystem } from "./profile.ts";
 import { spikeReport } from "./spike.ts";
+import { noteReviewOnIssues } from "./intake.ts";
 import { combinedHash, featureIds, featureOfTask, featurePath, hashFiles, openQuestions, readText, reviewFilesFor, sha256, SPRINT_FILE, type StoryType } from "./plan.ts";
 import { featureTitle, renderReviewPage } from "./review.ts";
 import { PRODUCT_FILE, hasProduct, readProduct } from "./product.ts";
@@ -46,6 +47,8 @@ export interface Speaker {
   by?: "po" | "dev" | "script";
   /** page: 검토 페이지의 버튼으로 온 답 (조각 4 7단계, 아티팩트 댓글의 Claude에게 보내기) */
   channel?: "chat" | "terminal" | "page";
+  /** GitHub 이슈로 온 스토리의 이슈 번호 (조각 5 8단계). 있으면 원장의 통로는 issue */
+  issue?: number;
   /** 보낸 사람 이름 (원장에는 해시만). 버튼 답이면 꼭 있어야 하고 설정의 PO와 견준다 */
   who?: string;
   /** 버튼 글이나 댓글의 아티팩트 댓글 ID */
@@ -120,6 +123,8 @@ export function parseButtonText(text: string): { kind: "approve" | "fix" | "feed
 }
 
 const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+/** 이슈로 온 스토리: 이슈 번호와 쓴 사람(해시) (조각 5 8단계) */
+const issueFields = (who: Speaker) => (who.issue ? { channel: "issue" as const, issue: who.issue, ...(who.who?.trim() ? { who: sha256(who.who.trim()).slice(0, 12) } : {}) } : {});
 const whoHash = (who: string | undefined) => (who?.trim() ? { who: sha256(who.trim()).slice(0, 12) } : {});
 
 /** 이미 옮긴 댓글인가 (같은 버튼 글이나 댓글을 두 번 옮기지 않게) */
@@ -278,7 +283,7 @@ export function tellStory(root: string, feature: string, text: string, who: Spea
   const hash = saveText(root, id, text);
   appendEvent(root, H, { type: "node_start", id: runId, node: "N01", task: null, feature, session: null });
   appendEvent(root, H, { type: "node_end", id: runId, node: "N01", task: null, feature, result: "pass", minutes: 0 });
-  appendEvent(root, H, { type: "human", id, node: "N01", task: null, kind: "story", feature, text_hash: hash, by: who.by ?? "po", channel: who.channel ?? "chat", ...(who.profile && who.profile !== "full" ? { profile: who.profile } : {}) });
+  appendEvent(root, H, { type: "human", id, node: "N01", task: null, kind: "story", feature, text_hash: hash, by: who.by ?? "po", channel: who.channel ?? "chat", ...(who.profile && who.profile !== "full" ? { profile: who.profile } : {}), ...issueFields(who) });
   // story.md는 잠긴 경로(specs/**)라, 기준 해시를 새로 적고 함께 커밋한다
   writeBaseline(root, computeBaseline(root, loadConfig(root)));
   const sha = commit(root, "N01", feature, `N01: 스토리 (${feature})`, [`4DD-Human: ${id}`]);
@@ -304,7 +309,7 @@ function tellSpike(root: string, nodes: NodeSet, state: State, feature: string, 
   const { events } = readEvents(root);
   const id = nextId(events, "HU");
   const hash = saveText(root, id, text);
-  appendEvent(root, H, { type: "human", id, node: "N01", task: null, kind: "story", feature, text_hash: hash, by: who.by ?? "po", channel: who.channel ?? "chat", profile: "spike" });
+  appendEvent(root, H, { type: "human", id, node: "N01", task: null, kind: "story", feature, text_hash: hash, by: who.by ?? "po", channel: who.channel ?? "chat", profile: "spike", ...issueFields(who) });
   const sha = commit(root, "N01", null, `N01: 스파이크 (${feature})`, [`4DD-Human: ${id}`]);
   appendEvent(root, H, { type: "commit", sha, node: "N01", task: null });
   loadState(root);
@@ -365,7 +370,10 @@ export function recordPublished(root: string, url: string, reviewId?: string, en
   const built = reviewId ? events.find((e): e is ReviewEvent => e.type === "review" && e.action === "built" && e.id === reviewId) : lastBuilt(events);
   if (!built) throw new PoError(reviewId ? `검토 페이지 ${reviewId}가 없습니다` : "만든 검토 페이지가 없습니다. 4dd review로 먼저 만듭니다");
   appendEvent(root, nodes.version, { type: "review", id: built.id, action: "published", node: built.node, task: built.task, ...(built.feature ? { feature: built.feature } : {}), ...(built.sprint ? { sprint: built.sprint, features: built.features } : {}), files: built.files, hash: built.hash, url, ...(built.page ? { page: built.page } : {}) });
-  return `${built.id} 게시 주소를 남겼습니다: ${url}`;
+  // 이슈 통로 (조각 5 8단계): 그 기능이 이슈로 온 스토리면 이슈에 검토 페이지 주소를 답글로 단다
+  const feats = built.features ?? (built.feature ? [built.feature] : []);
+  const noted = feats.length ? noteReviewOnIssues(root, feats, built.sprint ? `${built.sprint} ${built.node === "N15" ? "스프린트 검토" : "검토"}` : `${built.feature} 검토`, url, env) : [];
+  return `${built.id} 게시 주소를 남겼습니다: ${url}${noted.length ? ` (이슈 ${noted.join(", ")}에 주소를 달았습니다)` : ""}`;
 }
 
 // ---------------------------------------------------------------- 승격 검토 페이지 (조각 5 4단계)

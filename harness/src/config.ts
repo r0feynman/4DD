@@ -55,7 +55,13 @@ const ConfigSchema = z.strictObject({
    * PO 한 사람 (조각 4 7단계). 검토 페이지의 버튼(Claude에게 보내기)으로 온 승인은 보낸 사람이 이 이름일 때만 받는다.
    * 다른 사람의 글은 의견(N00·N04·N15·N44)이나 이해관계자 피드백(N33)으로만 남는다
    */
-  po: z.strictObject({ name: z.string().min(1) }).optional(),
+  /** name: 검토 페이지의 버튼 답을 견주는 이름 (조각 4) · github: 이슈를 쓰는 PO의 GitHub 이름 (조각 5 8단계: 이 사람의 이슈만 스토리가 됨) */
+  po: z.strictObject({ name: z.string().min(1), github: z.string().min(1).optional() }).optional(),
+  /**
+   * 채팅 밖의 입력 통로 (조각 5 8단계). repo: 이슈를 읽을 저장소(없으면 프로젝트의 git 원격으로 gh가 정함), label: 스토리로 읽을 라벨 (기본 4dd).
+   * po.github가 있어야 켜진다
+   */
+  issues: z.strictObject({ repo: z.string().regex(/^[\w.-]+\/[\w.-]+$/).optional(), label: z.string().min(1).default("4dd") }).optional(),
   /**
    * 개발자 한 사람 (조각 5 6단계). 있으면 스프린트 리뷰 페이지의 작업 완료 표본(코드가 보임)이 「개발자 칸」으로 따로 보이고,
    * 버튼 답은 PO와 이 사람이 할 수 있다

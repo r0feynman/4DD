@@ -2002,7 +2002,20 @@ def page_slice5(ctx):
     profile_way = (f'<h3 class="sub">프로필이 가는 길 (7단계)</h3>{profile_flows}<div class="cards onto-cards">{bullet_cards(ctx, wsec, "7단계")}</div>' if wsec else "")
     isec = section(sd, "## 채팅 밖의 입력 통로 (이슈)")
     issue_flow = plain_flow(ctx, isec, "이슈")
-    issue_cards = bullet_cards(ctx, isec, "이슈 통로")
+    issue_cards = bullet_cards(ctx, isec.split("\n### ", 1)[0], "이슈 통로")
+    # 8단계: 답글이 달리는 때 (타임라인)
+    rsec = section(sd, "### 답글이 달리는 때 (8단계)") if "### 답글이 달리는 때 (8단계)" in sd else ""
+    reply_html = ""
+    if rsec:
+        names = [x.strip() for x in re.search(r"```\n(.*?)```", rsec, flags=re.S).group(1).strip().split("─▶")]
+        cells = []
+        for k, name in enumerate(names):
+            if cells:
+                cells.append('<span class="sep" aria-hidden="true">→</span>')
+            who = "c-human" if k == 0 else ("g-key c-plain" if "닫음" in name else "c-plain")
+            tag = "" if k == 0 else '<span class="d">하네스 답글</span>'
+            cells.append(f'<div class="step {who}"><b>{chipify(ctx, name)}</b>{tag}</div>')
+        reply_html = f'<h3 class="sub">답글이 달리는 때 (8단계)</h3><div class="pipeline">{"".join(cells)}</div><div class="cards onto-cards">{bullet_cards(ctx, rsec, "8단계", lambda k: "c-human" if "실제" in k else "c-plain")}</div>'
     fx_sec = section(sd, "## 시험 프로젝트")
     fixture = bullet_cards(ctx, fx_sec, "시험 프로젝트")
     tree = re.search(r"```\n(.*?)```", fx_sec, flags=re.S)
@@ -2092,6 +2105,7 @@ def page_slice5(ctx):
   <h2>채팅 밖의 입력 통로 (이슈)</h2>
   <div class="pipeline">{issue_flow}</div>
   <div class="cards onto-cards">{issue_cards}</div>
+  {reply_html}
 </section>
 <section>
   <h2>시험 프로젝트</h2>

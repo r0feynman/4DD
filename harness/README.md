@@ -78,7 +78,7 @@
 | 5 | 공통 층 | 끝 (`harness/learnings.yaml`과 `LC` ID, `from`(폴더 이름·첫 커밋), 쓰인 승격된 줄을 공통 층으로 제안, `4dd learn common`, 다른 프로젝트가 처음부터 넣음, 사본으로 그 줄을 뺀 것과 다시 견주고 판정을 뒤집음, 확정·빼기는 승격 검토 페이지, 공통 층을 바꾸면 버전 끝자리 올림, 버전 0.7.0) |
 | 6 | 사람 표본 | 끝 (`nodes.yaml` `sample: {page}`, N12 통과·N29 작업 완료를 해시로 뽑음, 원장 `sample`, 비율은 자리마다 최근 10개 답의 고친 비율로 반·두 배(10~100%), 기준이 바뀐 작업은 늘 뽑음, N15·N33 페이지의 표본 카드(개발자 칸), `4dd feedback --sample`·버튼 글 `표본 SM RV · <글>`, 고칠 점은 하네스가 버그로 분류해 N33 때 다시 연 스토리에, 보고서 「표본」, 버전 0.8.0) |
 | 7 | 프로필 `lite`·`spike` | 끝 (`4dd story --profile`, 원장 `human` `profile`, `nodes.yaml` `profiles`(없으면 full·lite), lite는 N03W·N03F·N26F·N31F와 모두 lite인 스프린트의 N41~N43을 건너뛰고 다음 노드의 `node_start` `skipped`에 남김, lite 화면 기능은 디자인 시스템이 있어야, 맥락·N04 페이지의 lite 안내, spike는 다음 `4dd run`이 임시 폴더에서 N21~N25만(`stopAfter`) 돌리고 `specs/spikes/<이름>.md`와 원장 `spike`만 남김, 보고서 「프로필과 입력 통로」, 버전 0.9.0) |
-| 8 | 이슈 입력 통로 | 계획 |
+| 8 | 이슈 입력 통로 | 끝 (`4dd intake`, 설정 `po.github`·`issues`(repo, label), `4dd run`이 시작할 때와 멈추기 전에 읽음, PO의 이슈는 스토리(원장 `channel: issue`·`issue`·`who` 해시), 다른 사람은 의견, 라벨로 유형·프로필, 답글(받음·의견·검토 페이지 주소·닫기), 「4dd 다시」, 하네스 답글은 「4DD 하네스」 머리로 가림, 비공개 시험 저장소 r0feynman/4dd-trials-issues로 실제 확인, 버전 0.10.0) |
 | 9 | Claude 실제 실행 | 계획 |
 | 10 | 완료 기준 전체: Codex | 계획 |
 
@@ -136,6 +136,7 @@ src/notes.ts                승격된 주의점: 넣을 목록(FOURDD_NOTES), �
 src/sample.ts               사람 표본: 표본 자리(N12, N29)의 뽑기와 비율, 표본 카드, 보고서 칸 (조각 5)
 src/profile.ts              프로필: 기능의 프로필, 프로필로 건너뛰는 노드, 보고서 칸 (조각 5)
 src/spike.ts                스파이크: 임시 폴더에서 N21~N25만 돌리고 결과 보고 (조각 5)
+src/intake.ts               이슈 입력 통로: 라벨 이슈를 gh로 읽어 스토리·의견, 답글과 닫기 (4dd intake, 조각 5)
 nodes/nodes.yaml            노드 정의의 원본 (Stage 2)
 nodes/instructions/         작업 세션과 리뷰 세션이 받는 노드 지시문
 skills/4dd-po/              PO 창구 스킬 원본 (4dd init이 프로젝트의 .claude/skills/로 넣음)

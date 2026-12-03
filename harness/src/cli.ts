@@ -34,6 +34,7 @@ import { describeLearnings, renderLearningFlow, renderLearningReport, runTrials 
 import { runPromotion } from "./promote.ts";
 import { renderSampleReport } from "./sample.ts";
 import { renderProfileReport } from "./profile.ts";
+import { IntakeError, intakeIssues } from "./intake.ts";
 
 const USAGE = `사용법: 4dd <명령>
 
@@ -57,6 +58,7 @@ const USAGE = `사용법: 4dd <명령>
   learn retire <L…> --reason "<PO의 말>" [--review RV…] [--channel page --who <이름> --comment <댓글 ID>]   사람이 정한 퇴역 (PO 창구, 조각 5)
   learn keep <L…> --reason "<PO의 말>" [--review RV…] [...]   사람이 제안(퇴역, 다시 시험, 공통 층)을 따르지 않기로 함: 제안을 지우고 그대로 둠 (PO 창구, 조각 5)
   learn common <L…> --reason "<PO의 말>" [--review RV…] [...]   프로젝트 층의 승격된 주의점을 공통 층(시험 중, harness/learnings.yaml)으로 올림. 하네스 버전 끝자리를 올림 (PO 창구, 조각 5)
+  intake [--root 폴더]                         이슈 통로: 라벨(기본 4dd)이 붙은 열린 GitHub 이슈를 gh로 읽어, 설정의 PO(po.github)가 쓴 것은 스토리, 다른 사람 것은 의견으로 남기고 답글을 닮. 4dd run도 시작할 때와 멈추기 전에 부름 (0 · 2 환경, 조각 5)
   progress [--root 폴더]                       N2D: 원장만으로 진행 요약을 만듦 (.4dd/progress.md). 4dd run도 멈출 때마다 만든다. 맨 위 두세 줄을 창구가 PO에게 전함 (조각 4)
   init <폴더> [--from <원본>] [--no-install]   시험 프로젝트를 새 git 저장소로 만들고 훅과 기준 해시를 건다
   setup codex [--codex-home 폴더]               Codex 사용자 설정(~/.codex/hooks.json)에 4DD 훅을 한 번 넣는다
@@ -347,12 +349,26 @@ function main(argv: string[]): number {
         ...(str(opt.agent) ? { agent: str(opt.agent) as Agent } : {}),
         ...(str(opt["max-tasks"]) ? { maxTasks: Number(str(opt["max-tasks"])) } : {}),
         // 회고 뒤 학습 후보 시험 (조각 5). 시험 세트가 다시 돌리는 실행(FOURDD_REPLAY)에서는 하지 않는다
-        ...(process.env.FOURDD_REPLAY ? {} : { trials: {} }),
+        ...(process.env.FOURDD_REPLAY ? {} : { trials: {}, intake: {} }),
         log: (line) => out(`[4DD] ${line}`),
       });
       const fine = r.reason === "done" || r.reason === "paused";
       (fine ? out : err)(r.message);
       return fine ? 0 : r.reason === "error" ? 1 : 3;
+    }
+    if (cmd === "intake") {
+      const { pos, opt } = parseArgs(rest);
+      try {
+        const r = intakeIssues(resolve(str(opt.root) ?? pos[0] ?? "."));
+        out(r.lines.join("\n") || "새로 받을 이슈가 없습니다");
+        return 0;
+      } catch (e) {
+        if (e instanceof IntakeError) {
+          err(e.message);
+          return e.code;
+        }
+        throw e;
+      }
     }
     if (cmd === "progress") {
       const { pos, opt } = parseArgs(rest);

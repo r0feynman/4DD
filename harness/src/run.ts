@@ -31,6 +31,7 @@ import { criteriaChanged, drawSample } from "./sample.ts";
 import { featureProfile, profileSkipsBetween, sprintNodeRuns, skippedByProfile } from "./profile.ts";
 import { runSpike, type SpikeOptions } from "./spike.ts";
 import { carrySkipped } from "./ledger.ts";
+import { closeIssuesForSprint, intakeEnabled, intakeIssues } from "./intake.ts";
 import { loadState, type State } from "./state.ts";
 import { localDay, progressDay, writeProgress, PROGRESS_FILE } from "./progress.ts";
 import { checkProject, type FeatureTrace, type Task } from "./trace.ts";
@@ -55,6 +56,8 @@ export interface RunOptions {
   stopAfter?: string;
   /** 스파이크를 돌리는 법 (조각 5 7단계). 시험은 의존 패키지를 링크로 넣는다 */
   spike?: Pick<SpikeOptions, "install">;
+  /** 이슈 통로 (조각 5 8단계): 시작할 때와 멈추기 전에 라벨 이슈를 읽는다. 4dd run(CLI)이 켠다 (설정에 po.github가 있어야 돎) */
+  intake?: { env?: NodeJS.ProcessEnv };
 }
 
 export interface RunOutcome {
@@ -289,6 +292,17 @@ export function runLoop(opts: RunOptions): RunOutcome {
   const log = opts.log ?? (() => {});
   const maxSteps = opts.maxSteps ?? 200;
 
+  // 이슈 통로 (조각 5 8단계): 시작할 때 라벨 이슈를 읽어 스토리·의견으로 남긴다. gh가 안 되면 알리고 하던 일은 그대로
+  const intakeLines: string[] = [];
+  const readIssues = (when: string) => {
+    if (!opts.intake || !intakeEnabled(config)) return;
+    const r = attempt(() => intakeIssues(root, opts.intake!.env ?? process.env));
+    for (const l of r instanceof Error ? [`이슈를 읽지 못했습니다 (${when}): ${r.message}`] : r.lines) {
+      intakeLines.push(l);
+      log(l);
+    }
+  };
+  readIssues("시작");
   let state = loadState(root).state;
   // 스파이크 (조각 5 7단계): spike 스토리는 Stage 0·1 없이 임시 폴더에서 N21~N25를 돌리고 결과 보고만 남긴다.
   // 프로젝트의 하던 일과 상관없으므로, 사람을 기다리는 중이어도 먼저 돌린다
@@ -300,7 +314,10 @@ export function runLoop(opts: RunOptions): RunOutcome {
     log(spikeLines.at(-1)!);
   }
   if (spikeLines.length) state = loadState(root).state;
-  const withSpikes = (o: RunOutcome): RunOutcome => (spikeLines.length ? { ...o, message: `${spikeLines.join("\n")}\n${o.message}` } : o);
+  const withSpikes = (o: RunOutcome): RunOutcome => {
+    const head = [...intakeLines, ...spikeLines];
+    return head.length ? { ...o, message: `${head.join("\n")}\n${o.message}` } : o;
+  };
   if (state.project_done && state.product !== "asked" && !state.sprint) return withSpikes({ reason: "done", message: doneMessage(root), run: null });
   if (state.status === "waiting_human") return withSpikes({ reason: "wait_human", message: waitingMessage(state), run: null });
   if (state.status === "stopped") return withSpikes({ reason: "stopped", message: "중단된 상태입니다. 원인을 고친 뒤 4dd human approve로 다시 시작합니다", run: null });
@@ -334,6 +351,8 @@ export function runLoop(opts: RunOptions): RunOutcome {
       }
       deviceStarted = false;
     }
+    // 이슈 통로 (조각 5 8단계): 멈추기 전에 한 번 더 읽는다 (받은 스토리는 다음 실행에서 돎)
+    readIssues("멈추기 전");
     appendEvent(root, H, { type: "run_end", run, reason });
     loadState(root);
     const progress = repeatNode("run_end") ? summarize(reason) : null;
@@ -412,6 +431,11 @@ export function runLoop(opts: RunOptions): RunOutcome {
     if (step.kind === "end_sprint") {
       if (state.sprint) appendEvent(root, H, { type: "sprint", id: state.sprint, action: "end", reason: step.reason });
       log(`${state.sprint} 스프린트를 닫았습니다: ${step.reason}`);
+      // 이슈 통로 (조각 5 8단계): 스프린트가 끝나면 그 기능의 이슈를 닫는다
+      if (opts.intake && state.sprint) {
+        const closed = closeIssuesForSprint(root, state.sprint, state.sprint_features, step.reason, opts.intake.env ?? process.env);
+        if (closed.length) log(`이슈를 닫았습니다: ${closed.join(", ")}`);
+      }
       continue;
     }
 

@@ -188,8 +188,10 @@ export const EventSchema = z.discriminatedUnion("type", [
     review: Id("RV").optional(),
     /** po: PO의 말을 창구가 옮김 · dev: 개발자가 직접 · script: 각본 PO (사람 개입 수에 넣지 않음) */
     by: z.enum(["po", "dev", "script"]).optional(),
-    /** page: 검토 페이지의 버튼(아티팩트 댓글의 Claude에게 보내기)으로 온 답 (조각 4 7단계) */
-    channel: z.enum(["chat", "terminal", "page"]).optional(),
+    /** page: 검토 페이지의 버튼(아티팩트 댓글의 Claude에게 보내기)으로 온 답 (조각 4 7단계) · issue: GitHub 이슈로 온 스토리·의견 (조각 5 8단계) */
+    channel: z.enum(["chat", "terminal", "page", "issue"]).optional(),
+    /** 이슈로 온 스토리·의견의 이슈 번호 (조각 5 8단계). 같은 이슈는 한 번만 받는다 */
+    issue: z.number().int().positive().optional(),
     /** 보낸 사람 이름의 해시 (조각 4 7단계: 버튼과 댓글) */
     who: z.string().min(1).optional(),
     /** 버튼 글이나 댓글의 아티팩트 댓글 ID (나중에 대조할 수 있게) */
