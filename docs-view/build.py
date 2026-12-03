@@ -1004,15 +1004,16 @@ def slice_done(ctx, sd):
     )
 
 
-def slice_run(ctx, sd, heading):
-    """실제 실행 결과 (조각 4 9단계부터): 큰 숫자, 스프린트마다 완성 조건 점, 찾아 고친 것 카드, 시험 세트 첫 비교.
+def slice_run(ctx, sd, heading, cards=(("### 찾아 고친 것", "찾아 고친 것"),), compare=("### 시험 세트 첫 비교", "시험 세트 첫 비교 (실제 에이전트)")):
+    """실제 실행 결과 (조각 4 9단계부터): 큰 숫자, 스프린트마다 완성 조건 점, 카드 절(찾아 고친 것 등), 견주는 표(시험 세트 첫 비교 등).
+    10단계는 카드 절 둘(오너가 PO인 스프린트 리뷰, 개발자 개입과 고친 것)과 Claude 실행과 나란히 견주는 표를 쓴다.
     명세에 그 절이 없으면 빈 글을 돌려준다."""
     sec = section(sd, heading)
     if not sec.strip():
         return ""
     tbls = tables(sec)
     if len(tbls) < 3:
-        raise BuildError(f"{heading}의 표 셋(요약, 스프린트마다, 시험 세트 첫 비교)을 찾지 못했습니다")
+        raise BuildError(f"{heading}의 표 셋(요약, 스프린트마다, 견주는 표)을 찾지 못했습니다")
     note = next((p.strip().lstrip("> ") for p in sec.split("\n\n") if p.strip().startswith(">")), "")
     stats = "".join(f'<div class="stat"><b>{esc(r["값"])}</b><span>{esc(r["항목"])}</span></div>' for r in tbls[0])
     lanes = []
@@ -1027,25 +1028,30 @@ def slice_run(ctx, sd, heading):
             f'<span class="d">작업 {esc(r["작업"])} · 첫 통과율 {esc(r["첫 통과율"])} · 되돌림/작업 {esc(r["되돌림/작업"])} · 열린 버그 {esc(r["열린 버그"])}<br>스프린트 리뷰: {chipify(ctx, r["리뷰 피드백"])}</span></div>'
         )
     cols = list(tbls[2][0].keys()) if tbls[2] else []
+    # 견주는 표의 두 칸 이름(「기준 (a02493b)」→「기준」, 「Claude (9단계 SP1)」→「Claude」)
+    lab = [c.split(" (")[0] for c in cols]
     replay = "".join(
-        f'<div class="less-row pair"><b>{inline(r[cols[0]])}</b><span class="before"><b>기준</b> {chipify(ctx, r[cols[1]])}</span><span class="arrow" aria-hidden="true">→</span><span class="after"><b>후보</b> {chipify(ctx, r[cols[2]])}</span></div>'
+        f'<div class="less-row pair"><b>{inline(r[cols[0]])}</b><span class="before"><b>{esc(lab[1])}</b> {chipify(ctx, r[cols[1]])}</span><span class="arrow" aria-hidden="true">→</span><span class="after"><b>{esc(lab[2])}</b> {chipify(ctx, r[cols[2]])}</span></div>'
         for r in tbls[2]
     ) if len(cols) >= 3 else ""
-    after_replay = section(sec, "### 시험 세트 첫 비교")
+    after_replay = section(sec, compare[0])
     replay_note = next((p.strip() for p in after_replay.split("\n\n") if p.strip() and not p.lstrip().startswith(("|", "-"))), "")
-    fixes = bullet_cards(ctx, section(sec, "### 찾아 고친 것"), "찾아 고친 것")
+    card_html = "".join(
+        f"""
+  <h3 class="sub">{esc(title)}</h3>
+  <div class="cards onto-cards">{bullet_cards(ctx, section(sec, h), title)}</div>"""
+        for h, title in cards
+    )
     notes = "".join(f"<li>{chipify(ctx, l[2:].strip())}</li>" for l in section(sec, "### 스프린트마다").splitlines() if l.startswith("- "))
     return f"""
 <section>
-  <h2>실제 실행 (9단계)</h2>
+  <h2>{esc(heading.lstrip("# ").strip())}</h2>
   <p>{inline(note)}</p>
   <div class="stats">{stats}</div>
   <h3 class="sub">스프린트마다: 완성 조건을 채운 수(●)</h3>
   <div class="cards onto-cards">{"".join(lanes)}</div>
-  <ul class="chk risks">{notes}</ul>
-  <h3 class="sub">찾아 고친 것</h3>
-  <div class="cards onto-cards">{fixes}</div>
-  <h3 class="sub">시험 세트 첫 비교 (실제 에이전트)</h3>
+  <ul class="chk risks">{notes}</ul>{card_html}
+  <h3 class="sub">{esc(compare[1])}</h3>
   <p class="muted">{inline(replay_note)}</p>
   <div class="less">{replay}</div>
 </section>"""
@@ -1826,6 +1832,7 @@ def page_slice4(ctx):
   <p class="route-note">{inline(order_note)}</p>
 </section>
 {slice_run(ctx, sd, "## 실제 실행 (9단계)")}
+{slice_run(ctx, sd, "## 실제 실행 (10단계)", cards=(("### 오너가 PO인 스프린트 리뷰", "오너가 PO인 스프린트 리뷰 (휴대폰 버튼과 댓글)"), ("### 개발자 개입과 고친 것", "개발자 개입과 고친 것")), compare=("### Claude 실행과 나란히", "Claude 실행과 나란히 (첫 스프린트)"))}
 <section>
   <h2>완료 기준</h2>
   <ul class="chk">{done_html}</ul>
