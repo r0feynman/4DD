@@ -23,7 +23,7 @@ import { bashViolation, canSessionWrite } from "./lock.ts";
 import { CAUSES, getNode, loadNodes, type Cause } from "./nodes.ts";
 import { loadState, type State } from "./state.ts";
 import { checkProject, formatIssues, nextIds } from "./trace.ts";
-import { approveReview, buildLearnReview, buildReview, decideLearnings, recordFeedback, recordOpinion, recordPublished, rejectReview, tellProduct, tellStory, type Speaker } from "./po.ts";
+import { answerSample, approveReview, buildLearnReview, buildReview, decideLearnings, recordFeedback, recordOpinion, recordPublished, rejectReview, tellProduct, tellStory, type Speaker } from "./po.ts";
 import { checkProductLinks, readProduct } from "./product.ts";
 import { writeProgress } from "./progress.ts";
 import { featureOfTask, STORY_TYPES, type StoryType } from "./plan.ts";
@@ -32,6 +32,7 @@ import { figmaAccess, figmaCheck, figmaSetupHint } from "./figma.ts";
 import { checkRange, checkStaged, VersionError } from "./version.ts";
 import { describeLearnings, renderLearningFlow, renderLearningReport, runTrials } from "./learn.ts";
 import { runPromotion } from "./promote.ts";
+import { renderSampleReport } from "./sample.ts";
 
 const USAGE = `사용법: 4dd <명령>
 
@@ -42,6 +43,7 @@ const USAGE = `사용법: 4dd <명령>
   review [--url <주소> [--id RV…]] [--root 폴더]   기다리는 승인(N00, N04, N15)의 검토 페이지나 스프린트 리뷰 페이지(N33)를 만든다. --url은 게시한 주소를 남긴다 (PO 창구)
   review --learn [--root 폴더]                  사람이 정할 학습 항목 제안(퇴역, 다시 시험, 공통 층)을 한 장에 모은 승격 검토 페이지를 만든다. 실행은 기다리지 않음. 승인은 4dd human approve --review (PO 창구, 조각 5)
   feedback --review <RV…> --quote "<말>" [--by po|stakeholder|script] [--who <이름>] [--on <카드 ID>] [--fill P3]   N33: 스프린트 리뷰에서 PO와 이해관계자의 말을 그대로 남긴다. PO의 답(「의견 없음」도 답)이 오면 4dd run이 분류해 다음 스프린트의 스토리로 만든다. --fill은 PO가 「채움」이라고 한 완성 조건 (PO 창구, 조각 4)
+  feedback --review <RV…> --sample <SM…> --answer keep|fix --quote "<그대로 | 고칠 점>" [--channel page --who <보낸 사람> --comment <댓글 ID>]   표본 카드(N15의 N12 표본, N33의 작업 완료 표본)의 답. 고칠 점은 하네스가 버그로 분류해 다음 스프린트에서 그 기능을 다시 엶. 버튼 글 「표본 SM3 RV7 · <글>」은 --sample 없이 그대로 (PO 창구, 조각 5)
   human approve --review <RV…> --quote "<PO의 말>" [--channel page --who <보낸 사람> --comment <댓글 ID>]   검토 해시를 확인하고 승인, 스테이지 패킷을 남긴다 (PO 창구). --channel page는 검토 페이지의 버튼 글(「승인 RV7 · 해시 8자」): 설정의 PO가 보낸 것만 승인, 다른 사람의 글은 의견으로 남고 거부 (조각 4)
   human opinion --review <RV…> --who <이름> [--on <카드 ID>] --comment <댓글 ID> --quote "<댓글 그대로>"   승인 페이지의 카드 댓글을 의견으로 남긴다. 승인·되돌림이 아님 (PO 창구, 조각 4)
   human reject --review <RV…> (--cause <원인> | --to <노드> [--feature <기능>]) --quote "<PO의 말>"   되돌린다. PO의 말은 다음 차례의 힌트와 학습 후보가 된다 (PO 창구). 스프린트의 N15를 N13·N14로 되돌릴 때 기능이 여럿이면 --feature
@@ -410,6 +412,16 @@ function main(argv: string[]): number {
       const { pos, opt } = parseArgs(rest);
       const reviewId = str(opt.review);
       const quote = str(opt.quote) ?? pos.join(" ");
+      // 표본 카드의 답 (조각 5 6단계): --sample SM3 --answer keep|fix, 또는 버튼 글 「표본 SM3 RV7 · <글>」
+      if (reviewId && quote && (str(opt.sample) || /^\s*표본\s+SM\d+/.test(quote))) {
+        const answer = str(opt.answer);
+        if (answer && !["keep", "fix"].includes(answer)) {
+          err("--answer는 keep(그대로)이나 fix(고칠 점)입니다");
+          return 1;
+        }
+        out(answerSample(resolve(str(opt.root) ?? "."), reviewId, str(opt.sample) ?? null, quote, { ...speaker(opt), ...(answer ? { answer: answer as "keep" | "fix" } : {}) }));
+        return 0;
+      }
       if (!reviewId || !quote) {
         err('사용법: 4dd feedback --review <RV…> --quote "<말>" [--by po|stakeholder|script] [--who <이름>] [--on <카드 ID>] [--fill P3,P4] [--channel chat|terminal]');
         return 1;
@@ -482,7 +494,7 @@ function main(argv: string[]): number {
       const { opt } = parseArgs(rest);
       const root = resolve(str(opt.root) ?? ".");
       const nodes = loadNodes();
-      const r = writeReport(root, nodes, (events) => [renderSprintReport(root, events, nodes), renderReplayReport(events), renderLearningReport(events, nodes), renderLearningFlow(root)].filter(Boolean).join("\n"));
+      const r = writeReport(root, nodes, (events) => [renderSprintReport(root, events, nodes), renderReplayReport(events), renderLearningReport(events, nodes), renderLearningFlow(root), renderSampleReport(events, nodes, loadConfig(root))].filter(Boolean).join("\n"));
       const sprint = str(opt.sprint);
       if (sprint) {
         // 조각 4: 그 스프린트의 회고 패킷 (하네스가 원장으로 만듦, 회고 노드가 시작하기 전까지의 기록)

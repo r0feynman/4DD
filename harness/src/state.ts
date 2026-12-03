@@ -8,8 +8,8 @@ import { join } from "node:path";
 import { DIR, readEvents, type LedgerEvent } from "./ledger.ts";
 
 export const STATE_FILE = "state.json";
-/** 접는 규칙이 바뀌면 올린다. 그러면 저장된 state.json을 버리고 원장에서 다시 만든다 (3: 리뷰 세션을 작업 세션으로 쓰지 않음, 4: 스프린트, 5: 제품 목표, 6: 스프린트 리뷰 피드백) */
-export const STATE_SCHEMA_VERSION = 7;
+/** 접는 규칙이 바뀌면 올린다. 그러면 저장된 state.json을 버리고 원장에서 다시 만든다 (3: 리뷰 세션을 작업 세션으로 쓰지 않음, 4: 스프린트, 5: 제품 목표, 6: 스프린트 리뷰 피드백, 8: 표본 카드의 고칠 점은 기다림을 풀지 않음) */
+export const STATE_SCHEMA_VERSION = 8;
 export const statePath = (root: string) => join(root, DIR, STATE_FILE);
 
 export type Status = "idle" | "running" | "waiting_human" | "done" | "stopped";
@@ -202,7 +202,8 @@ export function reduce(prev: State, e: LedgerEvent): State {
       break;
     case "feedback":
       // PO의 답(이해관계자 말고)이 오면 스프린트 리뷰의 기다림을 푼다. 그다음 4dd run이 분류 세션을 돌린다
-      if (e.by !== "stakeholder" && s.waiting?.node === e.node && s.sprint === e.sprint) {
+      // 표본 카드의 고칠 점(조각 5 6단계)은 스프린트 리뷰의 답이 아니다
+      if (e.by !== "stakeholder" && !e.sample && s.waiting?.node === e.node && s.sprint === e.sprint) {
         s.waiting = null;
         s.status = "idle";
       }
@@ -328,6 +329,7 @@ export function reduce(prev: State, e: LedgerEvent): State {
     case "hook_run":
     case "commit":
     case "replay":
+    case "sample":
       break;
   }
   settlePlanning(s);

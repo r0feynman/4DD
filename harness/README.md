@@ -76,7 +76,7 @@
 | 3 | 후보 시험과 `4dd learn trial` | 끝 (주의점 목록 `FOURDD_NOTES`와 맥락의 「승격된 주의점」 칸, 같은 하네스 커밋에 줄 하나를 더한 후보, 근거 작업을 더한 세트, 한 번 재는 흔들림, 비용 상한, N44 뒤 자동 차례, 버전 0.5.0) |
 | 4 | 승격과 적용 | 끝 (승격 차례: 나아진 줄을 예산 안일 때 승격 리뷰 L1에, `node_end` `part: promote`. 스프린트를 열 때 넣을 주의점 목록 `notes`, 넣기 직전 근거·지시문 해시·예산 확인, 퇴역·다시 시험 제안과 승격 검토 페이지 `4dd review --learn`, `4dd learn retire|keep`, 시험 임시 폴더 정리, 버전 0.6.0) |
 | 5 | 공통 층 | 끝 (`harness/learnings.yaml`과 `LC` ID, `from`(폴더 이름·첫 커밋), 쓰인 승격된 줄을 공통 층으로 제안, `4dd learn common`, 다른 프로젝트가 처음부터 넣음, 사본으로 그 줄을 뺀 것과 다시 견주고 판정을 뒤집음, 확정·빼기는 승격 검토 페이지, 공통 층을 바꾸면 버전 끝자리 올림, 버전 0.7.0) |
-| 6 | 사람 표본 | 계획 |
+| 6 | 사람 표본 | 끝 (`nodes.yaml` `sample: {page}`, N12 통과·N29 작업 완료를 해시로 뽑음, 원장 `sample`, 비율은 자리마다 최근 10개 답의 고친 비율로 반·두 배(10~100%), 기준이 바뀐 작업은 늘 뽑음, N15·N33 페이지의 표본 카드(개발자 칸), `4dd feedback --sample`·버튼 글 `표본 SM RV · <글>`, 고칠 점은 하네스가 버그로 분류해 N33 때 다시 연 스토리에, 보고서 「표본」, 버전 0.8.0) |
 | 7 | 프로필 `lite`·`spike` | 계획 |
 | 8 | 이슈 입력 통로 | 계획 |
 | 9 | Claude 실제 실행 | 계획 |
@@ -133,6 +133,7 @@ src/retro.ts                회고: 스프린트의 기록과 지표, 회고 패
 src/version.ts              하네스 버전 검사: 하네스 파일이 바뀌면 nodes.yaml의 version이 올랐나 (4dd check version, 조각 5)
 src/learn.ts                학습 승격: 하네스 버전별 지표와 규칙 전후, N44 거르기와 학습 항목 적기, 후보 시험(4dd learn trial), 4dd learn list (조각 5)
 src/notes.ts                승격된 주의점: 넣을 목록(FOURDD_NOTES), 맥락의 「승격된 주의점」 칸 (조각 5)
+src/sample.ts               사람 표본: 표본 자리(N12, N29)의 뽑기와 비율, 표본 카드, 보고서 칸 (조각 5)
 nodes/nodes.yaml            노드 정의의 원본 (Stage 2)
 nodes/instructions/         작업 세션과 리뷰 세션이 받는 노드 지시문
 skills/4dd-po/              PO 창구 스킬 원본 (4dd init이 프로젝트의 .claude/skills/로 넣음)

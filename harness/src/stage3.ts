@@ -26,6 +26,7 @@ import type { Cause, NodeSet } from "./nodes.ts";
 import { e2eFile, type Platform } from "./plan.ts";
 import { countProgress, demoFile, demoScope, lastProgress, openBugs, readDemo, sideFile, sprintDir, verifyFile, verifyScope, type Demo, type DemoItem, type Place, type SideItem, type Verdict } from "./sprintreview.ts";
 import { applyClassification, FEEDBACK_SCHEMA, parseFeedbackItems, unclassified, writeFeedbackFile } from "./feedback.ts";
+import { sampleFixes } from "./sample.ts";
 import { loadState } from "./state.ts";
 import { perTurnCost, safeJson } from "./turn.ts";
 import { compareShot, SHOTS_DIR, visualSettings } from "./visual.ts";
@@ -436,7 +437,10 @@ export function runFeedbackNode(opts: { root: string; config: Config; nodes: Nod
     stories = applyClassification(root, nodes, nodeId, runId, sprint, items!, config);
     // 진행도를 다시 센다: PO가 「채움」이라고 한 조건, 이번에 버그가 남은 요구사항(다시 못 채움), 열린 버그
     const events = readEvents(root).events;
-    const bugRefs = [...new Set(items!.filter((i) => i.kind === "bug").flatMap((i) => i.refs.filter((r) => /^R\d+$/.test(r))))];
+    // 표본 카드의 고칠 점(조각 5 6단계, 하네스가 버그로 분류함)이 가리킨 요구사항도 다시 못 채움
+    const sampled = new Set(sampleFixes(events, sprint).map((x) => x.feedback));
+    const sampleRefs = events.flatMap((e) => (e.type === "classify" && e.kind === "bug" && e.feedback && sampled.has(e.feedback) ? (e.refs ?? []) : []));
+    const bugRefs = [...new Set([...items!.filter((i) => i.kind === "bug").flatMap((i) => i.refs), ...sampleRefs].filter((r) => /^R\d+$/.test(r)))];
     const p = countProgress(root, events, [], [], undefined, bugRefs);
     const bugs = openBugs(events).length;
     appendEvent(root, H, { type: "progress", sprint, run: runId, filled: p.filled, total: p.total, open_bugs: bugs, verified: p.verified, failed: p.failed });

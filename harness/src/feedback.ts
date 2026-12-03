@@ -16,13 +16,14 @@ import { featureIds, featurePath, featureWorkType, readText, STORY_TYPES, type S
 import { conditionLinks, readProduct, stripTags } from "./product.ts";
 import { readVerify, sprintDir } from "./sprintreview.ts";
 import { checkProject, featureNames, parseFeature, parseSpec } from "./trace.ts";
+import { sampleFixes } from "./sample.ts";
 
 export const BACKLOG_FILE = "specs/backlog.md";
 /** 사람의 말을 두는 곳 (context.ts의 HUMAN_DIR과 같음, 순환 import를 피해 따로 둠) */
 const HUMAN_DIR = `${DIR}/human`;
 export const feedbackFile = (sprint: string) => `${sprintDir(sprint)}/feedback.json`;
 export const KIND_WORD: Record<FeedbackKind, string> = { new: "새 요구", screen: "화면 수정", bug: "버그", opinion: "의견" };
-export const BY_WORD = { po: "PO", stakeholder: "이해관계자", script: "PO(각본)" } as const;
+export const BY_WORD = { po: "PO", stakeholder: "이해관계자", script: "PO(각본)", dev: "개발자" } as const;
 
 type FeedbackEvent = Extract<LedgerEvent, { type: "feedback" }>;
 type ClassifyEvent = Extract<LedgerEvent, { type: "classify" }>;
@@ -44,7 +45,7 @@ export function unclassified(events: LedgerEvent[], sprint: string): FeedbackEve
 }
 
 /** PO의 답이 왔나 (이해관계자의 말만으로는 스프린트 리뷰를 끝내지 않는다) */
-export const poAnswered = (events: LedgerEvent[], sprint: string): boolean => sprintFeedback(events, sprint).some((f) => f.by !== "stakeholder");
+export const poAnswered = (events: LedgerEvent[], sprint: string): boolean => sprintFeedback(events, sprint).some((f) => f.by !== "stakeholder" && !f.sample);
 
 /** 피드백의 말 그대로 */
 export function readQuote(root: string, id: string): string {
@@ -251,15 +252,20 @@ export function applyClassification(root: string, nodes: NodeSet, nodeId: string
       needs_human: false,
     });
   }
+  // 표본 카드의 고칠 점 (조각 5 6단계): 하네스가 받을 때 이미 버그로 분류했다. 다시 연 스토리에 함께 적는다
+  const sampleOf = new Map(sampleFixes(events, sprint).map((x) => [x.feedback, x.sample]));
+  const sampled: FeedbackItem[] = feedbackClasses(events).flatMap((c) =>
+    c.feedback && sampleOf.has(c.feedback) && c.kind === "bug" && c.feature ? [{ feedback: c.feedback, part: "", kind: "bug" as const, feature: c.feature, type: "" as const, refs: c.refs ?? [], why: "" }] : [],
+  );
   const groups = new Map<string, FeedbackItem[]>();
-  for (const i of items) if (i.kind !== "opinion" && i.feature) groups.set(i.feature, [...(groups.get(i.feature) ?? []), i]);
+  for (const i of [...items, ...sampled]) if (i.kind !== "opinion" && i.feature) groups.set(i.feature, [...(groups.get(i.feature) ?? []), i]);
   // 스프린트 리뷰의 검증(N32)이 「안 됨」으로 본 요구사항은 그 까닭을 스토리에 함께 적는다. 다시 연 기능의 스펙·시나리오가
   // 빠진 확인을 채우게 하기 위해서다 (조각 4 9단계: PO의 말만 옮기자 R7의 빠진 확인 대신 다른 확인을 더했음)
   const failedWhy = new Map((readVerify(root, sprint)?.verdicts ?? []).filter((v) => !v.verified).map((v) => [v.req, v.why] as const));
   const whyLines = (i: FeedbackItem) =>
     i.kind === "new" ? [] : i.refs.filter((r) => failedWhy.has(r)).map((r) => `  - ${sprint} 검증에서 ${r}은 「안 됨」: ${norm(failedWhy.get(r)!)}`);
   for (const [f, list] of groups) {
-    const lines = list.flatMap((i) => [`- ${i.feedback} · ${KIND_WORD[i.kind]}${i.refs.length ? ` (${i.refs.join(", ")})` : ""} · ${BY_WORD[byId.get(i.feedback)?.by ?? "po"]}: 「${quoteOf(root, i)}」`, ...whyLines(i)]);
+    const lines = list.flatMap((i) => [`- ${i.feedback} · ${KIND_WORD[i.kind]}${i.refs.length ? ` (${i.refs.join(", ")})` : ""} · ${BY_WORD[byId.get(i.feedback)?.by ?? "po"]}${sampleOf.has(i.feedback) ? ` · 표본 ${sampleOf.get(i.feedback)}` : ""}: 「${quoteOf(root, i)}」`, ...whyLines(i)]);
     const rel = featurePath(f, "story.md");
     const prev = readText(root, rel);
     let text: string;

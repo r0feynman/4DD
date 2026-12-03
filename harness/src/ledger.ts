@@ -273,7 +273,8 @@ export const EventSchema = z.discriminatedUnion("type", [
     node: Node,
     sprint: Sprint,
     review: Id("RV"),
-    by: z.enum(["po", "stakeholder", "script"]),
+    /** dev: 설정의 개발자가 작업 완료 표본 카드에 단 고칠 점 (조각 5 6단계) */
+    by: z.enum(["po", "stakeholder", "script", "dev"]),
     who: z.string().min(1).optional(),
     quote_hash: z.string().min(1),
     on: z.string().regex(/^[RSTP]\d+$/).optional(),
@@ -281,7 +282,36 @@ export const EventSchema = z.discriminatedUnion("type", [
     channel: z.enum(["chat", "terminal", "page"]),
     /** 버튼 글이나 카드 댓글의 아티팩트 댓글 ID (조각 4 7단계) */
     comment: z.string().min(1).optional(),
+    /** 표본 카드의 고칠 점 (조각 5 6단계): 하네스가 바로 버그로 분류하고, 스프린트 리뷰의 기다림을 풀지 않는다 */
+    sample: Id("SM").optional(),
   }),
+  /**
+   * 사람 표본 (조각 5 6단계). 표본 자리(N12 통과, N29 작업 완료)마다 비율로 뽑고(picked), 이미 있는 사람 페이지(N15, N33)에 카드로 붙인다.
+   * 뽑기: run(그 자리의 노드 실행), rate(그때 비율), picked, forced(criteria: 기준 변경이 있었던 작업은 비율과 상관없이 늘 뽑음)
+   * · 답: review(카드가 붙은 페이지), answer(keep 그대로 · fix 고칠 점), feedback(고칠 점이면 하네스가 버그로 분류한 FB), 보낸 사람
+   */
+  z
+    .strictObject({
+      type: z.literal("sample"),
+      ...Common,
+      id: Id("SM"),
+      point: Node,
+      /** 기능(N12)이나 작업(N29) */
+      target: z.string().regex(/^(T\d+|[a-z0-9][a-z0-9-]*)$/),
+      sprint: Sprint,
+      run: Id("NR").optional(),
+      rate: z.number().min(0).max(1).optional(),
+      picked: z.boolean().optional(),
+      forced: z.enum(["criteria"]).optional(),
+      review: Id("RV").optional(),
+      answer: z.enum(["keep", "fix"]).optional(),
+      feedback: Id("FB").optional(),
+      by: z.enum(["po", "dev", "script"]).optional(),
+      channel: z.enum(["chat", "terminal", "page"]).optional(),
+      who: z.string().min(1).optional(),
+      comment: z.string().min(1).optional(),
+    })
+    .refine((e) => (e.answer ? e.picked === undefined && !!e.review : e.picked !== undefined && e.rate !== undefined), { message: "표본은 뽑기(rate, picked)나 답(answer, review) 가운데 하나만 씁니다" }),
   /**
    * 서비스 완성 (조각 4). 완성 조건을 모두 채우고 열린 버그가 없는 스프린트의 회고(N44) 뒤 PO가 승인함.
    * 그 뒤 4dd run은 「서비스 완성」이라 답하고 돌지 않는다. PO가 제품 목표를 다시 말하면(4dd product) 다시 연다
@@ -425,9 +455,10 @@ const ID_FIELDS: Record<string, (e: LedgerEvent) => string | undefined> = {
   SP: (e) => (e.type === "sprint" && e.action === "start" ? e.id : undefined),
   FB: (e) => (e.type === "feedback" ? e.id : undefined),
   RP: (e) => (e.type === "replay" ? e.compare : undefined),
+  SM: (e) => (e.type === "sample" && e.picked !== undefined ? e.id : undefined),
 };
 
-/** 원장에서 이 종류의 다음 ID를 정한다 (RUN, NR, GR, HR, HU, RV, PK, SP, FB, RP). */
+/** 원장에서 이 종류의 다음 ID를 정한다 (RUN, NR, GR, HR, HU, RV, PK, SP, FB, RP, SM). */
 export function nextId(events: LedgerEvent[], prefix: keyof typeof ID_FIELDS): string {
   const pick = ID_FIELDS[prefix];
   let max = 0;

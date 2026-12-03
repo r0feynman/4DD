@@ -1956,7 +1956,32 @@ def page_slice5(ctx):
         f'<div class="less-row"><b>{chipify(ctx, r["표본 자리"])}</b><span class="before">{chipify(ctx, r["붙는 페이지"])} · {inline(r["카드에 보이는 것"])}</span><span class="arrow" aria-hidden="true">→</span><span class="after">{inline(r["고칠 점이면"])}</span></div>'
         for r in first_table(sd, "## 사람 표본")
     )
-    sample_cards = bullet_cards(ctx, ssec, "표본")
+    sample_cards = bullet_cards(ctx, ssec.split("\n### ", 1)[0], "표본")
+    # 6단계: 표본 카드 (그대로 · 고칠 점 두 길, 비율 사다리)
+    ksec = section(sd, "### 표본 카드 (6단계)") if "### 표본 카드 (6단계)" in sd else ""
+    card_flows = ""
+    for i, m in enumerate(re.finditer(r"```\n(.*?)```", ksec, flags=re.S)):
+        cells = []
+        for name in (x.strip() for x in m.group(1).strip().split("─▶")):
+            if cells:
+                cells.append('<span class="sep" aria-hidden="true">→</span>')
+            who = "c-human" if ("PO" in name or "개발자" in name) else ("g-key c-plain" if "버그로 분류" in name else "c-plain")
+            cells.append(f'<div class="step {who}"><b>{chipify(ctx, name)}</b></div>')
+        card_flows += f'<h3 class="sub">{"「그대로」" if i == 0 else "「고칠 점」"}</h3><div class="pipeline">{"".join(cells)}</div>'
+    rungs = [(100, "최대", "최근 10개에 고친 것이 셋 이상이면 두 배로"), (50, "처음", ""), (25, "", "고친 것이 없을 때마다 반으로"), (12.5, "", ""), (10, "최소", "더 내려가지 않음")]
+    ladder = (
+        '<div class="ladder">'
+        + "".join(f'<div class="rung{" start" if p == 50 else ""}"><b>{p:g}%</b><span class="bar"><i style="width:{p:g}%"></i></span><span class="note">{esc(" · ".join(x for x in (tag, note) if x))}</span></div>' for p, tag, note in rungs)
+        + "</div>"
+        if ksec else ""
+    )
+    card_cards = bullet_cards(ctx, ksec, "표본 카드") if ksec else ""
+    sample_card_html = (
+        '<h3 class="sub">표본 카드 (6단계)</h3>'
+        f'<p>{inline(next((p.strip() for p in ksec.split(chr(10) + chr(10)) if p.strip() and not p.lstrip().startswith(("```", "-"))), ""))}</p>'
+        f'{card_flows}<h3 class="sub">비율 사다리 (표본 자리마다 따로)</h3>{ladder}<div class="cards onto-cards">{card_cards}</div>'
+        if ksec else ""
+    )
     profiles = table_rows(ctx, sd, "## 프로필", ["프로필", "쓰는 노드", "언제", "고르는 법"], "c-tdd")
     profile_cards = bullet_cards(ctx, section(sd, "## 프로필"), "프로필")
     isec = section(sd, "## 채팅 밖의 입력 통로 (이슈)")
@@ -2039,6 +2064,7 @@ def page_slice5(ctx):
   <div class="pipeline">{sample_flow}</div>
   <div class="less">{sample_rows}</div>
   <div class="cards onto-cards">{sample_cards}</div>
+  {sample_card_html}
 </section>
 <section>
   <h2>프로필</h2>

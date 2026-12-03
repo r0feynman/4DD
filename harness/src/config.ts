@@ -57,6 +57,21 @@ const ConfigSchema = z.strictObject({
    */
   po: z.strictObject({ name: z.string().min(1) }).optional(),
   /**
+   * 개발자 한 사람 (조각 5 6단계). 있으면 스프린트 리뷰 페이지의 작업 완료 표본(코드가 보임)이 「개발자 칸」으로 따로 보이고,
+   * 버튼 답은 PO와 이 사람이 할 수 있다
+   */
+  dev: z.strictObject({ name: z.string().min(1) }).optional(),
+  /**
+   * 사람 표본 (조각 5 6단계). 사람이 정하는 기준값이라 잠긴 설정에 둔다. start: 처음 비율, min: 가장 낮은 비율.
+   * 표본 자리(N12 통과, N29 작업 완료)마다 최근 표본 10개에서 고친 것이 없으면 반으로, 고친 것이 20%를 넘으면 두 배로(최대 100%)
+   */
+  sample: z
+    .strictObject({
+      start: z.number().min(0).max(1).default(0.5),
+      min: z.number().min(0).max(1).default(0.1),
+    })
+    .optional(),
+  /**
    * 학습 승격 (조각 5). 사람이 정하는 기준값이라 잠긴 설정에 둔다. max_candidates: 회고 뒤 스프린트마다 시험할 후보 수,
    * max_usd: 그 시험의 표시 가격 상한 (Codex는 표시 가격이 없어 후보 수로만 막음), budget_lines·budget_chars: 노드마다 주의점 크기 예산 (4단계)
    */

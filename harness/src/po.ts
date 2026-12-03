@@ -27,7 +27,8 @@ import { commonByHuman } from "./common.ts";
 import { reopening } from "./feedback.ts";
 import { sprintTag } from "./route.ts";
 import { loadState, type State } from "./state.ts";
-import { parseTasks } from "./trace.ts";
+import { checkProject, parseTasks } from "./trace.ts";
+import { parseSampleButton, sampleAnswers, sampleDraws } from "./sample.ts";
 
 export const REVIEW_DIR = `${DIR}/review`;
 
@@ -711,4 +712,93 @@ export function recordFeedback(root: string, reviewId: string, quote: string, op
   loadState(root);
   if (by === "stakeholder") return `${id} 이해관계자의 말을 남겼습니다 (${review.sprint} 스프린트 리뷰). PO의 답을 받으면 함께 분류합니다`;
   return `${id} PO의 답을 남겼습니다 (${review.sprint} 스프린트 리뷰${fills.length ? `, 채움 ${fills.join(", ")}` : ""}). 고칠 점이 더 있으면 같은 명령으로 하나씩 남기고, 4dd run으로 피드백을 분류해 다음 스프린트로 이어 갑니다`;
+}
+
+// ---------------------------------------------------------------- 표본 카드의 답 (조각 5 6단계)
+
+export interface SampleAnswerOptions extends Speaker {
+  /** keep: 그대로 · fix: 고칠 점. 없으면 글이 「그대로」면 keep, 아니면 fix */
+  answer?: "keep" | "fix";
+}
+
+/**
+ * 표본 카드(N15 페이지의 N12 표본, N33 페이지의 작업 완료 표본)에 단 답을 남긴다. 「그대로」는 답만, 「고칠 점」은 하네스가 바로 버그 피드백으로 분류한다:
+ * 다음 스프린트에서 그 기능을 다시 열고(스토리는 스프린트 리뷰 분류 때 함께 적음), 스프린트 리뷰의 기다림은 풀지 않는다.
+ * 버튼 답은 설정의 PO만 (작업 완료 표본은 설정의 개발자도). 다른 사람의 글은 의견으로 남는다. 스프린트 리뷰의 피드백 분류가 끝나면 받지 않는다
+ */
+export function answerSample(root: string, reviewId: string, sampleId: string | null, quote: string, opts: SampleAnswerOptions = {}, env: NodeJS.ProcessEnv = process.env): string {
+  refuseInSession(env);
+  if (!quote.trim()) throw new PoError('표본의 답을 그대로 남깁니다 (--quote "그대로" 또는 고칠 점)');
+  const nodes = loadNodes();
+  const H = nodes.version;
+  const events = readEvents(root).events;
+  let answer = opts.answer;
+  let body = quote.trim();
+  const button = parseSampleButton(quote);
+  if (opts.channel === "page" || button) {
+    if (!button) throw new PoError(`표본 카드의 버튼 글은 「표본 SM… ${reviewId} · 그대로」나 「표본 SM… ${reviewId} · <고칠 점>」 꼴입니다: ${quote.slice(0, 60)}`);
+    if (button.review !== reviewId || (sampleId && button.sample !== sampleId)) throw new PoError(`버튼 글(${button.sample} · ${button.review})이 고른 표본과 페이지(${sampleId ?? "-"} · ${reviewId})와 다릅니다`);
+    sampleId = button.sample;
+    answer = button.answer;
+    body = button.body;
+  }
+  if (!sampleId) throw new PoError("어느 표본에 답하는지 --sample SM…로 적습니다");
+  if (!answer) answer = body === "그대로" ? "keep" : "fix";
+  const draw = sampleDraws(events).find((d) => d.id === sampleId);
+  if (!draw?.picked) throw new PoError(`뽑힌 표본 ${sampleId}가 없습니다`);
+  if (sampleAnswers(events).some((a) => a.id === sampleId)) throw new PoError(`${sampleId}에는 이미 답했습니다`);
+  const review = events.find((e): e is ReviewEvent => e.type === "review" && e.action === "built" && e.id === reviewId);
+  if (!review) throw new PoError(`검토 페이지 ${reviewId}가 없습니다`);
+  const page = nodes.nodes[draw.point]?.sample?.page;
+  if (review.node !== page || review.sprint !== draw.sprint) throw new PoError(`${sampleId}의 카드는 ${draw.sprint} 스프린트의 ${page} 페이지에 있습니다 (${reviewId}는 ${review.sprint ?? "-"}의 ${review.node})`);
+  const { state } = loadState(root);
+  const reviewed = events.some((e) => e.type === "node_end" && !!nodes.nodes[e.node]?.answer && e.sprint === draw.sprint && e.result === "pass");
+  if (state.sprint !== draw.sprint || reviewed) throw new PoError(`${draw.sprint} 스프린트 리뷰가 끝나 표본 ${sampleId}의 답을 받지 않습니다. 고칠 것은 4dd story로 받습니다`);
+  let by: "po" | "dev" | "script" = opts.by ?? "po";
+  if (opts.channel === "page") {
+    const config = loadConfig(root);
+    const dev = draw.point === "N29" && !!config.dev && !!opts.who?.trim() && sameName(opts.who, config.dev.name);
+    if (dev) {
+      if (commentUsed(events, opts.comment)) throw new PoError(`이미 옮긴 댓글입니다: ${opts.comment}`);
+      by = "dev";
+    } else if (!checkPageSpeaker(root, opts, events)) {
+      refuseAsOpinion(root, nodes, review.node, reviewId, quote, opts, { task: null, ...(review.sprint ? { sprint: review.sprint } : {}) });
+    }
+  }
+  const who = { channel: opts.channel ?? "chat", ...whoHash(opts.who), ...(opts.comment ? { comment: opts.comment } : {}) } as const;
+  const base = { type: "sample" as const, id: sampleId, point: draw.point, target: draw.target, sprint: draw.sprint, review: reviewId, by, ...who };
+  if (answer === "keep") {
+    appendEvent(root, H, { ...base, answer: "keep" });
+    const sha = commit(root, review.node, null, `${review.node}: 표본 ${sampleId} 그대로 (${draw.target}, ${reviewId})`, [`4DD-Review: ${reviewId}`, `4DD-Sample: ${sampleId}`]);
+    appendEvent(root, H, { type: "commit", sha, node: review.node, task: null });
+    return `${sampleId} 표본(${draw.target})에 「그대로」를 남겼습니다. 표본 비율은 사람이 고친 비율로 바뀝니다`;
+  }
+  // 고칠 점: 하네스가 바로 버그 피드백으로 분류한다 (다음 스프린트에서 그 기능을 다시 엶)
+  const task = draw.point === "N29" ? draw.target : null;
+  const feature = task ? featureOfTask(root, task) : draw.target;
+  if (!feature) throw new PoError(`${draw.target}의 기능을 찾지 못했습니다`);
+  const refs = task ? (checkProject(root).flatMap((t) => t.tasks).find((t) => t.id === task)?.reqs ?? []) : [];
+  const fb = nextId(events, "FB");
+  const hash = saveText(root, fb, body);
+  appendEvent(root, H, {
+    type: "feedback",
+    id: fb,
+    node: review.node,
+    sprint: draw.sprint,
+    review: reviewId,
+    by: by === "script" ? "script" : by,
+    ...whoHash(opts.who),
+    quote_hash: hash,
+    ...(task ? { on: task } : {}),
+    channel: who.channel,
+    ...(opts.comment ? { comment: opts.comment } : {}),
+    sample: sampleId,
+  });
+  const run = draw.run ?? events.filter((e): e is Extract<LedgerEvent, { type: "node_end" }> => e.type === "node_end").at(-1)?.id ?? "NR0";
+  appendEvent(root, H, { type: "classify", run, node: review.node, feedback: fb, kind: "bug", feature, ...(refs.length ? { refs } : {}), by: "harness", needs_human: false });
+  appendEvent(root, H, { ...base, answer: "fix", feedback: fb });
+  const sha = commit(root, review.node, null, `${review.node}: 표본 ${sampleId} 고칠 점 → 버그 ${fb} (${feature}, ${reviewId})`, [`4DD-Feedback: ${fb}`, `4DD-Review: ${reviewId}`, `4DD-Sample: ${sampleId}`]);
+  appendEvent(root, H, { type: "commit", sha, node: review.node, task: null });
+  loadState(root);
+  return `${fb} 표본 ${sampleId}의 고칠 점을 버그 피드백으로 남겼습니다 (${feature}${refs.length ? `, ${refs.join(", ")}` : ""}). 다음 스프린트에서 ${feature}를 다시 엽니다 (스토리는 스프린트 리뷰의 피드백 분류 때 함께 적습니다). 스프린트 리뷰의 답은 따로 받습니다`;
 }

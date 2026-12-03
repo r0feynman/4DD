@@ -27,6 +27,7 @@ import { pendingProposals, proposalWord, runPromotion } from "./promote.ts";
 import { readLearnings } from "./retro.ts";
 import { readProduct } from "./product.ts";
 import { recordReplayTask } from "./replay.ts";
+import { criteriaChanged, drawSample } from "./sample.ts";
 import { loadState, type State } from "./state.ts";
 import { localDay, progressDay, writeProgress, PROGRESS_FILE } from "./progress.ts";
 import { checkProject, type FeatureTrace, type Task } from "./trace.ts";
@@ -69,6 +70,7 @@ export function waitingMessage(s: State): string {
       '  4dd feedback --review <RV…> --quote "<PO의 말>" [--fill P3]          PO의 답 (「의견 없음」도 답). 고칠 점이 여럿이면 하나씩',
       '  4dd feedback --review <RV…> --by stakeholder --who <이름> --quote "<말>"   이해관계자의 말 (기다림을 풀지 않음)',
       '  버튼 글(「피드백 RV… · <글>」)과 카드 댓글은 --channel page --who <보낸 사람> --comment <댓글 ID>를 붙여 그대로 옮김 (설정의 PO가 아니면 이해관계자의 말)',
+      '  표본 카드(「표본 SM… RV… · 그대로 | <고칠 점>」)는 같은 4dd feedback으로 옮김 (채팅이면 --sample SM… --answer keep|fix). 표본 답은 스프린트 리뷰의 답이 아님',
     ].join("\n");
   }
   if (w?.reason === "review" && loadNodes().nodes[w.node]?.approve?.packet === "done") {
@@ -90,6 +92,7 @@ export function waitingMessage(s: State): string {
       '  4dd human approve --review <RV…> --quote "<PO의 말>"',
       '  4dd human reject --review <RV…> (--cause <원인> | --to <노드>) --quote "<PO의 말>"',
       '  버튼 글(「승인 RV… · 해시 8자」, 「고칠 점 RV… · <글>」)은 --channel page --who <보낸 사람> --comment <댓글 ID>를 붙여 그대로 옮김 (설정의 PO만 승인)',
+      '  표본 카드(「표본 SM… RV… · 그대로 | <고칠 점>」)는 4dd feedback --review <RV…> --channel page …로 옮김 (승인과 따로, 실행은 기다리지 않음)',
     ].join("\n");
   }
   if (w?.reason === "story") {
@@ -180,6 +183,12 @@ function completeTask(root: string, nodes: NodeSet, config: Config, task: string
     recordReplayTask(root, nodes, config, task);
   } catch {
     // 시험 세트에 쌓지 못해도 작업은 끝낸다 (다음 작업을 막지 않음)
+  }
+  // 사람 표본 (조각 5 6단계): 스프린트의 작업 완료를 비율로 뽑아 N33 스프린트 리뷰 페이지에 카드로 붙인다 (실행은 멈추지 않음)
+  const sprint = loadState(root).state.sprint;
+  if (sprint && getNode(nodes, "N29").sample) {
+    const after = readEvents(root).events;
+    drawSample(root, nodes.version, config, after, { point: "N29", target: task, sprint, run: runId, ...(criteriaChanged(after, task, featureOfTask(root, task)) ? { forced: "criteria" as const } : {}) });
   }
   commitNode(root, nodes, "N29", task, runId, "작업 완료 체크", config);
   return runId;
@@ -497,6 +506,11 @@ export function runLoop(opts: RunOptions): RunOutcome {
       const r = runHarnessDecision(root, nodes, config, nodeId, task, nodeFeature, adapter, state.session);
       ({ runId, passed, cause, summary } = r);
       stop = undefined;
+      // 사람 표본 (조각 5 6단계): 스프린트에서 준비 확인(N12)을 통과한 기능을 비율로 뽑아 N15 검토 페이지에 카드로 붙인다
+      if (passed && node.sample && !task && nodeFeature && state.sprint) {
+        const d = drawSample(root, H, config, readEvents(root).events, { point: nodeId, target: nodeFeature, sprint: state.sprint, run: runId });
+        if (d.picked) log(`${nodeId} ${nodeFeature} 표본으로 뽑혔습니다 (${d.id}, 비율 ${Math.round(d.rate! * 100)}%): ${node.sample.page} 페이지에 카드로 붙습니다`);
+      }
       log(`${nodeId} ${unit} ${passed ? "통과" : `실패${cause ? ` (${cause})` : ""}`}`);
       if (!passed && r.needsHuman && cause !== "env") return finish("wait_human", `${summary}\n${waitingMessage(loadState(root).state)}`);
     }

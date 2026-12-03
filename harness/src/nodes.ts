@@ -175,6 +175,10 @@ const NodeSchema = z.strictObject({
   otherwise: OtherwiseSchema.optional(),
   next: NodeId.optional(),
   budget: z.number().int().positive().optional(),
+  /**
+   * 사람 표본 자리 (조각 5 6단계: N12 통과, N29 작업 완료). 실행을 멈추지 않고, 정한 비율로 뽑은 것을 이미 있는 사람 페이지(page)에 카드로 붙인다
+   */
+  sample: z.strictObject({ page: NodeId }).optional(),
 });
 
 const DefaultsSchema = z.strictObject({
@@ -297,6 +301,11 @@ export function parseNodes(text: string, dir: string): NodeSet {
     if (n.gate?.already_met && !exists(n.gate.already_met)) problems.push(`${id}: already_met ${n.gate.already_met}는 정의되지 않은 노드입니다`);
     if (n.gate?.checks?.includes("retro_evidence") && !n.gate.sections?.length) problems.push(`${id}: retro_evidence 검사에는 볼 회고 칸(sections)이 있어야 합니다`);
     if (n.gate?.sections && !n.gate.checks?.includes("retro_evidence")) problems.push(`${id}: sections는 retro_evidence 검사에만 씁니다`);
+    if (n.sample) {
+      if (!exists(n.sample.page)) problems.push(`${id}: 표본 카드를 붙일 페이지 ${n.sample.page}는 정의되지 않은 노드입니다`);
+      else if (!nodes[n.sample.page].approve && !nodes[n.sample.page].answer) problems.push(`${id}: 표본 카드는 사람이 보는 페이지(승인이나 답을 받는 노드)에만 붙입니다 (${n.sample.page})`);
+      if (n.actor !== "harness") problems.push(`${id}: 표본 자리는 하네스가 하는 노드입니다 (사람 승인을 줄이는 자리)`);
+    }
 
     const seen = new Set<string>();
     for (const r of n.on_fail) {
