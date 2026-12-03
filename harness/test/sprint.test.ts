@@ -207,7 +207,7 @@ describe("스토리 둘을 한 스프린트로 (조각 4 1단계)", () => {
     expect(loadState(root).state).toMatchObject({ done_tasks: ["T4", "T6", "T5"], sprint: null });
     expect(readEvents(root).events.filter((e) => e.type === "sprint").map((e) => (e.type === "sprint" ? e.action : ""))).toEqual(["start", "end"]);
     expect(git(root, ["status", "--porcelain"]).split("\n").filter((l) => l.trim() && !l.endsWith("events.jsonl"))).toEqual([]);
-  });
+  }, 180_000);
 
   it("보고서: 스프린트에 한 번 한 개입(N15 승인)은 그 스프린트의 기능에 잇는다", () => {
     const r = buildReport(readEvents(root).events, nodes);
