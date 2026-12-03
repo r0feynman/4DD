@@ -49,14 +49,17 @@ const PRODUCT = `# 제품 목표
 `;
 
 /** 각본: N32 모두 검증됨, N33 의견, 회고는 노드가 맡은 칸. triage가 있으면 N44가 「거르기」 칸에 그 줄을 쓴다 */
-function scripted(triage: { lines: string[] }): Adapter & { nodes: string[] } {
+function scripted(triage: { lines: string[] }): Adapter & { nodes: string[]; sessions: (string | null)[] } {
   const seen: string[] = [];
+  const sessions: (string | null)[] = [];
   return {
     agent: "claude",
     nodes: seen,
+    sessions,
     runTurn(req: TurnRequest): TurnResult {
       const node = req.env.FOURDD_NODE;
       seen.push(node);
+      sessions.push(req.sessionId);
       if (req.sessionId === null) {
         const { events } = readEvents(req.root);
         appendEvent(req.root, H, { type: "hook_run", id: nextId(events, "HR"), hook: "claude.session_start", check: "session", run: req.env.FOURDD_NODE_RUN, result: "allowed" });
@@ -125,6 +128,10 @@ describe("회고 다시 하기 (조각 5 9단계, 4dd retro again)", () => {
     expect(r.reason, r.message).toBe("done");
     expect(ends()).toEqual(["N41:pass", "N42:pass", "N43:pass", "N44:pass", "N44:pass"]);
     expect(agent.nodes.filter((n) => n === "N44")).toHaveLength(2);
+    // 다시 한 N44는 앞의 회고 세션을 이어 쓰지 않고 새 세션으로 시작한다 (다른 도구가 연 세션일 수 있음)
+    const n44 = agent.nodes.flatMap((n, i) => (n === "N44" ? [agent.sessions[i]] : []));
+    expect(n44[0]).not.toBeNull();
+    expect(n44[1]).toBeNull();
     const sprints = readEvents(root).events.filter((e) => e.type === "sprint");
     expect(sprints.map((e) => (e.type === "sprint" ? e.action : ""))).toEqual(["start", "end", "retro", "end"]);
     expect(loadState(root).state.sprint).toBeNull();

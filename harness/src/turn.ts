@@ -40,9 +40,14 @@ export function pickSession(events: LedgerEvent[], nodes: NodeSet, node: NodeDef
     const hit = events.slice(since + 1).filter((e): e is Extract<LedgerEvent, { type: "node_end" }> => e.type === "node_end" && e.node === node.id && !!e.session).at(-1);
     return hit?.session ?? null;
   }
+  // 회고를 다시 하면(4dd retro again, 조각 5 9단계) 그 앞의 세션은 이어 쓰지 않는다. 다른 도구로 연 세션이거나 오래되어
+  // 이어 쓸 수 없다(9단계 실제 실행: Codex가 연 회고 세션을 Claude가 이어 쓰려다 실패). 다시 연 뒤 새 세션으로 시작한다
+  const reopen = task === null && sprint ? events.findLastIndex((e) => e.type === "sprint" && e.action === "retro" && e.id === sprint) : -1;
+  const before = new Set(reopen >= 0 ? events.slice(0, reopen).flatMap((e) => (e.type === "node_end" && e.session ? [e.session] : [])) : []);
   // stage: 같은 스테이지의 작업 세션 노드끼리 · design: 디자인 노드(N00F·N03W·N03F)끼리 (조각 3: 스테이지 세션과 따로)
   const hit = events
-    .filter((e): e is Extract<LedgerEvent, { type: "node_end" }> => e.type === "node_end" && !!e.session)
+    .slice(reopen + 1)
+    .filter((e): e is Extract<LedgerEvent, { type: "node_end" }> => e.type === "node_end" && !!e.session && !before.has(e.session))
     .filter((e) => e.task === task && (task !== null || (sprint ? e.sprint === sprint : !e.sprint && e.feature === feature)))
     .filter((e) => {
       const n = nodes.nodes[e.node];
