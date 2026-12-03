@@ -1,11 +1,11 @@
 // 시험 세트 (조각 4 8단계): N29가 끝낸 작업을 쌓고, 4dd replay가 하네스 두 버전으로 같은 작업을 다시 돌려 비교한다.
 // 두 버전은 실제 하네스 코드를 복사한 폴더다. 「일부러 나쁘게 만든 버전」은 N24가 지난 관문 결과를 읽지 않게 nodes.yaml을 바꾼 것이다.
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parse } from "yaml";
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Adapter, TurnRequest, TurnResult } from "../src/adapters.ts";
 import { git } from "../src/git.ts";
 import { initProject } from "../src/init.ts";
@@ -79,8 +79,19 @@ const linkModules = (root: string) => symlinkSync(harnessModules, join(root, "no
 
 let source = "";
 
+// 시험이 만든 임시 폴더는 시험이 끝나면 지운다 (npm test마다 /tmp에 쌓이지 않게)
+const temps: string[] = [];
+const tempDir = (prefix: string) => {
+  const d = mkdtempSync(join(tmpdir(), prefix));
+  temps.push(d);
+  return d;
+};
+afterAll(() => {
+  for (const d of temps) rmSync(d, { recursive: true, force: true });
+});
+
 beforeAll(() => {
-  source = join(mkdtempSync(join(tmpdir(), "4dd-replay-src-")), "proj");
+  source = join(tempDir("4dd-replay-src-"), "proj");
   initProject(source, { install: false });
   linkModules(source);
   const r = runLoop({ root: source, adapter: scriptedAgent() });
@@ -148,7 +159,7 @@ describe("세트 고르기", () => {
 
 describe("4dd replay", () => {
   it("지금 버전과 일부러 나쁘게 만든 버전을 작은 세트로 돌리면 비교표에 차이가 보이고 나빠짐(1)으로 끝난다", async () => {
-    const tmp = mkdtempSync(join(tmpdir(), "4dd-replay-ver-"));
+    const tmp = tempDir("4dd-replay-ver-");
     const good: HarnessVersion = { rev: "good", sha: "1111111111111111111111111111111111111111", dir: copyHarness(join(tmp, "good"), false) };
     const bad: HarnessVersion = { rev: "bad", sha: "2222222222222222222222222222222222222222", dir: copyHarness(join(tmp, "bad"), true) };
     // 그 버전의 실제 지휘 루프를 불러 각본 에이전트로 돌린다 (작업 하나만, 4dd run --max-tasks 1과 같음)
@@ -188,7 +199,7 @@ describe("4dd replay", () => {
 
   it("하네스 커밋을 꺼내 그 버전의 4dd run을 프로세스로 돌린다 (같은 커밋 둘이면 흔들림 재기)", () => {
     // 하네스 저장소 흉내: harness/ 아래 package.json(지금과 같은 의존 패키지)과 4dd run 대역
-    const repo = mkdtempSync(join(tmpdir(), "4dd-replay-repo-"));
+    const repo = tempDir("4dd-replay-repo-");
     put(repo, "harness/package.json", readFileSync(join(HARNESS, "package.json"), "utf8"));
     put(
       repo,
@@ -209,7 +220,7 @@ describe("4dd replay", () => {
     git(repo, ["init", "-q", "-b", "main"]);
     git(repo, ["add", "-A"]);
     git(repo, ["commit", "-q", "-m", "fake harness"]);
-    const dest = mkdtempSync(join(tmpdir(), "4dd-replay-out-"));
+    const dest = tempDir("4dd-replay-out-");
     const v = materializeVersion("main", dest, { top: repo, sub: "harness" });
     expect(v.sha).toMatch(/^[0-9a-f]{40}$/);
     expect(existsSync(join(v.dir, "src", "cli.ts"))).toBe(true);
