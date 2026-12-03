@@ -30,7 +30,7 @@ import { featureOfTask, STORY_TYPES, type StoryType } from "./plan.ts";
 import { bootedSerial, DeviceError, deviceDown, deviceSettings, deviceUp } from "./device.ts";
 import { figmaAccess, figmaCheck, figmaSetupHint } from "./figma.ts";
 import { checkRange, checkStaged, VersionError } from "./version.ts";
-import { renderLearningReport } from "./learn.ts";
+import { describeLearnings, renderLearningFlow, renderLearningReport } from "./learn.ts";
 
 const USAGE = `사용법: 4dd <명령>
 
@@ -47,6 +47,7 @@ const USAGE = `사용법: 4dd <명령>
   sprint [--root 폴더]                         지금 스프린트, 묶인 기능, 스테이지, 완성 조건 진행도 (조각 4)
   replay --set small|large --base <하네스 커밋> --candidate <하네스 커밋> [--agent claude|codex] [--tasks T3,T5] [--timeout-min 120] [--reuse-base] [--keep] [--root 폴더]   시험 세트: 쌓인 작업을 시작 커밋으로 꺼내 하네스 두 버전으로 Stage 2를 사람 없이 돌리고 비교표를 남김 (.4dd/replay/runs/). 같은 커밋 둘이면 흔들림 재기 (0 · 1 나빠짐 · 2 환경, 조각 4)
   replay list [--root 폴더]                    쌓인 작업(.4dd/replay/), 다시 돌릴 수 있는지, 작은 세트
+  learn list [--root 폴더]                     학습 항목: 상태(후보·시험 중·승격·퇴역), 거르기, 노드와 줄, 시험 결과 (조각 5)
   progress [--root 폴더]                       N2D: 원장만으로 진행 요약을 만듦 (.4dd/progress.md). 4dd run도 멈출 때마다 만든다. 맨 위 두세 줄을 창구가 PO에게 전함 (조각 4)
   init <폴더> [--from <원본>] [--no-install]   시험 프로젝트를 새 git 저장소로 만들고 훅과 기준 해시를 건다
   setup codex [--codex-home 폴더]               Codex 사용자 설정(~/.codex/hooks.json)에 4DD 훅을 한 번 넣는다
@@ -468,7 +469,7 @@ function main(argv: string[]): number {
       const { opt } = parseArgs(rest);
       const root = resolve(str(opt.root) ?? ".");
       const nodes = loadNodes();
-      const r = writeReport(root, nodes, (events) => [renderSprintReport(root, events, nodes), renderReplayReport(events), renderLearningReport(events, nodes)].filter(Boolean).join("\n"));
+      const r = writeReport(root, nodes, (events) => [renderSprintReport(root, events, nodes), renderReplayReport(events), renderLearningReport(events, nodes), renderLearningFlow(root)].filter(Boolean).join("\n"));
       const sprint = str(opt.sprint);
       if (sprint) {
         // 조각 4: 그 스프린트의 회고 패킷 (하네스가 원장으로 만듦, 회고 노드가 시작하기 전까지의 기록)
@@ -600,6 +601,11 @@ function main(argv: string[]): number {
       const { pos, opt } = parseArgs(rest);
       const n = nextIds(resolve(str(opt.root) ?? pos[0] ?? "."));
       out(opt.json ? JSON.stringify(n) : `다음 ID: R${n.R} · S${n.S} · T${n.T}`);
+      return 0;
+    }
+    if (cmd === "learn" && rest[0] === "list") {
+      const { opt } = parseArgs(rest.slice(1));
+      out(describeLearnings(resolve(str(opt.root) ?? ".")));
       return 0;
     }
     if (cmd === "check") return check(rest[0], rest.slice(1));

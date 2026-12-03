@@ -30,6 +30,8 @@ export const RETRO_SECTIONS = ["잘된 점", "아쉬운 점", "스펙과 화면 
 export const IMPROVEMENTS = "개선 항목";
 /** 학습 항목이 바꾸는 것의 종류 (설계 ⑥) */
 export const LEARNING_KINDS = ["instruction", "skill", "gate", "hook", "node"] as const;
+/** 지시문 개선 항목의 꼴: 「N24 지시문: <한 줄>」 (조각 5) */
+export const INSTRUCTION_CHANGE = /^(N\d[\dD][FW]?)\s*지시문\s*[:：]\s*(.+)$/;
 /** 근거로 쓰는 원장 ID: 노드 실행, 관문 실행, 훅 실행, 사람 개입, 피드백, 검토 페이지, 패킷 */
 const EVIDENCE = /\b(?:NR|GR|HR|HU|FB|RV|PK)\d+\b/g;
 
@@ -333,6 +335,65 @@ export interface Learning {
   verified_at: string;
   /** 어느 스프린트의 회고(N44)가 더했나 (조각 4) */
   sprint?: string;
+  // ---- 조각 5 (학습 승격). 하네스만 쓴다
+  /** 거르기 (N44): rule 규칙 · spec 스펙에 둘 것 · once 한 번뿐 */
+  triage?: "rule" | "spec" | "once";
+  /** 거른 까닭 (회고 세션이 쓴 글) */
+  triage_why?: string;
+  /** 어느 스프린트의 N44가 걸렀나 */
+  triage_sprint?: string;
+  /** 그 노드에 같은 뜻의 주의점이 이미 있어 하네스 변경으로 올림 */
+  escalate?: boolean;
+  /** 주의점을 넣을 노드와 그대로 넣을 한 줄 (규칙인 지시문 후보) */
+  node?: string;
+  line?: string;
+  /** 시험 결과 (3단계) */
+  trial?: { compare: string; verdict: string; noise?: string; sprint?: string; usd?: number };
+  /** 승인 (4단계): L1이나 사람, 검토 ID */
+  approved?: { by: "L1" | "human"; review?: string; at?: string };
+  /** 퇴역 까닭 */
+  retired?: { reason: string; why?: string; sprint?: string };
+  /** 승격할 때 그 노드 지시문의 해시 (4단계: 지시문이 바뀌면 넣지 않음) */
+  instruction_hash?: string;
+}
+
+// ---- 조각 5: 거를 후보와 승격된 주의점 (회고 패킷이 보임, learn.ts가 씀)
+
+/** 아직 거르지 않은 후보: 회고(N44)가 거를 차례 */
+export function pendingCandidates(list: Learning[]): Learning[] {
+  return list.filter((l) => l.status === "candidate" && !l.triage);
+}
+
+/** 후보가 어디서 왔나 (회고 패킷에 보임) */
+export function candidateSource(l: Learning): string {
+  if (l.sprint) return `${l.sprint} 회고의 개선 항목`;
+  if (l.evidence.some((x) => /^RV\d+$/.test(x))) return "PO가 검토 페이지에서 되돌린 말";
+  return "횟수 초과 때 사람이 준 힌트";
+}
+
+/** 지금 승격된 주의점 (노드마다, 프로젝트 층) */
+export function promotedNotes(list: Learning[]): Learning[] {
+  return list.filter((l) => l.status === "promoted" && l.node && l.line);
+}
+
+/** 회고 패킷의 학습 칸 (조각 5): 거를 후보와 지금 승격된 주의점 */
+export function retroLearningSection(root: string): string[] {
+  const list = readLearnings(root);
+  const pending = pendingCandidates(list);
+  const L = ["", "## 거를 학습 후보 (N44가 「## 거르기」에 하나씩)"];
+  if (!pending.length) L.push("- 없음 (거르기 칸에 「- 없음」)");
+  for (const l of pending) L.push(`- ${l.id} [${l.kind}] 「${l.change.replace(/\s+/g, " ").slice(0, 200)}」 · 근거: ${l.evidence.join(", ") || "-"} · 출처: ${candidateSource(l)}`);
+  const promoted = promotedNotes(list);
+  L.push("", "## 지금 승격된 주의점 (같은 뜻의 후보는 「올림」)");
+  if (!promoted.length) L.push("- 없음");
+  for (const l of promoted) L.push(`- ${l.node} · ${l.id}: ${l.line}`);
+  return L;
+}
+
+/** 학습 항목 파일을 쓴다 (하네스만) */
+export function writeLearnings(root: string, list: Learning[]): void {
+  mkdirSync(dirname(join(root, LEARNINGS)), { recursive: true });
+  writeFileSync(join(root, LEARNINGS), stringify(list));
 }
 
 export function readLearnings(root: string): Learning[] {
@@ -380,10 +441,7 @@ export function appendLearnings(root: string, harness: string, sprint: string, i
     list.push({ id, scope: "project", kind: i.kind, change: i.change, evidence: i.evidence, metric: i.metric, status: "candidate", harness, verified_at: day, sprint });
     added.push(id);
   }
-  if (added.length) {
-    mkdirSync(dirname(join(root, LEARNINGS)), { recursive: true });
-    writeFileSync(join(root, LEARNINGS), stringify(list));
-  }
+  if (added.length) writeLearnings(root, list);
   return added;
 }
 
@@ -464,6 +522,7 @@ export function checkLearnings(root: string, sprint: string | null, events: Ledg
     if (!(LEARNING_KINDS as readonly string[]).includes(i.kind)) problems.push(`${where}: 종류는 ${LEARNING_KINDS.join(", ")} 가운데 하나입니다 (${i.kind})`);
     if (i.change.length > 200) problems.push(`${where}: 바꾸는 것은 하나만 짧게 씁니다 (200자 넘음)`);
     if (!(METRIC_NAMES as readonly string[]).includes(i.metric)) problems.push(`${where}: 잴 지표 ${i.metric}는 회고 패킷의 「잴 수 있는 지표」에 없습니다`);
+    if (i.kind === "instruction" && !INSTRUCTION_CHANGE.test(i.change)) problems.push(`${where}: [instruction]은 「<노드> 지시문: <다음 스프린트부터 그 지시문 뒤에 그대로 넣을 한 줄>」 꼴로 씁니다 (조각 5: 규칙으로 시험함)`);
     if (!i.evidence.length) problems.push(`${where}: 근거 ID가 없습니다`);
     const missing = i.evidence.filter((x) => !ids.has(x));
     if (missing.length) problems.push(`${where}: 근거 ${missing.join(", ")}가 원장에 없습니다`);
@@ -615,6 +674,9 @@ export function buildRetroPacket(root: string, events: LedgerEvent[], nodes: Nod
     const before = prev ? metricValue(prev, c.metric) : null;
     L.push(`- ${c.id} 「${c.change}」 · \`${c.metric}\`: ${prevId} ${fmt(before)} → ${sprint} ${fmt(now)} (아직 후보: 개발 세션은 이 항목을 읽지 않았습니다)`);
   }
+
+  // 조각 5: N44가 거를 후보와 지금 승격된 주의점
+  L.push(...retroLearningSection(root));
 
   L.push("", "## 개선 항목에 쓸 수 있는 지표 이름", METRIC_NAMES.map((x) => `\`${x}\``).join(", "));
   return L.join("\n") + "\n";

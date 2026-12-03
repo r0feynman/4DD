@@ -67,12 +67,12 @@
 
 ### 조각 5 ([명세](../docs/harness-slice5.md))
 
-명세 승인 (2026-12-03). 1단계까지 마쳤습니다.
+명세 승인 (2026-12-03). 2단계까지 마쳤습니다.
 
 | 단계 | 내용 | 상태 |
 |---|---|---|
 | 1 | 하네스 버전 관리, 원장 `learning` 이벤트, 보고서의 하네스 버전별·규칙 전후, `test_wrong` | 끝 (`4dd check version --staged`(pre-commit)·`--range`(CI), 버전 0.3.0, N24가 남긴 `test_wrong`을 확인 리뷰 세션(`N24.review.md`)이 맞다고 하면 N23으로) |
-| 2 | N44 후보 거르기 | 계획 |
+| 2 | N44 후보 거르기 | 끝 (회고 패킷의 「거를 학습 후보」, `## 거르기` 칸과 관문 `triage_complete`, 규칙인 지시문 후보는 시험 중·하네스 변경·퇴역, `[instruction]` 개선 항목은 「<노드> 지시문: <한 줄>」, `4dd learn list`, 버전 0.4.0) |
 | 3 | 후보 시험과 `4dd learn trial` | 계획 |
 | 4 | 승격과 적용 | 계획 |
 | 5 | 공통 층 | 계획 |
@@ -131,7 +131,7 @@ src/feedback.ts             스프린트 리뷰 피드백: 분류 형식과 관�
 src/replay.ts               시험 세트: 쌓기(N29), 세트 고르기, 하네스 버전·프로젝트 꺼내기, 다시 돌리기, 흔들림과 비교 (4dd replay, 조각 4)
 src/retro.ts                회고: 스프린트의 기록과 지표, 회고 패킷, 회고·개선 항목 관문, 학습 후보, 서비스 완성까지 남은 것 (N41~N44, 조각 4)
 src/version.ts              하네스 버전 검사: 하네스 파일이 바뀌면 nodes.yaml의 version이 올랐나 (4dd check version, 조각 5)
-src/learn.ts                학습 승격: 하네스 버전별 지표와 규칙 전후 (조각 5)
+src/learn.ts                학습 승격: 하네스 버전별 지표와 규칙 전후, N44 거르기와 학습 항목 적기, 4dd learn list (조각 5)
 nodes/nodes.yaml            노드 정의의 원본 (Stage 2)
 nodes/instructions/         작업 세션과 리뷰 세션이 받는 노드 지시문
 skills/4dd-po/              PO 창구 스킬 원본 (4dd init이 프로젝트의 .claude/skills/로 넣음)
@@ -162,6 +162,7 @@ node src/cli.ts setup codex                                              # 한 �
 node src/cli.ts run --agent claude --max-tasks 1 --root <프로젝트 폴더>   # 지휘 루프 (실제 에이전트, 사용량이 듦)
 node src/cli.ts human hint "<힌트>" --root <프로젝트 폴더>                 # 사람을 기다릴 때
 node src/cli.ts replay list --root <프로젝트 폴더>                         # 쌓인 시험 세트와 작은 세트
+node src/cli.ts learn list --root <프로젝트 폴더>                          # 학습 항목: 후보·시험 중·승격·퇴역, 거르기
 node src/cli.ts replay --set small --base <커밋> --candidate <커밋> --root <프로젝트 폴더>   # 하네스 두 버전 비교 (실제 에이전트, 사용량이 듦. 같은 커밋 둘이면 흔들림 재기)
 ```
 

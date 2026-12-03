@@ -63,6 +63,8 @@ export const GATE_CHECKS = [
   "feedback_classified", "bug_scenario",
   // 조각 4 (Stage 4 회고: 줄마다 근거 ID가 원장에 있나 · 개선 항목이 후보로만 더해지고 이미 있는 학습 항목을 고치지 않았나)
   "retro_evidence", "learnings_append_only",
+  // 조각 5 (N44 거르기: 거를 후보마다 규칙·스펙에 둘 것·한 번뿐과 까닭, 규칙인 지시문 후보는 노드와 한 줄)
+  "triage_complete",
 ] as const;
 /** 검토 페이지에 넣을 수 있는 것 (조각 2) */
 export const REVIEW_ITEMS = ["story", "spec", "scenarios", "sprint", "design", "tasks", "review_results", "states", "frames", "design_system", "product", "retro"] as const;

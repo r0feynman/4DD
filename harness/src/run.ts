@@ -20,7 +20,8 @@ import { DeviceError, deviceDown, deviceSettings, deviceUp } from "./device.ts";
 import { decideNext, firstReviewNode, productTurn, sprintPlanning, sprintTag } from "./route.ts";
 import { demoLivePlatforms, runDemoNode, runFeedbackNode, runSideNode, runVerifyNode, type Stage3Outcome } from "./stage3.ts";
 import { poAnswered } from "./feedback.ts";
-import { appendLearnings, completionLeft, IMPROVEMENTS, parseImprovements, readRetro, writeRetroPacket } from "./retro.ts";
+import { completionLeft, writeRetroPacket } from "./retro.ts";
+import { applyRetroLearnings } from "./learn.ts";
 import { readProduct } from "./product.ts";
 import { recordReplayTask } from "./replay.ts";
 import { loadState, type State } from "./state.ts";
@@ -485,9 +486,11 @@ export function runLoop(opts: RunOptions): RunOutcome {
       return finish("wait_human", `${summary}\n${waitingMessage(loadState(root).state)}`);
     }
     if (passed && !task && state.sprint && node.gate?.checks?.includes("learnings_append_only")) {
-      // N44 (조각 4): 관문을 통과한 개선 항목을 학습 후보로만 더한다 (세션은 .4dd/를 쓰지 못함). 노드 커밋에 함께 들어간다
-      const added = appendLearnings(root, H, state.sprint, parseImprovements(readRetro(root, state.sprint)?.get(IMPROVEMENTS)).items);
-      if (added.length) log(`${nodeId} 개선 항목을 학습 후보로 더했습니다: ${added.join(", ")} (.4dd/learnings.yaml)`);
+      // N44 (조각 4·5): 거르기를 학습 항목에 적고, 관문을 통과한 개선 항목을 후보로 더해 규칙으로 받는다 (세션은 .4dd/를 쓰지 못함).
+      // 규칙인 지시문 후보는 시험 중이 된다. 노드 커밋에 함께 들어간다
+      const l = applyRetroLearnings(root, H, state.sprint, nodes);
+      if (l.added.length) log(`${nodeId} 개선 항목을 학습 후보로 더했습니다: ${l.added.join(", ")} (.4dd/learnings.yaml)`);
+      if (l.trial.length || l.retired.length || l.harness.length) log(`${nodeId} 거르기: 시험 중 ${l.trial.join(", ") || "-"} · 하네스 변경 ${l.harness.join(", ") || "-"} · 퇴역 ${l.retired.join(", ") || "-"}`);
     }
     if (passed) {
       // 커밋이 막히면(pre-commit이 잠금 위반을 찾음) 하네스가 모르는 변경이 섞인 것이다. 멈추고 사람에게 알린다.

@@ -21,6 +21,7 @@ import { checkProductLinks, checkProductSections } from "./product.ts";
 import { checkDemo, checkVerify } from "./sprintreview.ts";
 import { checkFeedback, reopening, requirementsAt, scenariosAt } from "./feedback.ts";
 import { checkLearnings, checkRetro } from "./retro.ts";
+import { checkTriage } from "./learn.ts";
 import { conditionLinks } from "./product.ts";
 
 export const GATE_DIR = `${DIR}/gates`;
@@ -384,6 +385,8 @@ function planCheck(name: GateCheck, ctx: GateContext, events: LedgerEvent[]): Ga
   // 조각 4: 회고 (N41~N44). 노드가 맡은 칸과 줄마다 근거 ID · 개선 항목은 후보의 꼴로, 학습 항목 파일은 그대로
   if (name === "retro_evidence") return { name, ...checkRetro(root, loadState(root).state.sprint, getNode(ctx.nodes, ctx.nodeId).gate?.sections ?? [], events) };
   if (name === "learnings_append_only") return { name, ...checkLearnings(root, loadState(root).state.sprint, events) };
+  // 조각 5: N44의 거르기
+  if (name === "triage_complete") return { name, ...checkTriage(root, loadState(root).state.sprint, ctx.nodes) };
   const f = ctx.feature;
   if (!f) return { name, ok: false, detail: `${name}: 어느 기능인지 모릅니다 (하네스 오류)` };
   const traceErrors = (mode: TraceMode) =>

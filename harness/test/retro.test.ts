@@ -133,9 +133,12 @@ describe("회고와 서비스 완성 (조각 4 6단계)", () => {
     const packet = readFileSync(join(root, ".4dd/sprint/SP1/retro-packet.md"), "utf8");
     expect(packet).not.toMatch(/N41 /);
     expect(packet).toContain("- 첫 스프린트라 지난 후보가 없습니다");
-    // 개선 항목은 하네스가 후보로만 더함
+    // 개선 항목은 하네스가 후보로 더하고, 회고가 규칙으로 쓴 지시문 줄이라 시험 중으로 받는다 (조각 5 2단계)
     const learnings = parse(readFileSync(join(root, ".4dd/learnings.yaml"), "utf8"));
-    expect(learnings).toEqual([expect.objectContaining({ id: "L1", scope: "project", kind: "instruction", metric: "first_pass_rate", status: "candidate", sprint: "SP1", change: "N32 지시문: 시연 결과를 요구사항마다 먼저 표로 정리한다" })]);
+    expect(learnings).toEqual([
+      expect.objectContaining({ id: "L1", scope: "project", kind: "instruction", metric: "first_pass_rate", status: "trial", triage: "rule", node: "N32", line: "시연 결과를 요구사항마다 먼저 표로 정리한다", sprint: "SP1", change: "N32 지시문: 시연 결과를 요구사항마다 먼저 표로 정리한다" }),
+    ]);
+    expect(readEvents(root).events.some((e) => e.type === "learning" && e.id === "L1" && e.action === "triage" && e.verdict === "rule" && e.node === "N32")).toBe(true);
     expect(lines).toContain("N44 개선 항목을 학습 후보로 더했습니다: L1 (.4dd/learnings.yaml)");
     // 개발 세션은 학습 후보를 읽지 않는다
     expect(agent.calls.some((c) => c.prompt.includes("시연 결과를 요구사항마다 먼저 표로 정리한다") && !/^N4/.test(c.node))).toBe(false);
