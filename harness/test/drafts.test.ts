@@ -413,6 +413,21 @@ describe("하네스를 고친 뒤 다시 돌 때", () => {
   });
 });
 
+describe("리뷰에서 걸린 시안", () => {
+  it("관문을 지나도 리뷰의 P0·P1로 걸린 시안은 다시 그린다 (다시 보기만 하지 않음)", () => {
+    const root = join(mkdtempSync(join(tmpdir(), "4dd-drafts-reviewfail-")), "proj");
+    initProject(root, { from: fixtureDir("login-app"), install: false });
+    tellProduct(root, "회원 가입하고 로그인하는 앱을 만들고 싶어요", SCRIPT, ENV);
+    const a = agent({ review: (n) => (n === 1 ? { pass: false, findings: [{ severity: "P1", draft: "B", why: "레퍼런스 일러스트를 그대로 옮김" }], pick: "A", pick_why: "맞음", resemblance: [] } : { pass: true, findings: [], pick: "A", pick_why: "맞음", resemblance: [] }) });
+    const r = runLoop({ root, adapter: a });
+    expect(r.reason, r.message).toBe("wait_human");
+    const ends = readEvents(root).events.filter((e) => e.type === "node_end" && e.node === "N00F").map((e) => (e.type === "node_end" ? `${e.part}:${e.result}` : ""));
+    expect(ends).toEqual(["research:pass", "drafts:fail", "drafts:pass"]);
+    const n00f = a.calls.filter((c) => c.env.FOURDD_NODE === "N00F").map((c) => (c.web ? "web" : c.readOnly ? "review" : c.figma ? `draw:${/이번 차례: 시안 ([A-C])/.exec(c.prompt)?.[1] ?? "?"}` : "?"));
+    expect(n00f).toEqual(["web", "draw:A", "draw:B", "draw:C", "review", "draw:B", "review"]);
+  });
+});
+
 describe("시안 관문", () => {
   let root = "";
   const put = (rel: string, data: string | Buffer) => {

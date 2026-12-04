@@ -786,8 +786,10 @@ export function runDraftPart(o: { root: string; config: Config; nodes: NodeSet; 
     if (turn.ok && !hookAlive(root, runId)) stop = `훅이 돌지 않았습니다 (${adapter.agent} 세션 시작 기록 없음)`;
   } else {
     const all = plan.kind === "refine" ? [plan.from!.split("/")[1]] : [...DRAFT_LETTERS];
-    // 지난 관문에 걸린 시안을 지금 하네스로 다시 봐서, 이제 지나는 시안은 다시 그리지 않는다 (하네스를 고친 뒤 다시 돌 때)
-    const recheck = last.bad.length && all.every((x) => draftIds(root, round).includes(x)) ? checkDrafts(root, round, all, researchRoundOf(plan)) : null;
+    // 지난 관문에 걸린 시안을 지금 하네스로 다시 봐서, 이제 지나는 시안은 다시 그리지 않는다 (하네스를 고친 뒤 다시 돌 때).
+    // 리뷰에서 걸린 시안(P0·P1)은 관문을 지나도 다시 그린다 (r4 실행에서 찾음: 다시 보기만 해 횟수 제한에 닿음)
+    const reviewFailed = /^시안 리뷰 실패/m.test(last.text);
+    const recheck = last.bad.length && !reviewFailed && all.every((x) => draftIds(root, round).includes(x)) ? checkDrafts(root, round, all, researchRoundOf(plan)) : null;
     const ids = !last.bad.length ? all : recheck?.ok ? [] : recheck?.bad.length ? recheck.bad : last.bad;
     if (recheck) notes.push(recheck.ok ? `지난 관문의 시안 ${last.bad.join(", ")}이 지금 하네스로는 지나 다시 그리지 않음` : `다시 그릴 시안: ${ids.join(", ") || "없음"}`);
     const ctx = draftsContext(root, nodes, plan, ids.length ? ids : all, last.text);
