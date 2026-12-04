@@ -31,5 +31,5 @@ jobs:
       - name: 시험 프로젝트 추적 검사
         run: node src/cli.ts check trace fixtures/login-backend
       - name: 하네스 버전 검사
-        # 하네스 파일(nodes/, src/, skills/, learnings.yaml)을 바꾼 커밋마다 nodes.yaml의 version을 올렸는지 (조각 5)
+        # 하네스 파일(nodes/, src/, skills/, learnings.yaml, design/)을 바꾼 커밋마다 nodes.yaml의 version을 올렸는지 (조각 5)
         run: node src/cli.ts check version --range "${{ github.event.pull_request.base.sha || github.event.before }}..${{ github.event.pull_request.head.sha || github.sha }}"

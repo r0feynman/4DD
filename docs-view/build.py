@@ -2380,13 +2380,22 @@ def page_slice6(ctx):
     cost_cards = "".join(
         f'<div class="card top c-plain"><span class="k">{esc(r["항목"])} · {esc(r["상한"])}</span><span class="d">{chipify(ctx, r["어림"])}</span></div>' for r in first_table(sd, "## 비용 상한")
     )
+    done_steps = steps_done(sd)
+    next_step = next((r["단계"] for r in steps if r["단계"] not in done_steps), None)
+
+    def step_tag(n):
+        if n in done_steps:
+            return '<span class="st st-done">끝</span>'
+        return '<span class="st st-spec">다음</span>' if n == next_step else ""
+
     step_html = '<div class="lsteps">' + "".join(
-        f'<div class="lstep {"c-tdd" if int(r["단계"]) <= 5 else "c-plain"}"><span class="n">{esc(r["단계"])}단계{" · MVP" if int(r["단계"]) <= 5 else ""}</span><span class="do">{chipify(ctx, r["만드는 것"])}</span><span class="when">확인 · {chipify(ctx, r["확인"])}</span></div>'
+        f'<div class="lstep {"c-tdd" if int(r["단계"]) <= 5 else "c-plain"}"><span class="n">{esc(r["단계"])}단계{" · MVP" if int(r["단계"]) <= 5 else ""}</span>{step_tag(r["단계"])}<span class="do">{chipify(ctx, r["만드는 것"])}</span><span class="when">확인 · {chipify(ctx, r["확인"])}</span></div>'
         for r in steps
     ) + "</div>"
+    step_dots = "".join("●" if r["단계"] in done_steps else "○" for r in steps)
     crit_html = "".join(f'<div class="card top c-plain"><span class="k">○ 완료 기준 {i}</span><span class="d">{chipify(ctx, c)}</span></div>' for i, c in enumerate(crit, 1))
     ask = bullet_cards(ctx, section(sd, "## 오너에게 물을 것"), "오너에게 물을 것", lambda k: "c-human")
-    verify = bullet_cards(ctx, section(sd, "## 구현하며 확인할 것"), "구현하며 확인", lambda k: "c-plain un")
+    verify = "".join(verify_card(ctx, k, v, subs) for k, v, subs in bold_bullets_nested(section(sd, "## 구현하며 확인할 것")))
     judge = bullet_cards(ctx, section(sd, "## 명세와 달라진 점·판단"), "판단")
     review_rounds = ""
     for m in re.finditer(r"^### (.+)$", section(sd, "## 자기 검토"), flags=re.M):
@@ -2408,7 +2417,7 @@ def page_slice6(ctx):
     <div class="stat"><b>{n_owner}</b><span>오너 결정 (승인 포함)</span></div>
     <div class="stat"><b>{n_prop}</b><span>승인 전 제안</span></div>
     <div class="stat"><b>{n_term}</b><span>새 용어</span></div>
-    <div class="stat"><b>{len(steps)}</b><span>구현 단계 (MVP 1~5)</span></div>
+    <div class="stat"><b>{len(done_steps)}/{len(steps)}</b><span>구현 단계 끝 <span class="stepdots" aria-hidden="true">{step_dots}</span> (MVP 1~5)</span></div>
     <div class="stat"><b>{len(crit)}</b><span>완료 기준</span></div>
   </div>
 </header>
@@ -2490,7 +2499,7 @@ def page_slice6(ctx):
 </section>
 <section>
   <h2>구현 순서</h2>
-  <p>1~5단계가 첫 MVP입니다. 오너가 새 화면을 고르는지를 가장 먼저 봅니다.</p>
+  <p>1~5단계가 첫 MVP입니다. 오너가 새 화면을 고르는지를 가장 먼저 봅니다. 끝낸 단계 {len(done_steps)}개 <span class="stepdots" aria-hidden="true">{step_dots}</span></p>
   {step_html}
 </section>
 <section>

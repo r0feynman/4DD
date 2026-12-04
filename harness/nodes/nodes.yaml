@@ -26,9 +26,9 @@
 # on_reject: 작업 노드의 사람 승인이 되돌려졌을 때 사람이 고를 수 있는 노드.
 # otherwise: 원인 단어 없이 실패했을 때 갈 곳 (N12 → N01).
 
-# version: 하네스 버전 (조각 5). 하네스 파일(nodes/, src/, skills/, learnings.yaml)을 바꾸면 올려야 하고 pre-commit과 CI가 막는다.
+# version: 하네스 버전 (조각 5). 하네스 파일(nodes/, src/, skills/, design/, learnings.yaml)을 바꾸면 올려야 하고 pre-commit과 CI가 막는다.
 #   끝자리: 지시문이나 주의점(공통 층)만 바뀜 · 가운데 자리: 관문·노드·검사·코드·원장 이벤트를 더함 · 앞자리: 원장 형식(schema_version)이 바뀜
-version: 0.15.0
+version: 0.16.0
 defaults:
   budget: 3            # 판단 노드별 연속 실패 한도
   task_budget: 10      # 작업 하나(Stage 0·1에서는 기능 하나)의 되돌림 총합 한도
@@ -45,7 +45,7 @@ N00:
   actor: worker                   # 작업 세션이 PO의 말로 초안을 쓰고, PO가 검토 페이지에서 승인
   once: project                   # PO가 4dd product로 제품 목표를 바꾸면 다시 돎
   instruction: instructions/N00.md
-  reads: [product, other_specs, last_gate, hint]
+  reads: [product, other_specs, design_refs, last_gate, hint]   # design_refs: PO 창구가 넣은 좋은 화면 예 (브랜드 방향 칸에 적음, 조각 6)
   writes: ["specs/product.md"]
   gate:
     checks: [product_sections, product_links]   # 칸과 줄 형식, 이미 있는 요구사항이 모두 완성 조건에 이어짐
@@ -99,7 +99,7 @@ N00F:
   session: design
   figma: write
   instruction: instructions/N00F.md
-  reads: [story, spec, design_system, src_map, last_gate, hint]
+  reads: [story, spec, design_principles, brand, design_refs, rationale, design_system, src_map, last_gate, hint]   # 디자인 레퍼런스 넷 (조각 6)
   writes: ["design/figma.json", "design/tokens.json", "design/code-connect.json", "mobile/theme.ts", "mobile/ui/**", "mobile/assets/fonts/**", "mobile/package.json", "mobile/package-lock.json", "mobile/App.tsx", "mobile/metro.config.js"]
   gate:
     checks: [tokens_match, code_connect_complete, app_builds]   # 디자인 시스템을 넣은 뒤에도 앱이 빌드되는지 (웹이 빠름)
@@ -116,7 +116,7 @@ N03W:
   session: design
   figma: write
   instruction: instructions/N03W.md
-  reads: [story, spec, scenarios, states, design_system, last_gate, hint]
+  reads: [story, spec, scenarios, states, design_principles, brand, rationale, design_system, last_gate, hint]   # 이미지는 넘기지 않음 (조각 6)
   writes: ["specs/{feature}/states.md"]
   gate:
     checks: [states_complete]
@@ -133,7 +133,7 @@ N03F:
   session: design
   figma: write
   instruction: instructions/N03F.md
-  reads: [spec, scenarios, states, design_system, last_gate, hint]
+  reads: [spec, scenarios, states, design_principles, brand, design_refs, rationale, design_system, last_gate, hint]   # 디자인 레퍼런스 넷 (조각 6)
   writes: ["specs/{feature}/*.feature", "design/frames/**"]   # 시나리오 위의 「# figma: <node-id>」 줄(관문이 다른 변경을 막음)과 프레임 이미지
   gate:
     checks: [frames_complete]

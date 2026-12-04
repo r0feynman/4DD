@@ -35,6 +35,9 @@ const PRODUCT = (opts: { links: string; po?: boolean; question?: boolean }) =>
     "## 이미 있는 요구사항",
     opts.links,
     "",
+    "## 브랜드 방향",
+    "- 없음",
+    "",
     "## 범위 밖",
     "- 소셜 로그인",
     "",
@@ -63,7 +66,7 @@ describe("product.md 읽기와 검사", () => {
 
   it("칸이 없거나 줄 형식이 틀리면 문제로 남긴다", () => {
     const p = parseProduct("# 제품 목표\n\n## 목표\n한 줄.\n둘째 줄.\n\n## 완성 조건\n- P1 로그인할 수 있다\n\n## 이미 있는 요구사항\n- P1 R1\n");
-    expect(p.problems.join("\n")).toMatch(/칸이 없습니다: ## 범위 밖, ## 물을 것/);
+    expect(p.problems.join("\n")).toMatch(/칸이 없습니다: ## 브랜드 방향, ## 범위 밖, ## 물을 것/);
     expect(p.problems.join("\n")).toMatch(/목표는 한 문장/);
     expect(p.problems.join("\n")).toMatch(/완성 조건 줄 형식이 틀립니다/);
     expect(p.problems.join("\n")).toMatch(/이미 있는 요구사항 줄 형식이 틀립니다/);

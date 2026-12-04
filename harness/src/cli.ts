@@ -74,7 +74,7 @@ const USAGE = `사용법: 4dd <명령>
   check hook --tool <claude|codex>             훅 입구 (표준 입력의 훅 JSON을 읽음)
   check commit                                 git pre-commit 입구
   check diff --node <노드> [--run NR..] [--revert]  마지막 커밋 뒤 이 노드에서 고칠 수 없는 곳이 바뀌었는지
-  check version [--staged | --range <기준>..<끝>]  하네스 파일(nodes/, src/, skills/, learnings.yaml)이 바뀌었는데 nodes.yaml의 version을 올리지 않았으면 막음. pre-commit은 --staged, CI는 --range (0 · 2 막음, 조각 5)
+  check version [--staged | --range <기준>..<끝>]  하네스 파일(nodes/, src/, skills/, design/, learnings.yaml)이 바뀌었는데 nodes.yaml의 version을 올리지 않았으면 막음. pre-commit은 --staged, CI는 --range (0 · 2 막음, 조각 5)
   gate <노드> --task <작업> [--run NR..] [--root 폴더]  관문을 돌리고 원장에 남긴다 (0 통과 · 1 실패)
   context <노드> --task <작업> [--root 폴더]   세션에 보낼 지시문과 「이번 작업」을 출력
   turn <노드> --task <작업> [--agent claude|codex] [--root 폴더]  작업 세션 노드 한 차례만 돌린다 (점검용)

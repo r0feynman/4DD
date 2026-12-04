@@ -2,8 +2,8 @@
 # 4DD 저장소의 커밋 검사. 켜기: git config core.hooksPath .githooks
 changed=$(git diff --cached --name-only)
 
-# 1. 하네스 버전 (조각 5): 하네스 파일(nodes/, src/, skills/, learnings.yaml)이 바뀌면 harness/nodes/nodes.yaml의 version을 올려야 한다
-if echo "$changed" | grep -qE '^harness/(nodes/|src/|skills/|learnings\.yaml$)'; then
+# 1. 하네스 버전 (조각 5): 하네스 파일(nodes/, src/, skills/, learnings.yaml, design/)이 바뀌면 harness/nodes/nodes.yaml의 version을 올려야 한다
+if echo "$changed" | grep -qE '^harness/(nodes/|src/|skills/|design/|learnings\.yaml$)'; then
   if [ -d harness/node_modules ]; then
     node harness/src/cli.ts check version --staged || {
       echo "" >&2

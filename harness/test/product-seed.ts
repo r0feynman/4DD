@@ -14,7 +14,7 @@ import { hashFiles } from "../src/plan.ts";
 import { PRODUCT_FILE } from "../src/product.ts";
 
 export const SEED_PRODUCT = (links: string) =>
-  `# 제품 목표\n\n## 목표\n사용자가 로그인하고 계정을 스스로 관리할 수 있다.\n\n## 완성 조건\n- P1 [요구사항] 사용자가 로그인할 수 있다\n- P2 [요구사항] 사용자가 계정을 되찾고 관리할 수 있다\n\n## 이미 있는 요구사항\n${links}\n\n## 범위 밖\n- 없음\n\n## 물을 것\n- 없음\n`;
+  `# 제품 목표\n\n## 목표\n사용자가 로그인하고 계정을 스스로 관리할 수 있다.\n\n## 완성 조건\n- P1 [요구사항] 사용자가 로그인할 수 있다\n- P2 [요구사항] 사용자가 계정을 되찾고 관리할 수 있다\n\n## 이미 있는 요구사항\n${links}\n\n## 브랜드 방향\n- 없음\n\n## 범위 밖\n- 없음\n\n## 물을 것\n- 없음\n`;
 
 export function seedProduct(root: string, links = "- P1: R1, R2, R3"): void {
   const nodes = loadNodes();

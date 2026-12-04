@@ -1,6 +1,6 @@
 // 하네스 버전 관리 (조각 5 1단계, 명세 「하네스 버전」)
 //
-// harness/ 아래 하네스 파일(노드 정의와 지시문 nodes/, 코드 src/, 스킬 skills/, 공통 층 learnings.yaml)이 바뀌면
+// harness/ 아래 하네스 파일(노드 정의와 지시문 nodes/, 코드 src/, 스킬 skills/, 공통 층 learnings.yaml, 디자인 원칙과 리뷰 루브릭 design/)이 바뀌면
 // nodes.yaml의 version을 올려야 한다. 원장의 모든 이벤트가 그 버전(harness)을 남기므로, 버전이 올라야
 // 설계 ③의 「규칙을 올린 하네스 버전 전후」를 원장으로 셀 수 있다 (버전을 0.2.0으로 정한 뒤 하네스 파일이 55번 바뀌는 동안 그대로였음).
 //
@@ -16,7 +16,7 @@ import { fileURLToPath } from "node:url";
 /** 이 하네스 폴더 (src/의 한 단계 위) */
 const HARNESS_DIR = fileURLToPath(new URL("..", import.meta.url));
 /** 버전을 올려야 하는 하네스 파일 (하네스 폴더 기준). 시험(test/), 픽스처(fixtures/), README, 잠금 파일은 아니다 */
-export const VERSIONED_PATHS = ["nodes/", "src/", "skills/", "learnings.yaml"];
+export const VERSIONED_PATHS = ["nodes/", "src/", "skills/", "learnings.yaml", "design/"];
 export const NODES_FILE = "nodes/nodes.yaml";
 
 export interface VersionCheck {

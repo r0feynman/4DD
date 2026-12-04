@@ -14,9 +14,10 @@ import { globsText } from "./glob.ts";
 import { DIR, readEvents, type LedgerEvent } from "./ledger.ts";
 import { featureProfile, LITE_NOTE } from "./profile.ts";
 import { getNode, instructionPath, resolveWrites, type NodeDef, type NodeSet } from "./nodes.ts";
-import { e2eFile, featureFiles, featureIds, featurePath, readSprint, readText, SPRINT_FILE } from "./plan.ts";
+import { e2eFile, featureFiles, featureIds, featurePath, readSprint, readText, sections, SPRINT_FILE } from "./plan.ts";
 import { checkProject, featureNames, nextIds, parseSpec, parseTasks, scenariosForTask, type FeatureTrace } from "./trace.ts";
-import { PRODUCT_FILE, readProduct } from "./product.ts";
+import { PRODUCT_FILE, projectHasScreens, readProduct } from "./product.ts";
+import { BRAND_ID, BRAND_SECTION, parseBrand, PRINCIPLES_FILE, PRINCIPLES_ID, RATIONALE_FILE, REFS_DIR, refFiles, sessionImage } from "./designref.ts";
 import { verifyBrief } from "./sprintreview.ts";
 import { feedbackBrief, KIND_WORD, readQuote, reopening, reopenIndex } from "./feedback.ts";
 import { loadState } from "./state.ts";
@@ -33,6 +34,8 @@ export interface Loaded {
 export interface BuiltContext {
   prompt: string;
   loaded: Loaded[];
+  /** 세션이 볼 이미지 (조각 6: 좋은 화면 예, 하네스가 줄인 사본의 절대 경로). Codex는 붙여 넘기고 Claude는 지시문의 경로를 Read로 엶 */
+  images: string[];
 }
 
 const shortHash = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 12);
@@ -93,6 +96,7 @@ export function buildContext(opts: ContextOptions): BuiltContext {
   const feature = opts.feature ?? null;
   const node = getNode(nodes, nodeId);
   const loaded: Loaded[] = [];
+  const images: string[] = [];
   const parts: string[] = [];
 
   // 스프린트에 한 번 도는 노드(N11, N15)는 기능 없이 스프린트로, 제품 목표(N00)는 프로젝트로 (조각 4)
@@ -127,18 +131,18 @@ export function buildContext(opts: ContextOptions): BuiltContext {
   }
 
   if (productLevel) {
-    parts.push(productWork(root, node).join("\n\n"));
-    return { prompt: parts.join("\n\n") + "\n", loaded };
+    parts.push(productWork(root, node, loaded, images).join("\n\n"));
+    return { prompt: parts.join("\n\n") + "\n", loaded, images };
   }
   // 스프린트에 한 번 도는 노드 (Stage 1의 N11·N15, Stage 3의 N32)
   if (sprintLevel) {
     parts.push(sprintWork(root, node, nodes).join("\n\n"));
-    return { prompt: parts.join("\n\n") + "\n", loaded };
+    return { prompt: parts.join("\n\n") + "\n", loaded, images };
   }
   if (node.stage < 2) {
     if (!feature) throw new Error(`${nodeId}: 어느 기능의 노드인지 모릅니다`);
-    parts.push(planWork(root, node, feature, task, nodes).join("\n\n"));
-    return { prompt: parts.join("\n\n") + "\n", loaded };
+    parts.push(planWork(root, node, feature, task, nodes, loaded, images).join("\n\n"));
+    return { prompt: parts.join("\n\n") + "\n", loaded, images };
   }
   if (!task) throw new Error(`${nodeId}: 작업 없이 Stage 2 노드의 맥락을 만들 수 없습니다`);
 
@@ -220,7 +224,76 @@ export function buildContext(opts: ContextOptions): BuiltContext {
   }
 
   parts.push(work.join("\n\n"));
-  return { prompt: parts.join("\n\n") + "\n", loaded };
+  return { prompt: parts.join("\n\n") + "\n", loaded, images };
+}
+
+// ---------------------------------------------------------------- 디자인 레퍼런스 (조각 6)
+
+/** 좋은 화면 예를 다룰 때 지킬 것 (명세 「저작권·약관과 모방」) */
+const IMITATION_RULE =
+  "따라 할 점만 가져옵니다(배치 패턴, 위계를 만드는 법, 간격의 리듬, 상태를 보여 주는 방식). 로고, 그림, 아이콘 모양, 문구, 앱 이름, 색 조합 전체, 배치 치수를 그대로 옮기지 않습니다. 주된 방향 하나를 따르되 그 화면을 그대로 옮기지 않고, 다른 예에서는 특징만 빌립니다(여러 예를 섞어 평균내지 않음).";
+
+/**
+ * 디자인 노드(N00F·N03W·N03F)와 그 리뷰, 제품 목표(N00)의 레퍼런스: 디자인 원칙, 브랜드 방향, 좋은 화면 예, 디자인 근거 기록.
+ * 넣은 것마다 원장 loaded에 경로와 해시(file 종류)를 남기고, 좋은 화면 예 이미지는 줄인 사본을 images에 담는다.
+ * product: N00의 차례 (브랜드 방향 칸을 쓰는 차례라, 좋은 화면 예는 design/references/의 파일 전부)
+ */
+function designReferenceWork(root: string, reads: Set<string>, loaded: Loaded[], images: string[], product = false): string[] {
+  const work: string[] = [];
+  if (reads.has("design_principles") && existsSync(PRINCIPLES_FILE)) {
+    const text = readFileSync(PRINCIPLES_FILE, "utf8");
+    work.push(`### 디자인 원칙 (하네스 공통, ${PRINCIPLES_ID})\n${text.replace(/^#.*\n+/, "").trim()}`);
+    loaded.push({ kind: "file", id: PRINCIPLES_ID, hash: shortHash(text) });
+  }
+  const brandText = sections(readText(root, PRODUCT_FILE) ?? "").get(BRAND_SECTION);
+  if (reads.has("brand")) {
+    if (brandText !== undefined) {
+      const goal = readProduct(root)?.goal;
+      work.push([`### 브랜드 방향 (${BRAND_ID}, PO가 승인한 제품 목표의 칸)`, ...(goal ? [`제품 목표: ${goal}`] : []), brandText.trim() || "(빔)"].join("\n"));
+      loaded.push({ kind: "file", id: BRAND_ID, hash: shortHash(brandText.trim()) });
+    } else {
+      work.push("### 브랜드 방향\n제품 목표에 브랜드 방향 칸이 없습니다(브랜드 방향 칸이 생기기 전에 승인한 제품 목표). 디자인 원칙과 제품 목표에 맞게 그리고, 고른 느낌을 디자인 근거 기록에 적습니다.");
+    }
+  }
+  if (reads.has("design_refs")) {
+    const brand = brandText !== undefined ? parseBrand(brandText) : null;
+    const listed = brand?.refs ?? [];
+    // N00은 PO 창구가 넣은 파일 전부(브랜드 방향에 아직 없는 것 포함), 디자인 노드는 PO가 승인한 브랜드 방향의 목록만
+    const files = product ? refFiles(root) : listed.filter((r) => !r.link && existsSync(join(root, r.target))).map((r) => r.target);
+    const lines: string[] = [];
+    for (const file of files) {
+      const img = sessionImage(root, file);
+      images.push(img.path);
+      loaded.push({ kind: "file", id: file, hash: img.hash });
+      const ref = listed.find((r) => r.target === file);
+      lines.push(`- ${ref?.main ? "주된 방향: " : ""}\`${img.path}\`${img.reduced ? ` (원본 ${file}을 줄인 사본)` : ` (${file})`}${ref ? ` · 따라 할 점: ${ref.note}` : " · 브랜드 방향에 아직 없음"}`);
+    }
+    for (const ref of listed.filter((r) => r.link)) {
+      loaded.push({ kind: "file", id: ref.target, hash: shortHash(ref.target) });
+      lines.push(`- ${ref.main ? "주된 방향: " : ""}링크 ${ref.target} · 따라 할 점: ${ref.note} (링크는 열 수 없으면 따라 할 점만 따릅니다)`);
+    }
+    if (product) {
+      work.push(
+        lines.length
+          ? [`### PO가 준 좋은 화면 예 (${REFS_DIR}/)`, "이미지는 아래 경로를 Read 도구로 열어 봅니다(같은 순서로 붙여 넘기기도 합니다). 브랜드 방향의 「좋은 화면 예」 줄에는 원본 경로(`design/references/…`)를 적습니다.", ...lines].join("\n")
+          : `### PO가 준 좋은 화면 예\n${REFS_DIR}/에 이미지가 없습니다. PO가 말한 링크만 「좋은 화면 예」 줄에 적고, 없으면 그 줄을 쓰지 않습니다.`,
+      );
+    } else {
+      work.push(
+        lines.length
+          ? [`### 좋은 화면 예 (PO가 고른 앱 화면, ${lines.length}장)`, "이미지는 아래 경로를 Read 도구로 열어 봅니다(하네스가 긴 변 720으로 줄인 사본, 같은 순서로 붙여 넘기기도 합니다).", IMITATION_RULE, ...lines].join("\n")
+          : "### 좋은 화면 예\n없습니다. 디자인 원칙과 브랜드 방향으로만 그립니다.",
+      );
+    }
+  }
+  if (reads.has("rationale")) {
+    const r = readText(root, RATIONALE_FILE);
+    if (r !== null) {
+      work.push(`### 디자인 근거 기록 (${RATIONALE_FILE}, N00F가 씀)\n${r.trim()}`);
+      loaded.push({ kind: "file", id: RATIONALE_FILE, hash: shortHash(r.trim()) });
+    } else work.push(`### 디자인 근거 기록\n${RATIONALE_FILE}이 아직 없습니다 (N00F가 디자인 시스템을 그리기 전에 씁니다).`);
+  }
+  return work;
 }
 
 // ---------------------------------------------------------------- Stage 2의 화면 작업 (조각 3)
@@ -346,8 +419,8 @@ export function stage2Writes(nodes: NodeSet, feature: string | null): string {
   ].join("\n");
 }
 
-/** 제품 목표(N00)의 맥락: PO의 말, 지금 파일, 이미 있는 기능의 요구사항 (조각 4) */
-function productWork(root: string, node: NodeDef): string[] {
+/** 제품 목표(N00)의 맥락: PO의 말, 지금 파일, 이미 있는 기능의 요구사항 (조각 4), 화면이 있는지와 PO가 준 좋은 화면 예 (조각 6) */
+function productWork(root: string, node: NodeDef, loaded: Loaded[], images: string[]): string[] {
   const { events } = readEvents(root);
   const reads = new Set(node.reads);
   const since = events.findLastIndex((e) => e.type === "human" && e.kind === "product");
@@ -358,7 +431,20 @@ function productWork(root: string, node: NodeDef): string[] {
     work.push(file && existsSync(file) ? `### PO가 말한 만들 서비스 (${(asked as { id: string }).id})\n${readFileSync(file, "utf8").trim()}` : "### PO가 말한 만들 서비스\n(없음)");
     const now = readText(root, PRODUCT_FILE);
     if (now) work.push(`### 지금 제품 목표 (${PRODUCT_FILE})\n이번 차례는 제품 목표를 바꾸는 차례입니다. 이미 있는 조건 ID는 그대로 둡니다.\n${now.trim()}`);
+    // 조각 6: 브랜드 방향은 화면이 있는 프로젝트만 쓴다
+    const screens = projectHasScreens(root);
+    if (screens !== null) {
+      let what = "";
+      try {
+        const c = loadConfig(root);
+        what = `작업 유형 ${c.work_type}${c.platforms?.length ? `, 플랫폼 ${c.platforms.join(", ")}` : ""}`;
+      } catch {
+        what = "";
+      }
+      work.push(`### 이 프로젝트의 화면\n${screens ? `있음 (${what}). \`## 브랜드 방향\`을 씁니다.` : `없음 (${what}). \`## 브랜드 방향\`은 \`- 없음\` 한 줄입니다.`}`);
+    }
   }
+  if (reads.has("design_refs")) work.push(...designReferenceWork(root, new Set(["design_refs"]), loaded, images, true));
   if (reads.has("other_specs")) {
     const features = featureNames(root);
     const lines = features.map((f) => {
@@ -432,7 +518,7 @@ function sprintWork(root: string, node: NodeDef, nodes: NodeSet): string[] {
   return work;
 }
 
-function planWork(root: string, node: NodeDef, feature: string, task: string | null, nodes: NodeSet): string[] {
+function planWork(root: string, node: NodeDef, feature: string, task: string | null, nodes: NodeSet, loaded: Loaded[], images: string[]): string[] {
   const all = readEvents(root).events;
   // 다시 연 기능(스프린트 리뷰의 화면 수정·버그)은 다시 연 뒤의 기록만 본다 (앞 스프린트의 되돌림 말이 섞이지 않게)
   const events = task ? all : all.slice(reopenIndex(all, feature) + 1);
@@ -524,6 +610,8 @@ function planWork(root: string, node: NodeDef, feature: string, task: string | n
     const s = readText(root, fp("states.md"));
     work.push(s ? `### 화면 상태 (${fp("states.md")})\n${s.trim()}` : `### 화면 상태\n${fp("states.md")}이 아직 없습니다.`);
   }
+  // 조각 6: 디자인 레퍼런스 (디자인 원칙, 브랜드 방향, 좋은 화면 예, 디자인 근거 기록)
+  work.push(...designReferenceWork(root, reads, loaded, images));
   if (reads.has("design_system")) {
     const tokens = readText(root, "design/tokens.json");
     const cc = readText(root, "design/code-connect.json");

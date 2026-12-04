@@ -590,3 +590,5 @@ details.source[open] summary { margin-bottom: 12px; }
 .hrow .hn { font-family: var(--font-mono); color: var(--muted); }
 .hrow .hdots { font-family: var(--font-mono); color: var(--sdd); letter-spacing: 2px; }
 .risk-list { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; font-size: 14px; max-width: 72ch; }
+/* 조각 6: 끝낸 구현 단계 점 (●끝 ○남음) */
+.stepdots { color: var(--tdd); letter-spacing: 2px; font-size: 13px; white-space: nowrap; }

@@ -48,6 +48,8 @@ export const CONTEXT_ITEMS = [
   "feedback",
   // 조각 4: 회고 (N41~N44). 하네스가 원장으로 뽑은 회고 패킷과 지금까지 쓴 회고
   "retro_packet", "retro",
+  // 조각 6: 디자인 레퍼런스. 디자인 원칙(하네스 공통), 브랜드 방향(제품 목표의 칸), 좋은 화면 예(이미지, 하네스가 줄여 넘김), 디자인 근거 기록
+  "design_principles", "brand", "design_refs", "rationale",
 ] as const;
 export const GATE_CHECKS = [
   "scenario_files_exist", "new_tests", "test_count_kept", "tdd_order", "no_new_skips", "locked_unchanged",

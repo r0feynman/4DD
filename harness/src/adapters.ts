@@ -24,6 +24,11 @@ export interface TurnRequest {
   jsonSchema?: object;
   /** 이 차례에 Figma를 연다 (조각 3). 노드의 figma 값과 설정의 서버. 없으면 MCP를 모두 끈다 */
   figma?: FigmaAccess;
+  /**
+   * 세션이 볼 이미지의 절대 경로 (조각 6: 좋은 화면 예). Codex는 `--image`로 붙여 넘기고,
+   * Claude는 지시문에 적힌 경로를 Read 도구로 연다 (claude -p에는 이미지를 붙이는 인자가 없음)
+   */
+  images?: string[];
 }
 
 export interface FigmaAccess {
@@ -185,6 +190,8 @@ export function codexMcpOverrides(req: TurnRequest, servers: readonly string[]):
 
 export function codexArgs(req: TurnRequest, schemaFile: string | null, servers: readonly string[] = []): string[] {
   const args = req.sessionId ? ["exec", "resume", req.sessionId] : ["exec"];
+  // 이미지는 맨 앞에 하나씩 (`--image`는 값을 여럿 받으므로, 맨 끝의 「-」(표준 입력)를 이미지로 읽지 않게 다른 인자 앞에 둠)
+  for (const img of req.images ?? []) args.push(`--image=${img}`);
   args.push("--json");
   if (!req.sessionId) args.push("-C", req.root, "-s", req.readOnly ? "read-only" : "workspace-write");
   if (schemaFile) args.push("--output-schema", schemaFile);

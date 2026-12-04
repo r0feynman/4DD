@@ -82,9 +82,21 @@
 | 9 | Claude 실제 실행 | 끝 (첫 프로젝트에서 `4dd retro again`으로 N44를 다시: 거르기 → 시험(L4 나빠짐, L5 나아짐) → L5 승격 → SP2의 N22 `loaded`. 오너가 휴대폰 버튼으로 RV11 승인해 공통 층 LC1. 두 번째 프로젝트 한 스프린트(작업 13개): 이슈 #3이 스토리, lite·spike, 표본 카드, LC1을 처음부터 쓰고 다시 견줌(나아짐). `4dd report --compare`. 표시 가격 약 $80, 하네스 고침 여섯 가지, 0.15.0) |
 | 10 | 완료 기준 전체: Codex | 끝 (복사본 둘: 첫 프로젝트에서 거르기·시험(L4·L5·L6·L8·L10 모두 나빠짐, 승격 없음), 두 번째 프로젝트에서 LC1이 Codex 세션의 N22에 들어감. Codex는 같은 버전 두 번에 되돌림 0 → 8로 흔들림이 큼) |
 
+### 조각 6 ([명세](../docs/harness-slice6.md))
+
+디자인 레퍼런스 보충. 명세 승인 (2026-12-04). 1~5단계가 첫 MVP입니다.
+
+| 단계 | 내용 | 상태 |
+|---|---|---|
+| 1 | 레퍼런스 자리와 맥락 | 끝 (`design/principles.md`, 제품 목표의 `## 브랜드 방향`과 관문 `product_sections`, `design/references/`, 맥락 항목 `design_principles`·`brand`·`design_refs`·`rationale`, PNG를 긴 변 720으로 줄여 `.4dd/shots/refs/`에, Codex `--image`, 원장 `loaded`의 `file`, 버전 0.16.0) |
+| 2 | 오너 입력 길 (PO 창구가 말·링크·사진을 받음) | 전 |
+| 3 | 디자인 노드와 리뷰의 등급·점수, 관문 셋 | 전 |
+| 4 | 검토 페이지의 레퍼런스 칸, 가린 전후 비교 페이지 | 전 |
+| 5 | 실제 실행 Claude: 「로그인 화면」 전후와 오너 평가 | 전 |
+
 #### 하네스 버전 올리는 법 (조각 5)
 
-하네스 파일(`nodes/`, `src/`, `skills/`, `learnings.yaml`)을 바꾸는 커밋은 `nodes/nodes.yaml`의 `version`을 함께 올려야 합니다. 저장소의 pre-commit(`git config core.hooksPath .githooks`)과 CI가 `4dd check version`으로 막습니다. 시험(`test/`), 픽스처(`fixtures/`), README만 바꾸면 올리지 않습니다.
+하네스 파일(`nodes/`, `src/`, `skills/`, `design/`, `learnings.yaml`)을 바꾸는 커밋은 `nodes/nodes.yaml`의 `version`을 함께 올려야 합니다. 저장소의 pre-commit(`git config core.hooksPath .githooks`)과 CI가 `4dd check version`으로 막습니다. 시험(`test/`), 픽스처(`fixtures/`), README만 바꾸면 올리지 않습니다.
 
 | 바뀐 것 | 올릴 자리 | 예 |
 |---|---|---|
@@ -137,6 +149,8 @@ src/sample.ts               사람 표본: 표본 자리(N12, N29)의 뽑기와 
 src/profile.ts              프로필: 기능의 프로필, 프로필로 건너뛰는 노드, 보고서 칸 (조각 5)
 src/spike.ts                스파이크: 임시 폴더에서 N21~N25만 돌리고 결과 보고 (조각 5)
 src/intake.ts               이슈 입력 통로: 라벨 이슈를 gh로 읽어 스토리·의견, 답글과 닫기 (4dd intake, 조각 5)
+src/designref.ts            디자인 레퍼런스: 브랜드 방향 칸 읽기, 좋은 화면 예 목록, 세션에 넘길 이미지 줄이기 (조각 6)
+design/principles.md        디자인 원칙과 Material 3 규칙 (하네스 공통, 디자인 노드와 리뷰가 받음, 조각 6)
 nodes/nodes.yaml            노드 정의의 원본 (Stage 2)
 nodes/instructions/         작업 세션과 리뷰 세션이 받는 노드 지시문
 skills/4dd-po/              PO 창구 스킬 원본 (4dd init이 프로젝트의 .claude/skills/로 넣음)

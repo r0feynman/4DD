@@ -3,6 +3,7 @@
 //   ## 목표                한 문장
 //   ## 완성 조건           - P1 [요구사항] 회원 가입하고 로그인할 수 있다   (ID, 확인 방법, 문장)
 //   ## 이미 있는 요구사항  - P1: R1, R2, R5                              (N00 전에 끝난 기능의 잇기. 어느 조건에도 들지 않으면 - P-: R9)
+//   ## 브랜드 방향         - 느낌: … · 주 색 · 글꼴 성격 · 좋은 화면 예 · 피할 것 (조각 6. 화면이 없는 서비스면 - 없음)
 //   ## 범위 밖
 //   ## 물을 것
 //
@@ -11,11 +12,13 @@
 
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { loadConfig } from "./config.ts";
+import { BRAND_SECTION, missingRefFiles, parseBrand, type Brand } from "./designref.ts";
 import { listItems, readText, sections } from "./plan.ts";
 import { featureNames, parseSpec, type Requirement } from "./trace.ts";
 
 export const PRODUCT_FILE = "specs/product.md";
-export const PRODUCT_SECTIONS = ["목표", "완성 조건", "이미 있는 요구사항", "범위 밖", "물을 것"] as const;
+export const PRODUCT_SECTIONS = ["목표", "완성 조건", "이미 있는 요구사항", BRAND_SECTION, "범위 밖", "물을 것"] as const;
 /** 어느 완성 조건에도 들지 않는 요구사항의 표시 */
 export const NO_CONDITION = "P-";
 export const CHECK_METHODS = ["요구사항", "PO"] as const;
@@ -41,6 +44,8 @@ export interface Product {
   links: Link[];
   outOfScope: string[];
   questions: string[];
+  /** 브랜드 방향 (조각 6). 칸이 없으면 null (조각 6 전에 승인된 제품 목표) */
+  brand: Brand | null;
   /** 칸이 빠졌거나 줄 형식이 틀린 곳 */
   problems: string[];
 }
@@ -96,10 +101,15 @@ export function parseProduct(text: string): Product {
     links.push({ p: m[1], reqs, line: lineOf(text, raw) });
   }
 
+  const brandText = sec.get(BRAND_SECTION);
+  const brand = brandText === undefined ? null : parseBrand(brandText);
+  if (brand) problems.push(...brand.problems);
+
   return {
     goal,
     conditions,
     links,
+    brand,
     outOfScope: listItems(sec.get("범위 밖")),
     questions: listItems(sec.get("물을 것")).filter((q) => !NONE.test(q)),
     problems,
@@ -137,13 +147,30 @@ export interface CheckResult {
   detail: string;
 }
 
-/** N00 관문: 칸과 줄 형식 */
+/** 화면이 있는 프로젝트인가 (조각 6: 브랜드 방향을 `- 없음`으로 둘 수 없음). 설정을 못 읽으면 모른다(null) */
+export function projectHasScreens(root: string): boolean | null {
+  try {
+    const c = loadConfig(root);
+    return c.work_type === "mobile" || c.work_type === "web" || (c.work_type === "feature" && (c.platforms?.length ?? 0) > 0);
+  } catch {
+    return null;
+  }
+}
+
+/** N00 관문: 칸과 줄 형식. 브랜드 방향(조각 6)은 좋은 화면 예 파일이 있는지와, 화면이 있는 프로젝트면 `- 없음`이 아닌지도 본다 */
 export function checkProductSections(root: string): CheckResult {
   const p = readProduct(root);
   if (!p) return { ok: false, detail: `${PRODUCT_FILE}이 없습니다` };
-  return p.problems.length
-    ? { ok: false, detail: `product.md 형식: ${p.problems.join(" · ")}` }
-    : { ok: true, detail: `목표: ${p.goal} · 완성 조건 ${p.conditions.length}개 (요구사항 ${p.conditions.filter((c) => c.method === "요구사항").length}, PO ${p.conditions.filter((c) => c.method === "PO").length}) · 물을 것 ${p.questions.length}개` };
+  const problems = [...p.problems];
+  if (p.brand) {
+    const missing = missingRefFiles(root, p.brand);
+    if (missing.length) problems.push(`브랜드 방향의 좋은 화면 예 파일이 없습니다: ${missing.join(", ")} (PO가 준 사진은 design/references/에 있습니다)`);
+    if (p.brand.none && projectHasScreens(root)) problems.push("화면이 있는 프로젝트라 브랜드 방향을 `- 없음`으로 둘 수 없습니다. PO가 말하지 않았으면 제품 목표에 맞게 초안을 씁니다");
+  }
+  const brand = !p.brand ? "" : p.brand.none ? " · 브랜드 방향 없음 (화면 없음)" : ` · 브랜드 방향 ${p.brand.feel.join(", ")} (좋은 화면 예 ${p.brand.refs.length}장)`;
+  return problems.length
+    ? { ok: false, detail: `product.md 형식: ${problems.join(" · ")}` }
+    : { ok: true, detail: `목표: ${p.goal} · 완성 조건 ${p.conditions.length}개 (요구사항 ${p.conditions.filter((c) => c.method === "요구사항").length}, PO ${p.conditions.filter((c) => c.method === "PO").length})${brand} · 물을 것 ${p.questions.length}개` };
 }
 
 /** 표시 하나가 맞는 꼴인가: 있는 조건 ID들, 또는 P- 하나 */

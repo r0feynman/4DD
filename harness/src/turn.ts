@@ -89,7 +89,7 @@ export function runSessionNode(opts: SessionNodeOptions): SessionNodeOutcome {
   const ctx = buildContext({ root, nodes, nodeId, task, feature });
   const snap = ledgerSnapshot(root);
   const env = { FOURDD_ROOT: root, FOURDD_NODE: nodeId, FOURDD_NODE_RUN: runId, ...(feature ? { FOURDD_FEATURE: feature } : {}) };
-  const raw = opts.adapter.runTurn({ root, prompt: ctx.prompt, sessionId: session, env, timeoutMs, ...figmaFor(node, opts.config) });
+  const raw = opts.adapter.runTurn({ root, prompt: ctx.prompt, sessionId: session, env, timeoutMs, ...figmaFor(node, opts.config), ...imagesOf(ctx) });
   const { turn, sessionCost } = perTurnCost(events, raw, session);
 
   const notes: string[] = [];
@@ -160,7 +160,7 @@ export function runSessionNode(opts: SessionNodeOptions): SessionNodeOutcome {
     ...(cause && !passed ? { cause } : {}),
     ...(passed && gate?.alreadyMet ? { already_met: true } : {}),
     session: turn.sessionId,
-    loaded: [...ctx.loaded, ...(review?.loaded ?? []), ...(claim?.loaded ?? [])],
+    loaded: uniqueLoaded([...ctx.loaded, ...(review?.loaded ?? []), ...(claim?.loaded ?? [])]),
     ...(both.tokens ? { tokens: both.tokens } : {}),
     ...(both.costUsd !== undefined ? { cost_usd: both.costUsd } : {}),
     ...(sessionCost ? { session_cost: sessionCost } : {}),
@@ -493,6 +493,24 @@ function sumTurns(a: TurnResult, b: TurnResult): TurnResult {
   return { ...a, minutes: Math.round((a.minutes + b.minutes) * 100) / 100, ...(tokens ? { tokens } : {}), ...(cost !== undefined ? { costUsd: cost } : {}), ...(turns !== undefined ? { turns } : {}) };
 }
 
+/** 세션이 볼 이미지 (조각 6: 좋은 화면 예). 없으면 인자를 넣지 않는다 */
+function imagesOf(ctx: { images: string[] }): { images?: string[] } {
+  return ctx.images.length ? { images: ctx.images } : {};
+}
+
+/**
+ * 같은 것을 두 번 남기지 않는다 (조각 6: 작업 세션과 리뷰 세션이 같은 레퍼런스 파일을 받음). 지시문은 노드와 리뷰가 ID로 갈린다
+ */
+export function uniqueLoaded<T extends { kind: string; id: string; hash?: string }>(list: T[]): T[] {
+  const seen = new Set<string>();
+  return list.filter((l) => {
+    const key = `${l.kind}\u0000${l.id}\u0000${l.hash ?? ""}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
 /** 노드의 figma 값으로 이 차례에 열 Figma (조각 3). 설정에 figma가 없어도 기본 서버(figma-4dd)를 쓴다 */
 function figmaFor(node: NodeDef, config: Config): { figma?: FigmaAccess } {
   if (!node.figma) return {};
@@ -508,7 +526,7 @@ function runGateReview(o: SessionNodeOptions & { feature: string | null; runId: 
   const snap = ledgerSnapshot(root);
   // 디자인 노드의 리뷰는 Figma를 읽기만 한다 (그린 세션과 다른 세션, 조각 3)
   const reviewFigma = node.figma ? figmaFor({ ...node, figma: "read" }, o.config) : {};
-  const turn = o.adapter.runTurn({ root, prompt: rctx.prompt, sessionId: null, env: o.env, timeoutMs: o.timeoutMs, readOnly: true, jsonSchema: REVIEW_SCHEMA, ...reviewFigma });
+  const turn = o.adapter.runTurn({ root, prompt: rctx.prompt, sessionId: null, env: o.env, timeoutMs: o.timeoutMs, readOnly: true, jsonSchema: REVIEW_SCHEMA, ...reviewFigma, ...imagesOf(rctx) });
   const intact = ledgerIntact(root, snap);
   let stop: string | undefined;
   if (!intact.allowed) stop = `원장이 리뷰 세션 동안 바뀌었습니다: ${intact.reason}`;

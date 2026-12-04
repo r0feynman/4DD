@@ -226,7 +226,7 @@ ${firstDesign ? designSystemBlock(root) : ""}
 
 /** 제품 목표의 검토 페이지 (N00, 조각 4): 목표, 완성 조건 카드, 이미 있는 기능의 요구사항이 어느 조건에 이어졌는지 */
 function productBody(root: string, events: LedgerEvent[]): string {
-  const p = readProduct(root) ?? { goal: "", conditions: [], links: [], outOfScope: [], questions: [], problems: [] };
+  const p = readProduct(root) ?? { goal: "", conditions: [], links: [], brand: null, outOfScope: [], questions: [], problems: [] };
   const asked = events.filter((e): e is Extract<LedgerEvent, { type: "human" }> => e.type === "human" && e.kind === "product").at(-1);
   const words = asked ? readText(root, `${DIR}/human/${asked.id}.md`) : null;
   const links = conditionLinks(root, p);
