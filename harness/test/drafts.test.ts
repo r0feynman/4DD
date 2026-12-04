@@ -33,12 +33,33 @@ const solid = (w: number, h: number, rgb: [number, number, number]) => {
 };
 const FRAME = solid(1080, 2400, [240, 244, 240]);
 const THUMB = solid(40, 80, [30, 30, 30]);
-
-const DIRS: Record<string, { idea: string; seed: string; feel: string[]; refs: string[] }> = {
-  A: { idea: "차분하고 믿음직한", seed: "#2E6B4F", feel: ["차분한", "믿음직한", "단정한"], refs: ["https://m3.material.io/a", "https://play.google.com/a"] },
-  B: { idea: "밝고 친근한", seed: "#8A3FFC", feel: ["밝은", "친근한", "가벼운"], refs: ["https://developer.apple.com/b", "https://apps.apple.com/b"] },
-  C: { idea: "또렷한 도구", seed: "#C2410C", feel: ["또렷한", "빠른", "실용적인"], refs: ["https://design.example.com/c", "https://play.google.com/c"] },
+const rgbOf = (hex: string): [number, number, number] => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)) as [number, number, number];
+/** 레퍼런스 화면 (세로, 바탕에 주 색 버튼 하나와 글자 띠) */
+const screenPng = (bg: string, primary: string) => {
+  const p = new PNG({ width: 180, height: 360 });
+  const [b, q] = [rgbOf(bg), rgbOf(primary)];
+  for (let y = 0; y < 360; y++)
+    for (let x = 0; x < 180; x++) {
+      const button = y >= 300 && y < 330 && x >= 12 && x < 168;
+      const text = (y >= 60 && y < 72 && x >= 12 && x < 120) || (y >= 100 && y < 108 && x >= 12 && x < 150);
+      p.data.set([...(button ? q : text ? [30, 30, 30] : b), 255], (y * 180 + x) * 4);
+    }
+  return PNG.sync.write(p);
 };
+
+const DIRS: Record<string, { idea: string; seed: string; bg: string; feel: string[]; refs: string[]; app: string; font: string }> = {
+  A: { idea: "차분하고 믿음직한", seed: "#2E6B4F", bg: "#FFFFFF", feel: ["차분한", "믿음직한", "단정한"], refs: ["https://m3.material.io/a", "https://play.google.com/a", "https://example.com/a3"], app: "숲은행", font: "noto-sans-kr" },
+  B: { idea: "밝고 친근한", seed: "#6A2BD9", bg: "#FFF8F0", feel: ["밝은", "친근한", "가벼운"], refs: ["https://developer.apple.com/b", "https://apps.apple.com/b", "https://example.com/b3"], app: "봄볕일기", font: "gowun-dodum" },
+  C: { idea: "또렷한 도구", seed: "#B23A0A", bg: "#F4F6F8", feel: ["또렷한", "빠른", "실용적인"], refs: ["https://design.example.com/c", "https://play.google.com/c", "https://example.com/c3"], app: "작업대", font: "ibm-plex-sans-kr" },
+};
+/** 분석 카드 (세션이 쓰는 말과 어림값) */
+const card = (id: string) => ({
+  ref: id,
+  feel: { color: "흰 바탕에 주 색 하나를 버튼에만", type: "굵은 제목과 보통 본문", shape: "모서리 8 정도, 그림자 없음", density: "요소가 적고 여백이 넓음", graphics: "그림 없음", voice: "해요체, 짧은 문장" },
+  structure: { layout: "위에 제목, 가운데 입력, 아래 고정 버튼", hierarchy: "제목 → 입력 → 버튼", parts: "선 입력칸, 꽉 찬 버튼", states: "화면에 없음" },
+  estimated: { radius_dp: 8, type_scale: [24, 16, 14], line_height: 1.5, font_kind: "중립", list_row_dp: null },
+  voice_samples: ["반가워요"],
+});
 
 /** 각본 에이전트: N00은 제품 목표, 레퍼런스 차례는 research.json과 이미지, 시안 차례는 시안 파일과 이미지, 리뷰는 정한 답 */
 function agent(opts: { review?: (n: number) => unknown } = {}): Adapter & { calls: TurnRequest[] } {
@@ -64,21 +85,34 @@ function agent(opts: { review?: (n: number) => unknown } = {}): Adapter & { call
       }
       const dir = /design\/drafts\/r(\d+)\//.exec(req.prompt)?.[0] ?? "";
       if (req.web) {
-        const directions = Object.entries(DIRS).map(([id, d]) => ({ id, idea: d.idea, references: d.refs.map((link, i) => ({ name: `${id} 레퍼런스 ${i + 1}`, link, borrow: `${d.idea} 배치`, image: i === 0 ? `${dir}refs/${id}${i + 1}.png` : null })) }));
-        for (const id of Object.keys(DIRS)) put(req.root, `${dir}refs/${id}1.png`, THUMB);
-        put(req.root, `${dir}research.json`, JSON.stringify({ directions }));
+        const round = Number(/r(\d+)\//.exec(dir)?.[1] ?? 1);
+        const directions = Object.entries(DIRS).map(([id, d]) => ({
+          id,
+          idea: d.idea,
+          based_on: `${id}1의 바탕과 주 색에서`,
+          references: d.refs.map((link, i) => ({ id: `${id}${i + 1}`, app: i === 0 ? d.app : `${d.app} 친구 ${i}`, name: `${id} 레퍼런스 ${i + 1}`, screen: "로그인", link: `${link}/r${round}`, image: `${dir}refs/${id}${i + 1}.png`, ...(i === 0 ? { main: true } : {}) })),
+        }));
+        for (const [id, d] of Object.entries(DIRS))
+          for (let i = 1; i <= 3; i++) {
+            put(req.root, `${dir}refs/${id}${i}.png`, screenPng(d.bg, d.seed));
+            put(req.root, `${dir}analysis/${id}${i}.json`, JSON.stringify(card(`${id}${i}`)));
+          }
+        put(req.root, `${dir}research.json`, JSON.stringify({ screen: "로그인", directions }));
         return ok();
       }
-      if (req.readOnly) return ok({ structured: opts.review ? opts.review(++reviews) : { pass: true, findings: [{ severity: "P3", draft: "A", why: "간격 취향" }], pick: "B", pick_why: "가입 앱에 밝고 친근한 느낌이 맞습니다" } });
+      if (req.readOnly) return ok({ structured: opts.review ? opts.review(++reviews) : { pass: true, findings: [{ severity: "P3", draft: "A", why: "간격 취향" }], pick: "B", pick_why: "가입 앱에 밝고 친근한 느낌이 맞습니다", resemblance: [{ draft: "B", ref: "B1", item: "color", seen: true, where: "로그인 버튼의 보라" }, { draft: "B", ref: "B1", item: "layout", seen: false, where: "버튼이 아래가 아님" }] } });
       const m = /`(design\/drafts\/r\d+\/)([A-C])\.json`/.exec(req.prompt);
       if (m) {
         const [, folder, id] = m;
         const d = DIRS[id];
         for (const f of ["parts", "start", "main"]) put(req.root, `${folder}${id}-${f}.png`, FRAME);
-        // 다듬기 차례는 레퍼런스를 새로 모으지 않으므로 앞 차례의 이미지를 그대로 가리킨다
-        const img = [9, 8, 7, 6, 5, 4, 3, 2, 1].map((n) => `design/drafts/r${n}/refs/${id}1.png`).find((x) => existsRef(req.root, x)) ?? null;
-        const refs = d.refs.map((link, i) => ({ name: `${id} 레퍼런스 ${i + 1}`, link, borrow: `${d.idea} 배치`, image: i === 0 ? img : null }));
-        put(req.root, `${folder}${id}.json`, JSON.stringify({ id, name: `${d.idea} 시안`, brand: { feel: d.feel, color: `${d.idea} 색`, font: "둥근 고딕", avoid: "그라데이션" }, seed: d.seed, variant: "tonal_spot", why: "제품에 맞음", references: refs, parts: `${folder}${id}-parts.png`, screens: [{ title: "시작 화면 (로그인)", image: `${folder}${id}-start.png` }, { title: "주 화면 (환영)", image: `${folder}${id}-main.png` }] }));
+        // 다듬기 차례는 레퍼런스를 새로 모으지 않으므로 앞 차례의 레퍼런스를 그대로 가리킨다
+        const src = [9, 8, 7, 6, 5, 4, 3, 2, 1].find((n) => existsRef(req.root, `design/drafts/r${n}/research.json`)) ?? 1;
+        const research = JSON.parse(readFileSync(join(req.root, `design/drafts/r${src}/research.json`), "utf8")) as { directions: { id: string; references: Record<string, unknown>[] }[] };
+        const refs = research.directions.find((x) => x.id === id)!.references;
+        const values = { background: d.bg, primary: d.seed, primary_use: "강조점", primary_ratio: 0.07, radius_dp: 8, side_margin_dp: 16, type_scale: [24, 16, 14], font: d.font, from: { background: `${id}1`, primary: `${id}1`, radius_dp: `${id}2`, font: `${id}1` } };
+        const applied = [{ ref: `${id}1`, what: "바탕과 주 색 버튼", where: "시작 화면 아래" }, { ref: `${id}2`, what: "굵은 제목", where: "시작 화면 위" }, { ref: `${id}3`, what: "넓은 여백", where: "주 화면" }];
+        put(req.root, `${folder}${id}.json`, JSON.stringify({ id, name: `${d.idea} 시안`, brand: { feel: d.feel, color: `${d.idea} 색`, font: "둥근 고딕", avoid: "그라데이션" }, seed: d.seed, variant: "fidelity", why: "제품에 맞음", main: `${id}1`, values, applied, references: refs, parts: `${folder}${id}-parts.png`, screens: [{ title: "시작 화면 (로그인)", image: `${folder}${id}-start.png` }, { title: "주 화면 (환영)", image: `${folder}${id}-main.png` }] }));
       }
       return ok();
     },
@@ -215,6 +249,15 @@ describe("시안 3개: 각본 PO로 만들고 다시·다듬기 뒤 고름", () 
     expect(html).toContain('data-draft-send="again"');
     // 카드마다 의견 칸과 전체 의견 칸, 보낸 글 자리, 잠긴 까닭 자리. 적던 글은 이 기기에 잠시 보관 (저장소가 없어도 동작)
     for (const n of ["A", "B", "C", "all"]) expect(html).toContain(`data-note="${n}"`);
+    // 레퍼런스 → 뽑은 값 → 적용한 곳 (2026-12-04 오너 결정), 시안 값 칩, 글꼴 견본(Google Fonts), 리뷰의 닮음 대조
+    expect(html.match(/<li class="rlink/g)!.length).toBe(9);
+    expect(html).toContain('<span class="rid">B1 · 주된 방향</span>');
+    expect(html).toMatch(/<span class="vchip"><i class="chipsw" style="background:#FFF8F0"><\/i>바탕 #FFF8F0<\/span>/);
+    expect(html).toContain('<li><span>바탕과 주 색 버튼</span><span class="to">→</span><span>시작 화면 아래</span></li>');
+    expect(html).toContain("바탕 #FFF8F0<small>← B1</small>");
+    expect(html).toContain('href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700&family=Gowun+Dodum&family=IBM+Plex+Sans+KR:wght@400;700&display=swap"');
+    expect(html).toContain("리뷰의 닮음 대조: B1 항목 1/2개가 시안에 보임");
+    expect(html).toContain('<span class="ck yes" title="로그인 버튼의 보라">✓ 색 쓰는 법</span>');
     expect(html).toContain('<div class="sent" data-sent hidden>');
     expect(html.match(/data-lockwhy/g)!.length).toBeGreaterThanOrEqual(4);
     expect(html).toMatch(/try \{ const v = localStorage\.getItem/);
@@ -257,10 +300,15 @@ describe("시안 3개: 각본 PO로 만들고 다시·다듬기 뒤 고름", () 
     expect(p.brand).toMatchObject({ draft: "r3/B 밝고 친근한 시안", feel: ["밝은", "친근한", "가벼운"] });
     expect(p.brand?.pending).toBeFalsy();
     expect(p.brand?.refs[0]).toMatchObject({ target: "design/references/ref1.png", main: true });
-    expect(refFiles(root)).toEqual(["design/references/ref1.png"]);
+    expect(refFiles(root)).toEqual(["design/references/ref1.png", "design/references/ref2.png", "design/references/ref3.png"]);
     expect(loadState(root).state.product).toBe("approved");
     const pk = readEvents(root).events.filter((e) => e.type === "packet" && e.boundary === "product").at(-1);
-    expect(pk && pk.type === "packet" ? pk.files.map((f) => f.path) : []).toEqual(["design/references/ref1.png", "specs/product.md"]);
+    expect(pk && pk.type === "packet" ? pk.files.map((f) => f.path) : []).toEqual(["design/references/ref1.png", "design/references/ref2.png", "design/references/ref3.png", "specs/product.md"]);
+    // 브랜드 방향에 분석 값(주 색과 쓰임, 바탕, 글꼴, 둥글기·여백·글자 단계)이 들어가고, 따라 할 점은 시안이 적용한 것
+    const product = readFileSync(join(root, "specs/product.md"), "utf8");
+    expect(product).toMatch(/- 주 색: .* #6A2BD9 강조점 \(면적 7%\) · 바탕 #FFF8F0/);
+    expect(product).toMatch(/- 글꼴 성격: .* 글꼴 Gowun Dodum \(gowun-dodum\) · 둥글기 8dp, 좌우 여백 16dp, 글자 단계 24\/16\/14/);
+    expect(product).toContain("- 좋은 화면 예 (주된 방향): design/references/ref1.png · 따라 할 점: 바탕과 주 색 버튼");
     expect(git(root, ["status", "--porcelain", "--", "design", "specs"]).trim()).toBe("");
     // 디자인 시스템(N00F)과 화면 노드가 고른 시안을 받는다
     mkdirSync(join(root, "specs/login-screen"), { recursive: true });

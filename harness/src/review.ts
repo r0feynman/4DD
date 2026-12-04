@@ -10,8 +10,7 @@ import { PNG } from "pngjs";
 import { FRAMES_DIR, parseStates, RATIONALE_FILE, SAMPLE_FILE } from "./design.ts";
 import { downscale, imageExt, type Brand } from "./designref.ts";
 import { approvedScreenFeatures } from "./design.ts";
-import { draftsForPage } from "./drafts.ts";
-import { schemeFromSeed } from "./color.ts";
+import { draftPalette, draftsForPage, FEEL_WORD, loadFonts, type Analysis, type Draft, type DraftReference, type DraftReview } from "./drafts.ts";
 import type { ReviewScores, Severity } from "./turn.ts";
 import { GATE_DIR, SPEC_CONFLICT } from "./gate.ts";
 import { DIR, type LedgerEvent } from "./ledger.ts";
@@ -194,6 +193,71 @@ export function imageUri(root: string, rel: string, edge = 1080): string | null 
 /** 시안 카드의 팔레트에 보일 색 역할 (주 색에서 계산) */
 const PALETTE_ROLES = ["primary", "onPrimary", "primaryContainer", "secondaryContainer", "surface", "surfaceContainerHigh", "onSurface", "onSurfaceVariant", "outline", "error"] as const;
 
+/** 레퍼런스의 분석 카드 (이미지가 있는 차례 폴더의 analysis/<ID>.json) */
+function analysisOf(root: string, r: DraftReference): Analysis | null {
+  if (!r.id || !r.image) return null;
+  const m = /^(design\/drafts\/r\d+)\/refs\//.exec(r.image);
+  if (!m) return null;
+  const text = readText(root, `${m[1]}/analysis/${r.id}.json`);
+  if (!text) return null;
+  try {
+    return JSON.parse(text) as Analysis;
+  } catch {
+    return null;
+  }
+}
+
+const swatch = (hex: string) => `<i class="chipsw" style="background:${esc(hex)}"></i>`;
+
+/** 시안의 디자인 값 칩 (어느 레퍼런스에서 왔나) */
+function valuesRow(d: Draft): string {
+  const v = d.values!;
+  const from = (k: string) => (v.from[k] ? `<small>← ${esc(v.from[k])}</small>` : "");
+  const font = loadFonts().find((f) => f.id === v.font);
+  const chips = [
+    `<span class="vchip">${swatch(v.background)}바탕 ${esc(v.background)}${from("background")}</span>`,
+    `<span class="vchip">${swatch(v.primary)}주 색 ${esc(v.primary)} · ${esc(v.primary_use)}${v.primary_ratio !== null ? ` ${Math.round(v.primary_ratio * 100)}%` : ""}${from("primary")}</span>`,
+    v.radius_dp !== null ? `<span class="vchip">둥글기 ${v.radius_dp}dp${from("radius_dp")}</span>` : "",
+    v.side_margin_dp !== null ? `<span class="vchip">좌우 여백 ${v.side_margin_dp}dp${from("side_margin_dp")}</span>` : "",
+    v.type_scale.length ? `<span class="vchip">글자 ${v.type_scale.join("/")}${from("type_scale")}</span>` : "",
+    `<span class="vchip">글꼴 ${esc(font?.family ?? v.font)}${from("font")}</span>`,
+  ].filter(Boolean);
+  return `<div class="vrow"><b>시안 값</b><div class="vchips">${chips.join("")}</div></div>${v.adjust ? `<p class="muted">톤을 바꾼 까닭: ${esc(v.adjust)}</p>` : ""}`;
+}
+
+/** 리뷰의 닮음 대조 요약 (주된 레퍼런스 항목이 시안에 몇 개 보이나) */
+function resemblanceLine(d: Draft, review: DraftReview | null): string {
+  const rows = (review?.resemblance ?? []).filter((x) => x.draft === d.id);
+  if (!rows.length) return "";
+  const main = rows.filter((x) => x.ref === d.main);
+  const base = main.length ? main : rows;
+  const seen = base.filter((x) => x.seen).length;
+  return `<p class="resem">리뷰의 닮음 대조: ${esc(d.main ?? "레퍼런스")} 항목 ${seen}/${base.length}개가 시안에 보임</p>`;
+}
+
+/** 레퍼런스 한 장: 이미지 → 뽑은 값 칩 → 시안에서 적용한 곳 (2026-12-04 오너 결정) */
+function refLink(r: DraftReference, uri: string | null, a: Analysis | null, d: Draft, review: DraftReview | null): string {
+  const m = a?.measured;
+  const est = a?.estimated;
+  const chips = [
+    m ? `<span class="vchip">${swatch(m.background)}바탕 ${esc(m.background)}</span>` : "",
+    m?.primary ? `<span class="vchip">${swatch(m.primary.hex)}주 색 ${esc(m.primary.hex)} · ${esc(m.primary.use)} ${Math.round(m.primary.ratio * 100)}%</span>` : m ? `<span class="vchip">채도 있는 색 없음</span>` : "",
+    m ? `<span class="vchip">색 계열 ${m.chromatic}</span>` : "",
+    m?.side_margin_dp ? `<span class="vchip">좌우 여백 ${m.side_margin_dp.left}dp</span>` : "",
+    m ? `<span class="vchip">내용 띠 ${m.content.bands}</span>` : "",
+    est?.radius_dp !== null && est?.radius_dp !== undefined ? `<span class="vchip">둥글기 ~${est.radius_dp}dp</span>` : "",
+    est?.font_kind ? `<span class="vchip">글꼴 ${esc(est.font_kind)}</span>` : "",
+    est?.type_scale?.length ? `<span class="vchip">글자 ~${est.type_scale.join("/")}</span>` : "",
+  ].filter(Boolean);
+  const feel = a ? (["color", "type", "density", "voice"] as const).map((k) => (a.feel[k] ? `<li><b>${FEEL_WORD[k]}</b> ${esc(a.feel[k])}</li>` : "")).join("") : "";
+  const applied = (d.applied ?? []).filter((x) => x.ref === r.id);
+  const checks = (review?.resemblance ?? []).filter((x) => x.draft === d.id && x.ref === r.id);
+  const appliedList = applied.length ? `<ul class="applied">${applied.map((x) => `<li><span>${esc(x.what)}</span><span class="to">→</span><span>${esc(x.where)}</span></li>`).join("")}</ul>` : "";
+  const checkList = checks.length ? `<p class="checks">${checks.map((x) => `<span class="ck ${x.seen ? "yes" : "no"}" title="${esc(x.where)}">${x.seen ? "✓" : "✗"} ${esc(FEEL_WORD[x.item] ?? x.item)}</span>`).join("")}</p>` : "";
+  return `<li class="rlink${r.main || r.id === d.main ? " main" : ""}">${uri ? `<img src="${uri}" alt="${esc(r.name)}">` : ""}<div><span class="rid">${esc(r.id ?? "")}${r.main || r.id === d.main ? " · 주된 방향" : ""}</span><a href="${esc(r.link)}">${esc(r.name)}</a>${r.screen ? `<small>${esc(r.screen)} 화면</small>` : ""}
+<div class="vchips">${chips.join("")}</div>${feel ? `<ul class="rfeel">${feel}</ul>` : ""}${appliedList ? `<b class="k">시안에 적용</b>${appliedList}` : ""}${checkList}<small>출처 ${esc(r.link)}</small></div></li>`;
+}
+
 /**
  * 시안 고르기 (조각 6, 2026-12-04 오너 결정): 제품 목표 검토 페이지에 지금 차례의 시안을 카드로 나란히.
  * 카드마다 브랜드 방향, 무드보드(계산한 팔레트, 글자 견본, 부품 견본, 레퍼런스 이미지와 출처), 화면 구성 예시 2장, 하네스 추천,
@@ -203,17 +267,18 @@ function draftsSection(root: string, events: LedgerEvent[]): string {
   const page = draftsForPage(root, events);
   if (!page) return `<section class="brand"><span class="k">브랜드 방향</span><p class="muted">시안을 만드는 중입니다. 시안 3개가 나오면 이 페이지에서 고릅니다.</p></section>`;
   const pick = page.review?.pick ?? null;
+  const fonts = loadFonts();
+  const families = [...new Set(page.drafts.map((d) => fonts.find((f) => f.id === d.values?.font)).filter((f): f is NonNullable<typeof f> => !!f).map((f) => `family=${f.family.replace(/ /g, "+")}${f.weights.length > 1 ? `:wght@${f.weights.join(";")}` : ""}`))];
+  const fontLink = families.length ? `<link rel="stylesheet" href="https://fonts.googleapis.com/css2?${families.join("&")}&display=swap">` : "";
   const cards = page.drafts
     .map((d) => {
-      const scheme = (() => {
-        try {
-          return schemeFromSeed(d.seed, d.variant);
-        } catch {
-          return null;
-        }
-      })();
+      const scheme = draftPalette(d);
       const palette = scheme ? PALETTE_ROLES.map((r) => `<span class="sw"><i style="background:${esc(scheme[r])}"></i>${esc(r)}<small>${esc(scheme[r])}</small></span>`).join("") : "";
-      const typeset = [28, 22, 16, 14].map((size, i) => `<div style="font-size:${size}px;font-weight:${i < 2 ? 700 : 400};line-height:1.3;color:${esc(scheme?.onSurface ?? "inherit")}">${i === 0 ? esc(d.name) : i === 1 ? "제목 글자 크기" : i === 2 ? "본문 글자: 가나다 ABC 123" : "라벨 글자"}</div>`).join("");
+      const font = d.values ? fonts.find((f) => f.id === d.values!.font) : undefined;
+      const family = font ? `font-family:'${esc(font.family)}',sans-serif;` : "";
+      const sizes = d.values?.type_scale.length ? d.values.type_scale.slice(0, 4) : [28, 22, 16, 14];
+      const typeset = `${font ? `<p class="fontname">글꼴 ${esc(font.family)} · ${esc(font.kind)} · OFL</p>` : ""}<div class="typebox" style="background:${esc(scheme?.surface ?? "transparent")}">${sizes.map((size, i) => `<div style="${family}font-size:${size}px;font-weight:${i < 2 && (font?.weights.includes(700) ?? true) ? 700 : 400};line-height:1.35;color:${esc(scheme?.onSurface ?? "inherit")}">${i === 0 ? esc(d.name) : i === 1 ? "제목 글자 크기" : i === 2 ? "본문 글자: 가나다 ABC 123" : "라벨 글자"} <small>${size}</small></div>`).join("")}</div>`;
+      const valueChips = d.values ? valuesRow(d) : "";
       const img = (rel: string, edge: number) => imageUri(root, rel, edge);
       const parts = img(d.parts, 900);
       const screens = d.screens.map((s) => {
@@ -223,21 +288,24 @@ function draftsSection(root: string, events: LedgerEvent[]): string {
       const refs = d.references
         .map((r) => {
           const u = r.image ? img(r.image, 500) : null;
-          return `<li>${u ? `<img src="${u}" alt="${esc(r.name)}">` : ""}<div><a href="${esc(r.link)}">${esc(r.name)}</a><span>빌린 점: ${esc(r.borrow)}</span><small>출처 ${esc(r.link)}</small></div></li>`;
+          const a = analysisOf(root, r);
+          if (!a && r.borrow) return `<li>${u ? `<img src="${u}" alt="${esc(r.name)}">` : ""}<div><a href="${esc(r.link)}">${esc(r.name)}</a><span>빌린 점: ${esc(r.borrow)}</span><small>출처 ${esc(r.link)}</small></div></li>`;
+          return refLink(r, u, a, d, page.review);
         })
         .join("");
       const recommended = pick === d.id;
       return `<article class="card draft${recommended ? " picked" : ""}" data-card="DRAFT-${esc(d.id)}" data-draft-box>
 <header><span class="dl">${esc(d.id)}</span><b>${esc(d.name)}</b>${recommended ? '<span class="pickbadge">하네스 추천</span>' : ""}</header>
 <div class="feels">${d.brand.feel.map((f) => `<span class="feel">${esc(f)}</span>`).join("")}</div>
-<div class="brow"><b>주 색</b><span>${esc(d.brand.color)} <code>${esc(d.seed)}</code></span></div><div class="brow"><b>글꼴 성격</b><span>${esc(d.brand.font)}</span></div><div class="brow"><b>피할 것</b><span>${esc(d.brand.avoid)}</span></div>
+<div class="brow"><b>주 색</b><span>${esc(d.brand.color)} <code>${esc(d.values?.primary ?? d.seed)}</code></span></div><div class="brow"><b>글꼴 성격</b><span>${esc(d.brand.font)}</span></div><div class="brow"><b>피할 것</b><span>${esc(d.brand.avoid)}</span></div>
+${valueChips}${resemblanceLine(d, page.review)}
 <p class="why">${esc(d.why)}</p>
 ${recommended && page.review?.pick_why ? `<p class="pickwhy">추천 까닭: ${esc(page.review.pick_why)}</p>` : ""}
 <div class="screens">${screens}</div>
-<details class="mood"><summary>무드보드 (팔레트, 글자, 부품, 레퍼런스 ${d.references.length}개)</summary>
+<details class="mood"${d.values ? " open" : ""}><summary>무드보드 (레퍼런스 ${d.references.length}장 → 뽑은 값 → 적용한 곳, 팔레트, 글자, 부품)</summary>
+<ul class="drefs">${refs}</ul><p class="muted">레퍼런스는 하네스가 공개 자료에서 모은 같은 종류의 실제 앱 화면입니다. 색 조합·배치·여백 같은 스타일은 따르고, 로고·일러스트·문구·아이콘은 옮기지 않습니다. 칩의 색과 비율, 여백은 하네스가 이미지에서 잰 값이고, 둥글기·글꼴 성격은 어림값입니다.</p>
 <div class="swatches">${palette}</div><div class="typeset">${typeset}</div>
-${parts ? `<figure class="frame"><img src="${parts}" alt="부품 견본"><figcaption>부품 견본</figcaption></figure>` : ""}
-<ul class="drefs">${refs}</ul><p class="muted">레퍼런스는 하네스가 공개 자료에서 모았습니다. 배치와 느낌만 빌리고 로고·문구·색 조합은 옮기지 않습니다.</p></details>
+${parts ? `<figure class="frame"><img src="${parts}" alt="부품 견본"><figcaption>부품 견본</figcaption></figure>` : ""}</details>
 <label class="nlabel">시안 ${esc(d.id)}에 대한 의견 (좋은 점, 다듬을 점)</label>
 <textarea rows="2" maxlength="600" data-note="${esc(d.id)}" placeholder="예: 주 색을 조금 더 밝게"></textarea>
 <div class="btns"><button type="button" class="primary" data-draft-send="approve" data-draft="${esc(d.id)}" disabled>이 시안으로 승인</button><button type="button" data-draft-send="refine" data-draft="${esc(d.id)}" disabled>이 시안 다듬기</button></div>
@@ -246,7 +314,7 @@ ${parts ? `<figure class="frame"><img src="${parts}" alt="부품 견본"><figcap
     })
     .join("");
   const order = ["첫", "두", "세", "네", "다섯", "여섯", "일곱", "여덟", "아홉", "열"][page.round - 1] ?? `${page.round}`;
-  return `<section class="drafts"><h2>시안 고르기</h2>
+  return `${fontLink}<section class="drafts"><h2>시안 고르기</h2>
 <p class="muted">하네스가 레퍼런스를 모아 브랜드 방향과 레퍼런스가 서로 다른 시안을 그렸습니다. 하나를 골라 제품 목표와 함께 승인하거나, 마음에 들 때까지 다시 요청할 수 있습니다. 고른 시안이 브랜드 방향이 되고, 그 시안으로 디자인 시스템과 화면을 만듭니다.</p>
 <div class="stats"><div><b>${page.round}</b><span>${order} 번째 차례${page.kind === "refine" ? " (다듬기)" : ""}</span></div><div><b>$${page.cost.toFixed(2)}</b><span>이 차례 비용</span></div><div><b>$${page.total.toFixed(2)}</b><span>지금까지 시안 비용</span></div></div>
 <div class="grid drafts-grid">${cards}</div>
@@ -817,6 +885,8 @@ details.code pre { max-height:320px; overflow:auto; font-size:12px; }
 details.mood summary { cursor:pointer; font-size:13px; font-weight:700; color:var(--P); } .typeset { margin:8px 0; display:flex; flex-direction:column; gap:2px; }
 .drefs { list-style:none; padding:0; margin:8px 0 0; display:flex; flex-direction:column; gap:8px; } .drefs li { display:grid; grid-template-columns: 64px minmax(0,1fr); gap:8px; font-size:13px; } .drefs img { width:64px; border:1px solid var(--line); border-radius:6px; } .drefs div { display:flex; flex-direction:column; } .drefs small { color:var(--muted); overflow-wrap:anywhere; }
 .again { background:var(--surface); border:1.5px dashed var(--P); border-radius:12px; padding:12px 14px; margin-top:12px; display:flex; flex-direction:column; gap:6px; } .again label { font-size:13px; font-weight:700; color:var(--muted); }
+.vrow { display:flex; flex-direction:column; gap:4px; } .vrow > b { font-size:12px; color:var(--muted); } .vchips { display:flex; flex-wrap:wrap; gap:6px; } .vchip { display:inline-flex; align-items:center; gap:5px; font-size:12px; border:1px solid var(--line); border-radius:999px; padding:3px 9px; background:var(--bg); } .vchip small { color:var(--P); font-weight:700; } .chipsw { width:14px; height:14px; border-radius:4px; border:1px solid var(--line); display:inline-block; } .resem { font-size:13px; color:var(--S); margin:0; font-weight:700; } .fontname { font-size:12px; color:var(--muted); margin:0 0 4px; } .typebox { border:1px solid var(--line); border-radius:10px; padding:10px 12px; } .typebox small { font-size:11px; color:var(--muted); font-family:inherit; }
+.drefs li.rlink { align-items:flex-start; grid-template-columns: 104px minmax(0,1fr); } .drefs li.rlink > img { width:104px; } .drefs .vchips { flex-direction:row; flex-wrap:wrap; } .drefs .rfeel li { display:list-item; } .drefs .applied li { grid-template-columns:1fr auto 1fr; } .drefs li.rlink.main { border-left:3px solid var(--P); padding-left:8px; } .rid { font-size:12px; font-weight:700; color:var(--P); } .drefs .rfeel { margin:4px 0; padding-left:16px; font-size:12.5px; } .drefs .rfeel b { color:var(--muted); font-weight:700; margin-right:4px; } .applied { list-style:none; margin:4px 0; padding:0; display:flex; flex-direction:column; gap:4px; } .applied li { display:grid; grid-template-columns:1fr auto 1fr; gap:6px; font-size:12.5px; background:var(--bg); border-radius:8px; padding:6px 8px; } .applied .to { color:var(--P); font-weight:700; } .checks { display:flex; flex-wrap:wrap; gap:4px; margin:4px 0; } .ck { font-size:11.5px; border-radius:6px; padding:2px 6px; } .ck.yes { background:var(--human-bg); color:var(--S); } .ck.no { background:var(--human-bg); color:var(--warn); } .k { font-size:12px; color:var(--muted); }
 .card.draft .nlabel { font-size:13px; font-weight:700; color:var(--muted); } .lockwhy { font-size:13px; color:var(--human); margin:0; } .sent { background:var(--surface); border:2px solid var(--human); border-radius:12px; padding:12px 14px; margin-top:12px; } .sent pre { white-space:pre-wrap; overflow-wrap:anywhere; font:inherit; margin:6px 0; }
 .card.draft textarea, .again textarea { font:inherit; width:100%; border:1px solid var(--line); border-radius:10px; padding:6px 8px; background:var(--bg); color:var(--fg); }
 .card.draft .btns, .again .btns { display:flex; gap:8px; } .card.draft button, .again button { font:inherit; border-radius:10px; border:1.5px solid var(--P); background:var(--surface); color:var(--P); padding:8px 14px; min-height:44px; cursor:pointer; } .card.draft button.primary { background:var(--P); color:var(--surface); font-weight:700; } .card.draft button:disabled, .again button:disabled { opacity:.45; cursor:default; }

@@ -94,7 +94,7 @@
 | 4 | 검토 페이지의 레퍼런스 칸, 가린 전후 비교 페이지 | 끝 (N00 페이지의 브랜드 방향 카드와 좋은 화면 예·사진도 승인 해시에, N04 페이지의 화면 리뷰 등급·점수·프레임마다 등급 칩·견본·근거 기록·「디자인 시스템부터 다시」 안내, `4dd blind`(가린 A·B 페이지와 열쇠, `--decode`), 버전 0.19.0) |
 | 5 | 디자인 하네스가 알아서 (2026-12-04 오너 결정) | 끝 (화면 패턴 `design/patterns/login.md`·`form.md`와 맥락 항목 `screen_patterns`, 색 계산 `@material/material-color-utilities` 0.3.0과 `4dd color`, `design_contrast`가 근거 기록의 seed로 다시 계산, N00 브랜드 방향 초안, 사진 길은 선택, 버전 0.20.0) |
 | 6 | 시안 3개 (2026-12-04 오너 결정) | 끝 (N00F 부분 차례 research(웹)·drafts(시안마다 한 차례), 원장 `part`·`round`, `design/drafts/r<차례>/`, 관문 `drafts_complete`, 시안 리뷰와 추천 `review.json`, 제품 목표 검토 페이지의 시안 카드·무드보드·차례 비용, `4dd drafts again|refine`, `4dd human approve --draft`, 고른 시안을 브랜드 방향·`design/references/`로, 맥락 항목 `draft`, 버전 0.21.0) |
-| 7 | 실제 실행 Claude: 「로그인 화면」 전후와 오너 평가 | 전 |
+| 7 | 실제 실행 Claude: 「로그인 화면」 전후와 오너 평가 | 진행 중. 실행 중 오너 의견으로 고침: 시안 페이지 버튼(카드마다 의견, 어느 버튼이든 모두 보냄, 보낸 글·잠긴 까닭, 차례 중에 더한 말로 차례 다시, 버전 0.22.0), 레퍼런스를 제대로 파악하기(레퍼런스 먼저·같은 종류의 실제 앱 화면 3~5장·분석 카드 `analysis/<ID>.json`과 `4dd measure`·분석 값을 시안의 `values`로·글꼴 목록 `design/fonts.json`·닮음 대조 `resemblance`와 새 P1·모방 규칙 좁힘·시안 페이지의 레퍼런스 → 뽑은 값 → 적용한 곳, 버전 0.23.0) |
 
 #### 하네스 버전 올리는 법 (조각 5)
 
@@ -156,9 +156,11 @@ src/blind.ts                가린 전후 비교 페이지와 열쇠, 오너의 
 src/draftplan.ts            시안 차례 정하기: 원장만 보고 차례 번호·종류·다음 부분, 고른 시안 (조각 6)
 src/drafts.ts               시안: 레퍼런스·시안 차례 돌리기, 관문, 시안 리뷰, 페이지용 시안, 고른 시안을 제품 목표로 (조각 6)
 src/color.ts                색 계산: 주 색에서 Material 3 색 역할과 대비 (4dd color, 관문의 seed 견주기, 조각 6)
+src/measure.ts              레퍼런스 화면 이미지(PNG)에서 잴 수 있는 값: 바탕색, 색 코드와 면적, 주 색(면·강조점), 좌우 여백, 내용 띠 (4dd measure, 분석 카드, 조각 6)
 design/patterns/            화면 패턴: 화면 종류마다 잘 만든 앱들이 공통으로 하는 것과 피할 흔한 기본값 (글만, 조각 6)
 design/principles.md        디자인 원칙과 Material 3 규칙 (하네스 공통, 디자인 노드와 리뷰가 받음, 조각 6)
 design/critique-rubric.md   디자인 리뷰 루브릭: 등급 P0~P3, 닐슨 휴리스틱 0~4점, 4DD의 P1 목록 (Impeccable 옮김, 조각 6)
+design/fonts.json           글꼴 목록: 성격이 다른 OFL 한글 글꼴 다섯과 google/fonts 원본 파일의 커밋·git 해시 (시안과 디자인 시스템이 고름, 조각 6)
 nodes/nodes.yaml            노드 정의의 원본 (Stage 2)
 nodes/instructions/         작업 세션과 리뷰 세션이 받는 노드 지시문
 skills/4dd-po/              PO 창구 스킬 원본 (4dd init이 프로젝트의 .claude/skills/로 넣음)

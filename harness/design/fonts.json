@@ -1,0 +1,61 @@
+{
+  "about": "하네스 글꼴 목록 (조각 6, 2026-12-04 오너 결정). 시안과 디자인 시스템은 이 가운데 레퍼런스의 글자 성격에 맞는 하나를 고른다. 모두 SIL Open Font License 1.1(상업 사용 가능)이고 Google Fonts라 Figma 기본 글꼴 목록에 있다. 라이선스는 google/fonts 저장소의 OFL.txt와 METADATA.pb(license: \"OFL\")로 확인했다(2026-12-04). 앱에 넣는 원본 파일은 아래 커밋의 경로와 git 해시로 고정한다.",
+  "source": { "repo": "google/fonts", "commit": "ea38d571f5afd617cab890d5e86377c75ced3e99", "raw": "https://raw.githubusercontent.com/google/fonts/ea38d571f5afd617cab890d5e86377c75ced3e99/" },
+  "kinds": ["중립", "각진", "기하학", "둥근", "명조"],
+  "fonts": [
+    {
+      "id": "noto-sans-kr",
+      "family": "Noto Sans KR",
+      "kind": "중립",
+      "character": "또렷하고 중립적인 고딕. 어느 제품에도 무난하지만 개성이 적음",
+      "weights": [400, 500, 700],
+      "license": "OFL-1.1",
+      "files": [{ "path": "ofl/notosanskr/NotoSansKR[wght].ttf", "git_sha": "b386890ba945e1f39448a6b59f20c5d194f58808", "bytes": 10414588, "weights": "100-900 (가변)" }]
+    },
+    {
+      "id": "ibm-plex-sans-kr",
+      "family": "IBM Plex Sans KR",
+      "kind": "각진",
+      "character": "획 끝이 각지고 기술적인 고딕. 도구, 금융, 업무 앱",
+      "weights": [400, 700],
+      "license": "OFL-1.1",
+      "files": [
+        { "path": "ofl/ibmplexsanskr/IBMPlexSansKR-Regular.ttf", "git_sha": "71f8a43b5763be2bc881c6d957c3111bd842d783", "bytes": 2797100, "weights": "400" },
+        { "path": "ofl/ibmplexsanskr/IBMPlexSansKR-Bold.ttf", "git_sha": "b2d9d12b0639f4e37ec3387db727a32e54bb1563", "bytes": 2875584, "weights": "700" }
+      ]
+    },
+    {
+      "id": "gothic-a1",
+      "family": "Gothic A1",
+      "kind": "기하학",
+      "character": "반듯하고 기하학적인 고딕, 굵기 아홉. 굵기 대비가 큰 현대적인 앱",
+      "weights": [400, 700],
+      "license": "OFL-1.1",
+      "files": [
+        { "path": "ofl/gothica1/GothicA1-Regular.ttf", "git_sha": "f35bc30260e15fc76c97c79fbbc40d86b452c9f2", "bytes": 2295400, "weights": "400" },
+        { "path": "ofl/gothica1/GothicA1-Bold.ttf", "git_sha": "2513d58d80eae549ed176e0dfa9718e5e9899713", "bytes": 2287068, "weights": "700" }
+      ]
+    },
+    {
+      "id": "gowun-dodum",
+      "family": "Gowun Dodum",
+      "kind": "둥근",
+      "character": "둥글고 부드러운 손맛의 고딕, 보통 굵기 하나. 생활, 기록, 다정한 앱 (굵은 글자는 크기로 위계를 냄)",
+      "weights": [400],
+      "license": "OFL-1.1",
+      "files": [{ "path": "ofl/gowundodum/GowunDodum-Regular.ttf", "git_sha": "2d87cc83583a37bd7828c638eb9bab6df3cf596c", "bytes": 7229088, "weights": "400" }]
+    },
+    {
+      "id": "gowun-batang",
+      "family": "Gowun Batang",
+      "kind": "명조",
+      "character": "부드러운 명조(바탕). 종이·노트·책 같은 차분한 앱의 제목",
+      "weights": [400, 700],
+      "license": "OFL-1.1",
+      "files": [
+        { "path": "ofl/gowunbatang/GowunBatang-Regular.ttf", "git_sha": "f466518a681280c0d8ee1b35de520c4ea3127630", "bytes": 8433296, "weights": "400" },
+        { "path": "ofl/gowunbatang/GowunBatang-Bold.ttf", "git_sha": "5c89211eaffc15f718f050269e0ee8f76eefd644", "bytes": 8178712, "weights": "700" }
+      ]
+    }
+  ]
+}
