@@ -128,6 +128,11 @@ describe("레퍼런스 먼저 (레퍼런스 차례의 관문)", () => {
     research(1, (d) => d, { shortage: "로그인 화면 PNG를 시안마다 3장 찾지 못함 (B 방향 1장)" });
     const r = checkResearch(root, 1);
     expect(r).toMatchObject({ ok: false, shortage: expect.stringContaining("B 방향 1장") });
+    // 묶음으로 쓴 보고도 알아본다 (요약이 있으면 요약)
+    research(1, (d) => d, { shortage: { summary: "무료 출처에서 같은 종류 화면이 모자람", missing: ["A 토스: 로그인 1장"] } });
+    expect(checkResearch(root, 1)).toMatchObject({ ok: false, shortage: "무료 출처에서 같은 종류 화면이 모자람" });
+    research(1, (d) => d, { shortage: { missing: ["C 당근: 홈 1장"] } });
+    expect(checkResearch(root, 1).shortage).toContain("C 당근: 홈 1장");
   });
 
   describe("시안의 디자인 값은 분석 값에서", () => {

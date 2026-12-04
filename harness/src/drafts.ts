@@ -196,7 +196,9 @@ export function readResearch(root: string, round: number): { directions: Directi
     return dir;
   });
   const r = raw as { shortage?: unknown; screen?: unknown };
-  return { directions, problems, ...(str(r.shortage) ? { shortage: str(r.shortage) } : {}), ...(str(r.screen) ? { screen: str(r.screen) } : {}) };
+  // 모자람 보고는 글이나 묶음(요약, 찾은 것, 모자란 것)으로 온다 (r5 실행에서 찾음: 묶음이면 못 알아보고 다시 시킴)
+  const shortage = typeof r.shortage === "string" ? str(r.shortage) : r.shortage && typeof r.shortage === "object" ? str((r.shortage as { summary?: unknown }).summary) || JSON.stringify(r.shortage) : "";
+  return { directions, problems, ...(shortage ? { shortage } : {}), ...(str(r.screen) ? { screen: str(r.screen) } : {}) };
 }
 
 /** 레퍼런스를 분석 카드로 파악한 차례인가 (2026-12-04부터: 레퍼런스마다 ID) */
@@ -228,7 +230,7 @@ export function readAnalysis(root: string, round: number, id: string): { analysi
   const typeScale = Array.isArray(est.type_scale) ? est.type_scale.map(num).filter((x): x is number => x !== null) : [];
   const fontKind = str(est.font_kind) || null;
   if (typeScale.length < 2) problems.push(`분석 카드 ${id}: estimated.type_scale(눈으로 어림한 글자 크기 단계)은 두 개 이상입니다`);
-  if (num(est.radius_dp) === null) problems.push(`분석 카드 ${id}: estimated.radius_dp(모서리 둥글기 어림값)가 없습니다`);
+  // 둥글기는 화면에 둥근 것이 없으면 비워 둘 수 있다 (r4·r5 실행에서 찾음: 지시문은 「보이지 않으면 null」인데 관문이 막아 레퍼런스 차례를 다시 함)
   const kinds = (() => {
     try {
       return (JSON.parse(readFileSync(FONTS_FILE, "utf8")) as { kinds?: string[] }).kinds ?? [];
