@@ -67,6 +67,8 @@ export const GATE_CHECKS = [
   "retro_evidence", "learnings_append_only",
   // 조각 5 (N44 거르기: 거를 후보마다 규칙·스펙에 둘 것·한 번뿐과 까닭, 규칙인 지시문 후보는 노드와 한 줄)
   "triage_complete",
+  // 조각 6 (N00F: 글자·바탕 대비 4.5:1, 글자 다섯 단계와 4의 배수 간격, 디자인 근거 기록의 칸과 근거 줄)
+  "design_contrast", "design_scale", "rationale_complete",
 ] as const;
 /** 검토 페이지에 넣을 수 있는 것 (조각 2) */
 export const REVIEW_ITEMS = ["story", "spec", "scenarios", "sprint", "design", "tasks", "review_results", "states", "frames", "design_system", "product", "retro"] as const;
@@ -89,6 +91,11 @@ const OnFailSchema = z.strictObject({
   confirm: z.union([z.boolean(), z.literal("reviewer")]).optional(),
   /** confirm: reviewer일 때 확인하는 리뷰 세션의 지시문 (nodes.yaml 기준 경로) */
   review: z.string().min(1).optional(),
+  /**
+   * 사람이 되돌리며 고를 수 있는 다른 출발점 (조각 6: N04 design_wrong에서 PO가 「디자인 시스템부터」를 고르면 N03F 대신 N00F).
+   * 그 기능 앞에 이미 N04를 통과한 화면 기능이 없을 때만 고를 수 있다 (PO 창구가 막음). 실패 원인 단어는 그대로다
+   */
+  alt: NodeId.optional(),
 });
 
 /** 원인 단어 없이 실패했을 때 갈 곳 (N12 → N01처럼 원인을 가르지 않는 판단 노드) */
@@ -329,6 +336,11 @@ export function parseNodes(text: string, dir: string): NodeSet {
         else if (!existsSync(join(dir, r.review))) problems.push(`${id}: 리뷰 지시문 파일이 없습니다 (${r.review})`);
         if (r.goto !== "human" && exists(r.goto) && nodes[r.goto].stage !== n.stage) problems.push(`${id}: 리뷰 세션이 확인하는 원인은 같은 스테이지의 노드로만 갑니다 (${r.goto})`);
       } else if (r.review) problems.push(`${id}: review는 confirm: reviewer에만 씁니다`);
+      if (r.alt) {
+        if (!exists(r.alt)) problems.push(`${id}: alt ${r.alt}는 정의되지 않은 노드입니다`);
+        else if (nodes[r.alt].stage !== n.stage) problems.push(`${id}: alt ${r.alt}는 같은 스테이지의 노드여야 합니다`);
+        if (n.actor !== "human") problems.push(`${id}: alt는 사람이 되돌리는 노드에만 씁니다`);
+      }
       // 앞 스테이지로 돌아가는 경로는 다음 승인(패킷)에서 돌아올 곳(then)이 있어야 하고, 사람이 먼저 승인해야 한다
       if (r.goto !== "human" && exists(r.goto) && nodes[r.goto].stage < n.stage) {
         if (!r.then) problems.push(`${id}: 앞 스테이지(${r.goto})로 돌아가는 경로에는 승인 뒤 돌아올 곳(then)이 있어야 합니다`);
@@ -390,6 +402,11 @@ export function failRoute(set: NodeSet, id: string, cause: Cause): Route | null 
     if (causes.includes(cause)) return { goto: r.goto, ...(r.then ? { then: r.then } : {}), ...(r.confirm === true ? { confirm: true } : {}), ...(r.confirm === "reviewer" && r.review ? { reviewer: r.review } : {}) };
   }
   return null;
+}
+
+/** 이 원인으로 되돌릴 때 사람이 고를 수 있는 다른 출발점 (조각 6: N04 design_wrong → N00F 「디자인 시스템부터」) */
+export function altRoute(set: NodeSet, id: string, cause: Cause): string | null {
+  return getNode(set, id).on_fail.find((r) => (Array.isArray(r.when) ? r.when : [r.when]).includes(cause))?.alt ?? null;
 }
 
 /**

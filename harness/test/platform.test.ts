@@ -282,14 +282,16 @@ describe("디자인 산출물 관문 (조각 3)", () => {
     expect(checkTokens(root).ok).toBe(true);
   });
 
-  it("Code Connect: 컴포넌트 넷이 노드와 코드 파일에 이어져야 통과", () => {
+  it("Code Connect: 부품 여덟이 노드와 코드 파일에 이어져야 통과 (조각 6에서 넷 → 여덟)", () => {
     put("design/code-connect.json", JSON.stringify([{ component: "Button", figma: "1:2", code: "mobile/ui/Button.tsx" }]));
     put("mobile/ui/Button.tsx", "export {};\n");
     const r = checkCodeConnect(root);
     expect(r.ok).toBe(false);
     expect(r.detail).toContain("TextField: 연결 없음");
-    const all = ["Button", "TextField", "Text", "Banner"].map((c, i) => ({ component: c, figma: `1:${i + 2}`, code: `mobile/ui/${c}.tsx` }));
+    const all = ["Button", "TextField", "Text", "Banner", "AppBar", "Card", "ListItem", "IconButton"].map((c, i) => ({ component: c, figma: `1:${i + 2}`, code: `mobile/ui/${c}.tsx` }));
     for (const c of all) put(c.code, "export {};\n");
+    put("design/code-connect.json", JSON.stringify(all.slice(0, 4)));
+    expect(checkCodeConnect(root).detail).toContain("AppBar: 연결 없음");
     put("design/code-connect.json", JSON.stringify(all));
     expect(checkCodeConnect(root).ok).toBe(true);
   });

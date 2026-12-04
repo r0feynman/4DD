@@ -1,6 +1,9 @@
 // 조각 3: 디자인 산출물의 형식과 관문 검사 (N00F 디자인 시스템, N03W 화면 상태, N03F 완성 화면).
 //
 //   design/tokens.json         Figma 변수를 옮긴 값 (color, space, font, radius). 앱 테마(mobile/theme.ts)는 이 파일을 그대로 가져다 씀
+//                              조각 6: color는 Material 3 역할 이름, font는 글자 단계마다 {size, lineHeight, weight}
+//   design/rationale.md        디자인 근거 기록 (조각 6, N00F가 그리기 전에 씀)
+//   design/sample.png          디자인 시스템 페이지의 견본 프레임 이미지 (조각 6, N04 검토 페이지에 보임)
 //   design/code-connect.json   기본 컴포넌트마다 Figma 노드와 코드 파일의 짝
 //   specs/<기능>/states.md     화면 시나리오마다 다섯 상태(성공, 실패, 빈 상태, 로딩, 오류)의 와이어프레임, 또는 「화면 없음: 이유」
 //   .feature의 「# figma: <node-id>」 시나리오의 끝 화면 프레임 (N03F가 시나리오 위에 붙임)
@@ -11,6 +14,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { git } from "./git.ts";
+import { RATIONALE_FILE } from "./designref.ts";
 import { featureFiles, readText } from "./plan.ts";
 import { parseFeature } from "./trace.ts";
 
@@ -18,8 +22,8 @@ export const TOKENS_FILE = "design/tokens.json";
 export const CODE_CONNECT_FILE = "design/code-connect.json";
 export const THEME_FILE = "mobile/theme.ts";
 export const TOKEN_GROUPS = ["color", "space", "font", "radius"] as const;
-/** 디자인 시스템의 첫 컴포넌트 넷 (조각 3 정한 것: 최소로 시작) */
-export const BASE_COMPONENTS = ["Button", "TextField", "Text", "Banner"] as const;
+/** 디자인 시스템의 부품 여덟 (조각 3은 넷으로 시작, 조각 6이 앱 바·카드·목록 줄·아이콘 버튼을 더함) */
+export const BASE_COMPONENTS = ["Button", "TextField", "Text", "Banner", "AppBar", "Card", "ListItem", "IconButton"] as const;
 export const SCREEN_STATES = ["성공", "실패", "빈 상태", "로딩", "오류"] as const;
 const FIGMA_NODE = /^\d+[:-]\d+$/;
 const FIGMA_LINE = /^\s*#\s*figma:\s*(\S+)\s*$/;
@@ -210,4 +214,147 @@ export function checkFrames(root: string, feature: string): CheckResult {
   return problems.length
     ? { ok: false, detail: `완성 화면 프레임이 모자랍니다:\n  - ${problems.join("\n  - ")}` }
     : { ok: true, detail: `화면 시나리오 ${screens.size}개에 프레임이 붙어 있습니다` };
+}
+
+// ---------------------------------------------------------------- 조각 6: 디자인 시스템의 기계 검사 (리뷰 전)
+
+export { RATIONALE_FILE };
+
+export const SAMPLE_FILE = "design/sample.png";
+/** Material 3 색 역할 가운데 디자인 시스템이 꼭 두는 것 (harness/design/principles.md 「색 역할」) */
+export const COLOR_ROLES = [
+  "primary", "onPrimary", "primaryContainer", "onPrimaryContainer", "secondaryContainer", "onSecondaryContainer",
+  "surface", "surfaceContainerLow", "surfaceContainer", "surfaceContainerHigh", "onSurface", "onSurfaceVariant",
+  "outline", "outlineVariant", "error", "onError", "errorContainer", "onErrorContainer",
+] as const;
+/** 글자와 바탕의 대비 (원칙 7: 4.5:1 이상) */
+export const MIN_CONTRAST = 4.5;
+export const MIN_TYPE_STEPS = 5;
+export const MIN_BODY_SIZE = 14;
+export const RATIONALE_SECTIONS = ["주된 방향", "흔한 기본값 점검", "빌린 특징", "토큰 근거", "하지 않을 것"] as const;
+export const RATIONALE_MAX_LINES = 40;
+
+function readTokens(root: string): { tokens: Record<string, unknown> } | { error: string } {
+  const text = readText(root, TOKENS_FILE);
+  if (text === null) return { error: `${TOKENS_FILE}이 없습니다` };
+  try {
+    const t = JSON.parse(text) as unknown;
+    return t && typeof t === "object" && !Array.isArray(t) ? { tokens: t as Record<string, unknown> } : { error: `${TOKENS_FILE}은 객체여야 합니다` };
+  } catch (e) {
+    return { error: `${TOKENS_FILE}을 JSON으로 읽지 못했습니다: ${(e as Error).message}` };
+  }
+}
+
+/** #RGB, #RRGGBB, #RRGGBBFF → [r, g, b] (0~255). 투명도가 있거나 다른 꼴이면 null */
+export function parseHex(v: unknown): [number, number, number] | null {
+  if (typeof v !== "string") return null;
+  let h = v.trim().replace(/^#/, "");
+  if (/^[0-9a-f]{3}$/i.test(h)) h = h.split("").map((c) => c + c).join("");
+  if (/^[0-9a-f]{8}$/i.test(h) && /ff$/i.test(h)) h = h.slice(0, 6);
+  if (!/^[0-9a-f]{6}$/i.test(h)) return null;
+  return [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16)) as [number, number, number];
+}
+
+/** WCAG 2 대비 (1~21) */
+export function contrastRatio(a: [number, number, number], b: [number, number, number]): number {
+  const lum = (c: [number, number, number]) => {
+    const [r, g, bl] = c.map((x) => {
+      const s = x / 255;
+      return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * bl;
+  };
+  const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+/**
+ * N00F design_contrast: color 묶음에 Material 3 역할이 있고, 글자 색(on…)과 그 바탕의 대비가 4.5:1 이상.
+ * 짝: onX ↔ X, 그리고 onSurface·onSurfaceVariant ↔ surfaceContainer… (면 위의 글자). 누를 수 없는 상태(disabled)는 뺀다
+ */
+export function checkContrast(root: string): CheckResult {
+  const r = readTokens(root);
+  if ("error" in r) return { ok: false, detail: r.error };
+  const color = (r.tokens.color ?? {}) as Record<string, unknown>;
+  const problems: string[] = [];
+  const missing = COLOR_ROLES.filter((k) => !(k in color));
+  if (missing.length) problems.push(`Material 3 색 역할이 없습니다: ${missing.join(", ")} (color의 이름은 역할 이름 그대로)`);
+  const pairs: [string, string][] = [];
+  for (const k of Object.keys(color)) {
+    if (/disabled/i.test(k)) continue;
+    const m = /^on([A-Z]\w*)$/.exec(k);
+    if (!m) continue;
+    const base = m[1][0].toLowerCase() + m[1].slice(1);
+    if (base in color) pairs.push([k, base]);
+  }
+  for (const fg of ["onSurface", "onSurfaceVariant"]) for (const bg of Object.keys(color).filter((k) => /^surfaceContainer/.test(k))) if (fg in color) pairs.push([fg, bg]);
+  const low: string[] = [];
+  for (const [fg, bg] of pairs) {
+    const a = parseHex(color[fg]);
+    const b = parseHex(color[bg]);
+    if (!a || !b) {
+      problems.push(`${!a ? fg : bg}의 값이 #RRGGBB가 아닙니다 (${String(!a ? color[fg] : color[bg])}). 글자와 바탕 색은 투명도 없이 씁니다`);
+      continue;
+    }
+    const c = contrastRatio(a, b);
+    if (c < MIN_CONTRAST) low.push(`${fg} ${String(color[fg])} / ${bg} ${String(color[bg])} = ${c.toFixed(2)}:1`);
+  }
+  if (low.length) problems.push(`글자와 바탕의 대비가 ${MIN_CONTRAST}:1보다 낮습니다: ${low.join(" · ")}`);
+  return problems.length
+    ? { ok: false, detail: `색 대비 (design_contrast):\n  - ${problems.join("\n  - ")}` }
+    : { ok: true, detail: `Material 3 색 역할 ${COLOR_ROLES.length}개가 있고 글자·바탕 짝 ${pairs.length}개가 모두 ${MIN_CONTRAST}:1 이상입니다` };
+}
+
+/** N00F design_scale: 글자 단계가 다섯 이상(크기·굵기가 다른 것), 본문(body…)은 14 이상, 줄 높이가 있음, 간격은 4의 배수 */
+export function checkScale(root: string): CheckResult {
+  const r = readTokens(root);
+  if ("error" in r) return { ok: false, detail: r.error };
+  const font = (r.tokens.font ?? {}) as Record<string, unknown>;
+  const space = (r.tokens.space ?? {}) as Record<string, unknown>;
+  const problems: string[] = [];
+  const steps = Object.entries(font).filter(([, v]) => v && typeof v === "object" && typeof (v as { size?: unknown }).size === "number") as [string, { size: number; lineHeight?: unknown; weight?: unknown }][];
+  const kinds = new Set(steps.map(([, v]) => `${v.size}/${String(v.weight ?? "")}`));
+  if (kinds.size < MIN_TYPE_STEPS) problems.push(`글자 단계가 ${kinds.size}개입니다. 크기나 굵기가 다른 단계를 ${MIN_TYPE_STEPS}개 이상 둡니다 (font.<이름>: {size, lineHeight, weight}, 예: headlineMedium, titleLarge, bodyLarge, bodyMedium, labelLarge)`);
+  for (const [k, v] of steps) {
+    if (/^body/i.test(k) && v.size < MIN_BODY_SIZE) problems.push(`본문 글자 ${k}가 ${v.size}입니다 (${MIN_BODY_SIZE} 이상)`);
+    if (typeof v.lineHeight !== "number" || v.lineHeight < v.size) problems.push(`${k}에 줄 높이(lineHeight, 글자 크기 이상)가 없습니다`);
+  }
+  const bad = Object.entries(space).filter(([k, v]) => typeof v === "number" && v % 4 !== 0 && !(/^(hairline|border|stroke)/i.test(k) && v <= 2));
+  if (bad.length) problems.push(`간격이 4의 배수가 아닙니다: ${bad.map(([k, v]) => `${k} ${String(v)}`).join(", ")} (선 두께는 hairline·border로 시작하는 이름, 2 이하)`);
+  if (!Object.values(space).some((v) => typeof v === "number")) problems.push("간격(space) 값이 없습니다");
+  return problems.length
+    ? { ok: false, detail: `글자 단계와 간격 (design_scale):\n  - ${problems.join("\n  - ")}` }
+    : { ok: true, detail: `글자 단계 ${kinds.size}개 (${steps.map(([k, v]) => `${k} ${v.size}`).join(", ")}), 간격이 모두 4의 배수입니다` };
+}
+
+/**
+ * N00F rationale_complete: 디자인 근거 기록에 다섯 칸이 있고 비지 않았으며, 토큰 근거에 묶음 넷(color, space, font, radius)과
+ * 부품 여덟마다 「- 이름: 근거」 줄이 있고, 40줄 안이다
+ */
+export function checkRationale(root: string): CheckResult {
+  const text = readText(root, RATIONALE_FILE);
+  if (text === null) return { ok: false, detail: `${RATIONALE_FILE}이 없습니다. 디자인 시스템을 그리기 전에 근거 기록을 먼저 씁니다` };
+  const problems: string[] = [];
+  const sec = new Map<string, string[]>();
+  let cur: string | null = null;
+  for (const line of text.split(/\r?\n/)) {
+    const h = /^##\s+(.+?)\s*$/.exec(line);
+    if (h) {
+      cur = h[1];
+      sec.set(cur, []);
+    } else if (cur && /^\s*[-*]\s+\S/.test(line)) sec.get(cur)!.push(line.replace(/^\s*[-*]\s+/, "").trim());
+  }
+  const missing = RATIONALE_SECTIONS.filter((s) => !sec.has(s));
+  if (missing.length) problems.push(`칸이 없습니다: ${missing.map((s) => `## ${s}`).join(", ")}`);
+  const empty = RATIONALE_SECTIONS.filter((s) => sec.has(s) && !sec.get(s)!.length);
+  if (empty.length) problems.push(`빈 칸: ${empty.map((s) => `## ${s}`).join(", ")} (없으면 「- 없음: 까닭」)`);
+  const lines = sec.get("토큰 근거") ?? [];
+  const has = (name: string) => lines.some((l) => new RegExp(`^\`?${name}\`?\\s*[:：]\\s*\\S`).test(l));
+  const noReason = [...TOKEN_GROUPS, ...BASE_COMPONENTS].filter((n) => !has(n));
+  if (sec.has("토큰 근거") && noReason.length) problems.push(`토큰 근거에 근거 줄이 없는 묶음·부품: ${noReason.join(", ")} (「- color: …」처럼 한 줄씩)`);
+  const n = text.split(/\r?\n/).filter((l) => l.trim()).length;
+  if (n > RATIONALE_MAX_LINES) problems.push(`${n}줄입니다 (${RATIONALE_MAX_LINES}줄 안)`);
+  return problems.length
+    ? { ok: false, detail: `디자인 근거 기록 (rationale_complete):\n  - ${problems.join("\n  - ")}` }
+    : { ok: true, detail: `디자인 근거 기록에 다섯 칸과 묶음 ${TOKEN_GROUPS.length}개·부품 ${BASE_COMPONENTS.length}개의 근거가 있습니다 (${n}줄)` };
 }

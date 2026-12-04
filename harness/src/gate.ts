@@ -8,7 +8,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { join } from "node:path";
 import type { Config } from "./config.ts";
 import { appendEvent, DIR, nextId, readEvents, type LedgerEvent } from "./ledger.ts";
-import { checkCodeConnect, checkFrames, checkStates, checkTokens, FRAMES_DIR } from "./design.ts";
+import { checkContrast, checkRationale, checkScale, checkCodeConnect, checkFrames, checkStates, checkTokens, FRAMES_DIR } from "./design.ts";
 import { compareShot, describe as describeVisual, visualSettings } from "./visual.ts";
 import { changedFiles } from "./git.ts";
 import { baselineDiff } from "./lock.ts";
@@ -493,6 +493,13 @@ function planCheck(name: GateCheck, ctx: GateContext, events: LedgerEvent[]): Ga
     // 조각 3: 디자인 산출물 (N00F, N03W, N03F)
     case "tokens_match":
       return { name, ...checkTokens(root) };
+    // 조각 6: 디자인 시스템의 기계 검사 (리뷰 전)
+    case "design_contrast":
+      return { name, ...checkContrast(root) };
+    case "design_scale":
+      return { name, ...checkScale(root) };
+    case "rationale_complete":
+      return { name, ...checkRationale(root) };
     case "code_connect_complete":
       return { name, ...checkCodeConnect(root) };
     case "states_complete":

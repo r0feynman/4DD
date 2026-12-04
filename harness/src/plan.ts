@@ -115,7 +115,8 @@ export function reviewFilesFor(root: string, feature: string, items: readonly st
       const ids = featureFiles(root, feature).flatMap((f) => parseFeature(readText(root, f) ?? "", f).scenarios.map((s) => s.id));
       files.push(...ids.map((id) => `design/frames/${id}.png`).filter(have));
     }
-    if (item === "design_system") files.push(...["design/figma.json", "design/tokens.json", "design/code-connect.json"].filter(have));
+    // 조각 6: 디자인 근거 기록과 견본 프레임 이미지도 (있는 파일만)
+    if (item === "design_system") files.push(...["design/figma.json", "design/tokens.json", "design/code-connect.json", "design/rationale.md", "design/sample.png"].filter(have));
   }
   return files;
 }

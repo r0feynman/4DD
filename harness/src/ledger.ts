@@ -108,6 +108,21 @@ export const EventSchema = z.discriminatedUnion("type", [
     figma_calls: z.strictObject({ read: z.number().int().min(0), write: z.number().int().min(0) }).optional(),
     /** 노드 안의 다른 차례 (조각 5 4단계): promote = N44 뒤 승격 리뷰(L1). 노드의 통과·실패와 상관없이 그 차례의 비용만 남긴다 */
     part: z.enum(["promote"]).optional(),
+    /**
+     * 디자인 노드 리뷰의 등급과 점수 (조각 6). 숫자만 남긴다: 등급별 지적 수, 닐슨 휴리스틱 합계와 매긴 수(N03F),
+     * 「다른 제품이 그대로 써도 되나」(N00F·N03F). 합격은 등급(P0·P1 없음)으로만 가르고 점수는 회고의 추이로 쓴다
+     */
+    review_scores: z
+      .strictObject({
+        p0: z.number().int().min(0),
+        p1: z.number().int().min(0),
+        p2: z.number().int().min(0),
+        p3: z.number().int().min(0),
+        heuristics: z.number().int().min(0).max(40).optional(),
+        applicable: z.number().int().min(0).max(10).optional(),
+        generic: z.boolean().optional(),
+      })
+      .optional(),
   }),
   z.strictObject({
     type: z.literal("gate_run"),

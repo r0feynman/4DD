@@ -17,7 +17,7 @@ import { getNode, instructionPath, resolveWrites, type NodeDef, type NodeSet } f
 import { e2eFile, featureFiles, featureIds, featurePath, readSprint, readText, sections, SPRINT_FILE } from "./plan.ts";
 import { checkProject, featureNames, nextIds, parseSpec, parseTasks, scenariosForTask, type FeatureTrace } from "./trace.ts";
 import { PRODUCT_FILE, projectHasScreens, readProduct } from "./product.ts";
-import { BRAND_ID, BRAND_SECTION, parseBrand, PRINCIPLES_FILE, PRINCIPLES_ID, RATIONALE_FILE, REFS_DIR, refFiles, sessionImage } from "./designref.ts";
+import { BRAND_ID, BRAND_SECTION, parseBrand, PRINCIPLES_FILE, PRINCIPLES_ID, RATIONALE_FILE, REFS_DIR, refFiles, RUBRIC_FILE, RUBRIC_ID, sessionImage } from "./designref.ts";
 import { verifyBrief } from "./sprintreview.ts";
 import { feedbackBrief, KIND_WORD, readQuote, reopening, reopenIndex } from "./feedback.ts";
 import { loadState } from "./state.ts";
@@ -128,6 +128,12 @@ export function buildContext(opts: ContextOptions): BuiltContext {
       parts.push(notesSection(notes));
       for (const n of notes) loaded.push({ kind: "learning", id: n.id, hash: shortHash(n.line) });
     }
+    // 조각 6: 디자인 노드의 리뷰 세션은 리뷰 루브릭(등급 P0~P3, 휴리스틱 점수)을 지시문 바로 뒤에 받는다
+    if (opts.readOnly && opts.instruction && node.reads.includes("design_principles") && existsSync(RUBRIC_FILE)) {
+      const rubric = readFileSync(RUBRIC_FILE, "utf8");
+      parts.push(rubric.trim());
+      loaded.push({ kind: "file", id: RUBRIC_ID, hash: shortHash(rubric) });
+    }
   }
 
   if (productLevel) {
@@ -142,6 +148,8 @@ export function buildContext(opts: ContextOptions): BuiltContext {
   if (node.stage < 2) {
     if (!feature) throw new Error(`${nodeId}: 어느 기능의 노드인지 모릅니다`);
     parts.push(planWork(root, node, feature, task, nodes, loaded, images).join("\n\n"));
+    // 조각 6: N03F 리뷰는 Figma 스크린샷 대신 받아 둔 프레임 이미지를 본다 (Figma 하루 읽기 한도를 아낌)
+    if (opts.readOnly && node.id === "N03F") parts.push(frameImages(root, feature, loaded, images));
     return { prompt: parts.join("\n\n") + "\n", loaded, images };
   }
   if (!task) throw new Error(`${nodeId}: 작업 없이 Stage 2 노드의 맥락을 만들 수 없습니다`);
@@ -295,6 +303,32 @@ function designReferenceWork(root: string, reads: Set<string>, loaded: Loaded[],
   }
   return work;
 }
+
+/** N03F 리뷰가 볼 프레임 이미지 (줄인 사본). 같은 그림인 프레임은 한 번만 넘긴다 */
+function frameImages(root: string, feature: string, loaded: Loaded[], images: string[]): string {
+  const ids = featureFiles(root, feature).flatMap((f) => scenarioIdsOf(readText(root, f) ?? ""));
+  const lines: string[] = [];
+  const byHash = new Map<string, string>();
+  for (const id of ids) {
+    const file = `${FRAMES_DIR}/${id}.png`;
+    if (!existsSync(join(root, file))) continue;
+    const img = sessionImage(root, file);
+    const same = byHash.get(img.hash);
+    if (same) {
+      lines.push(`- ${id}: ${same}와 같은 그림`);
+      continue;
+    }
+    byHash.set(img.hash, id);
+    images.push(img.path);
+    loaded.push({ kind: "file", id: file, hash: img.hash });
+    lines.push(`- ${id}: \`${img.path}\`${img.reduced ? ` (${file}을 줄인 사본)` : ""}`);
+  }
+  return lines.length
+    ? ["### 프레임 이미지 (N03F가 받아 둔 끝 화면)", "화면은 이 이미지로 봅니다(Read 도구로 엶, 같은 순서로 붙여 넘기기도 합니다). Figma는 노드 이름·크기와 디자인 시스템 확인에만 읽습니다.", ...lines].join("\n")
+    : "### 프레임 이미지\n받아 둔 프레임 이미지가 없습니다 (design/frames/).";
+}
+
+const scenarioIdsOf = (feature: string) => [...feature.matchAll(/@(S\d+)\b/g)].map((m) => m[1]).filter((id, i, all) => all.indexOf(id) === i);
 
 // ---------------------------------------------------------------- Stage 2의 화면 작업 (조각 3)
 

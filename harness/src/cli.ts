@@ -8,13 +8,13 @@ import { loadConfig } from "./config.ts";
 import { buildContext } from "./context.ts";
 import { runGate } from "./gate.ts";
 import { humanAction, type HumanKind } from "./human.ts";
-import { writeReport } from "./report.ts";
+import { renderDesignReport, writeReport } from "./report.ts";
 import { renderSprintReport, retroAgain, sprintOrder, writeRetroPacket } from "./retro.ts";
 import { describeReplaySet, renderReplayReport, runReplay, type ReplaySet } from "./replay.ts";
 import { sprintProgress } from "./sprintreview.ts";
 import { runLoop } from "./run.ts";
 import { setupCodexHooks } from "./setup.ts";
-import { runSessionNode } from "./turn.ts";
+import { runCritique, runSessionNode } from "./turn.ts";
 import { checkCommit, checkDiff } from "./guard.ts";
 import { runHook, type Tool } from "./hooks.ts";
 import { initProject } from "./init.ts";
@@ -42,6 +42,7 @@ const USAGE = `사용법: 4dd <명령>
 
   run [--agent claude|codex] [--max-tasks N] [--root 폴더]   지휘 루프. 끝나거나 사람이 필요할 때까지 돈다 (0 끝 · 3 사람 대기 · 1 오류)
   human <approve|hint|reclassify|hold> [글|원인] [--minutes N] [--by po|dev] [--to <노드>] [--root 폴더]   사람 개입을 남기고 다시 시작할 수 있게 한다. approve --to는 같은 노드를 다시 하지 않고 그 노드부터 이어 감
+  critique --feature <기능> [--node N03F|N00F|N03W] [--agent claude|codex] [--figma]   디자인 노드의 리뷰 세션만 지금 파일에 돌려 등급(P0~P3)과 점수를 .4dd/gates/에 남김. 원장과 흐름은 그대로 (개발자, 조각 6)
   product "<PO의 말>" [--by po|dev|script] [--channel chat|terminal]   N00: PO가 말한 만들 서비스를 받는다. 스토리보다 먼저 제품 목표와 완성 조건을 쓰고 PO 승인을 받는다. 완성 조건을 바꿀 때도 같은 명령 (PO 창구, 조각 4)
     [--chat-photos <n>] [--photos <파일|폴더>] [--replace-photos]      PO가 함께 준 사진(좋은 화면 예)을 design/references/에 넣음: 이 채팅 세션에 붙인 사진 끝 n장, 또는 공유 폴더의 이미지. 5장까지, 다시 고르면 --replace-photos (조각 6)
   story --feature <이름> [--type mobile|web|backend] [--profile lite|spike] "<PO의 말>" [--by po|dev|script] [--channel chat|terminal]   N01: 스토리를 받아 줄에 세운다. 차례가 오면 그 기능의 Stage 0을 돌고, N04 승인을 받은 기능은 한 스프린트로 묶인다 (PO 창구). --type은 「기능 단위」 프로젝트에서 기능의 작업 유형. --profile lite는 화면 Figma 노드를 건너뜀(디자인 시스템 부품만), spike는 다음 4dd run이 임시 폴더에서 N21~N25만 돌리고 결과 보고(specs/spikes/)만 남김 (조각 5)
@@ -542,7 +543,7 @@ function main(argv: string[]): number {
       // 조각 5 9단계: --compare <다른 프로젝트>면 두 프로젝트의 작업당 되돌림과 사람 개입을 견준 칸을 더한다
       const other = str(opt.compare);
       const compare = other ? renderProjectCompare(projectSide(resolve(other), nodes), projectSide(root, nodes)) : "";
-      const r = writeReport(root, nodes, (events) => [renderSprintReport(root, events, nodes), renderReplayReport(events), renderLearningReport(events, nodes), renderLearningFlow(root), renderSampleReport(events, nodes, loadConfig(root)), renderProfileReport(events, (t) => featureOfTask(root, t)), compare].filter(Boolean).join("\n"));
+      const r = writeReport(root, nodes, (events) => [renderSprintReport(root, events, nodes), renderReplayReport(events), renderLearningReport(events, nodes), renderLearningFlow(root), renderSampleReport(events, nodes, loadConfig(root)), renderProfileReport(events, (t) => featureOfTask(root, t)), renderDesignReport(root, events), compare].filter(Boolean).join("\n"));
       const sprint = str(opt.sprint);
       if (sprint) {
         // 조각 4: 그 스프린트의 회고 패킷 (하네스가 원장으로 만듦, 회고 노드가 시작하기 전까지의 기록)
@@ -732,6 +733,22 @@ function main(argv: string[]): number {
     }
     if (cmd === "check") return check(rest[0], rest.slice(1));
     if (cmd === "gate") return gate(rest);
+    if (cmd === "critique") {
+      // 조각 6: 디자인 노드의 리뷰만 지금 파일에 돌린다 (전후 프레임을 같은 루브릭으로 잼). 원장과 흐름은 그대로
+      const { opt } = parseArgs(rest);
+      const root = resolve(str(opt.root) ?? ".");
+      const nodeId = str(opt.node) ?? "N03F";
+      const feature = str(opt.feature);
+      if (!feature) {
+        err("사용법: 4dd critique --feature <기능> [--node N03F|N00F|N03W] [--agent claude|codex] [--figma] [--root <폴더>]");
+        return 1;
+      }
+      const config = loadConfig(root);
+      const agent = (str(opt.agent) ?? config.agent) as Agent;
+      const r = runCritique({ root, config, nodes: loadNodes(), nodeId, feature, adapter: adapterFor(agent), figma: !!opt.figma });
+      out(`${r.summary}\n결과: ${r.file}`);
+      return r.verdict ? 0 : 1;
+    }
     if (cmd === "context") return context(rest);
     if (cmd === "turn") return turn(rest);
   } catch (e) {

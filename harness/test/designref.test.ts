@@ -9,7 +9,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { codexArgs, type Adapter, type TurnRequest, type TurnResult } from "../src/adapters.ts";
 import { loadConfig } from "../src/config.ts";
 import { buildContext } from "../src/context.ts";
-import { BRAND_ID, chatImages, chatTranscript, imageExt, parseBrand, pathImages, PRINCIPLES_ID, RATIONALE_FILE, refFiles, sessionImage } from "../src/designref.ts";
+import { BRAND_ID, RUBRIC_ID, chatImages, chatTranscript, imageExt, parseBrand, pathImages, PRINCIPLES_ID, RATIONALE_FILE, refFiles, sessionImage } from "../src/designref.ts";
 import { git } from "../src/git.ts";
 import { fixtureDir, initProject } from "../src/init.ts";
 import { appendEvent, nextId, readEvents } from "../src/ledger.ts";
@@ -202,7 +202,8 @@ describe("레퍼런스 자리와 맥락 (조각 6 1단계, 각본 PO)", () => {
     // 리뷰 세션도 같은 레퍼런스를 받는다 (따라 할 점과 모방은 좋은 화면 예를 보지 않고는 판정할 수 없음)
     const review = buildContext({ root, nodes, nodeId: "N03F", task: null, feature: "login-screen", instruction: "instructions/N03F.review.md", readOnly: true });
     expect(review.images).toHaveLength(2);
-    expect(review.loaded.filter((l) => l.kind === "file")).toHaveLength(5);
+    // 리뷰는 루브릭도 받는다 (3단계)
+    expect(review.loaded.filter((l) => l.kind === "file").map((l) => l.id)).toEqual([RUBRIC_ID, PRINCIPLES_ID, BRAND_ID, "design/references/ref1.png", "design/references/ref2.png", RATIONALE_FILE]);
     git(root, ["clean", "-fdq", "design"]);
   });
 

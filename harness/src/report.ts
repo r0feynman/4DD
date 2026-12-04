@@ -1,9 +1,13 @@
 // 4dd report: 원장만으로 개선 지표와 반복 실수·비효율 질의 결과를 낸다
 // (하네스 설계 ⑥ 「개선 지표」, ③ 「반복 실수와 비효율 찾기」, 첫 구현 조각 명세 「완료 기준」).
 
+import { createHash } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { BRAND_ID, BRAND_SECTION } from "./designref.ts";
 import { DIR, readEvents, type LedgerEvent } from "./ledger.ts";
+import { readText, sections } from "./plan.ts";
+import { PRODUCT_FILE } from "./product.ts";
 import type { NodeSet } from "./nodes.ts";
 
 type NodeEnd = Extract<LedgerEvent, { type: "node_end" }>;
@@ -457,4 +461,43 @@ export function writeReport(root: string, nodes: NodeSet, extra: (events: Ledger
   const file = join(root, DIR, "report.md");
   writeFileSync(file, text, "utf8");
   return { file, text, report };
+}
+
+// ---------------------------------------------------------------- 디자인 리뷰 점수 (조각 6)
+
+/**
+ * 디자인 노드 리뷰의 등급과 점수를 하네스 버전별로 (회고에서 디자인 품질의 추이를 봄). 루브릭이 바뀌면 하네스 버전이 바뀌므로 버전끼리만 견준다.
+ * 브랜드 방향이 디자인 시스템(N00F가 받은 것)보다 새것이면 알린다
+ */
+export function renderDesignReport(root: string, events: LedgerEvent[]): string {
+  const ends = events.filter((e): e is NodeEnd => e.type === "node_end" && !!e.review_scores);
+  const lines: string[] = [];
+  if (ends.length) {
+    lines.push("## 디자인 리뷰 점수 (조각 6)", "", "| 하네스 버전 | 노드 | 리뷰 | 통과 | P0·P1·P2·P3 | 휴리스틱 평균 (매긴 것마다, 0~4) | 흔한 기본값 |", "|---|---|---|---|---|---|---|");
+    const groups = new Map<string, NodeEnd[]>();
+    for (const e of ends) {
+      const key = `${e.harness}\u0000${e.node}`;
+      groups.set(key, [...(groups.get(key) ?? []), e]);
+    }
+    for (const [key, list] of groups) {
+      const [harness, node] = key.split("\u0000");
+      const s = list.map((e) => e.review_scores!);
+      const sum = (k: "p0" | "p1" | "p2" | "p3") => s.reduce((a, x) => a + x[k], 0);
+      const applicable = s.reduce((a, x) => a + (x.applicable ?? 0), 0);
+      const heur = applicable ? (s.reduce((a, x) => a + (x.heuristics ?? 0), 0) / applicable).toFixed(2) : "-";
+      const gen = s.filter((x) => x.generic !== undefined);
+      const generic = gen.length ? `${gen.filter((x) => x.generic).length}/${gen.length}` : "-";
+      lines.push(`| ${harness} | ${node} | ${list.length} | ${list.filter((e) => e.result === "pass").length} | ${sum("p0")}·${sum("p1")}·${sum("p2")}·${sum("p3")} | ${heur} | ${generic} |`);
+    }
+    lines.push("", "- 합격은 P0·P1이 없을 때이고 점수로 가르지 않습니다. 휴리스틱은 N03F 리뷰만 매기며, 「흔한 기본값」은 리뷰가 「다른 제품이 그대로 써도 된다」고 답한 비율입니다.");
+  }
+  // 브랜드 방향이 디자인 시스템보다 새것 (명세 「N00F를 다시 도는 때」)
+  const n00f = events.filter((e): e is NodeEnd => e.type === "node_end" && e.node === "N00F" && e.result === "pass").at(-1);
+  const used = n00f?.loaded.find((l) => l.kind === "file" && l.id === BRAND_ID)?.hash;
+  const brand = sections(readText(root, PRODUCT_FILE) ?? "").get(BRAND_SECTION);
+  const now = brand === undefined ? undefined : createHash("sha256").update(brand.trim()).digest("hex").slice(0, 12);
+  if (n00f && now && used !== now) {
+    lines.push("", `- 브랜드 방향이 디자인 시스템보다 새것입니다 (디자인 시스템 ${n00f.id}가 받은 브랜드 방향 ${used ?? "없음"}, 지금 ${now}). 디자인 시스템은 다시 그리지 않았습니다. 아직 N04를 통과한 화면 기능이 없으면 PO가 N04에서 「디자인 시스템부터」를 고를 수 있습니다.`);
+  }
+  return lines.join("\n");
 }

@@ -167,6 +167,7 @@ export function runSessionNode(opts: SessionNodeOptions): SessionNodeOutcome {
     minutes: both.minutes,
     ...(both.turns !== undefined ? { turns: both.turns } : {}),
     ...(figmaCalls ? { figma_calls: figmaCalls } : {}),
+    ...(review?.scores ? { review_scores: review.scores } : {}),
   });
   if (claimed && claim?.confirmed && !stop) {
     // 리뷰 세션이 확인한 원인: 분류 기록을 남긴다 (사람을 부르지 않음)
@@ -477,7 +478,96 @@ interface GateReview {
   summary: string;
   turn?: TurnResult;
   loaded: ReturnType<typeof buildContext>["loaded"];
+  /** 디자인 노드 리뷰의 등급과 점수 (조각 6) */
+  scores?: ReviewScores;
 }
+
+// ---------------------------------------------------------------- 디자인 노드의 리뷰 (조각 6: 등급 P0~P3, 휴리스틱 점수, 다른 제품이 그대로 써도 되나)
+
+export const SEVERITIES = ["P0", "P1", "P2", "P3"] as const;
+export type Severity = (typeof SEVERITIES)[number];
+
+/** 디자인 노드 리뷰의 출력 형식. Codex의 엄격한 형식에도 맞게 모든 칸을 필수로 두고, 해당 없는 칸은 null로 답한다 */
+export const DESIGN_REVIEW_SCHEMA = {
+  type: "object",
+  properties: {
+    pass: { type: "boolean", description: "P0·P1 지적이 없으면 true" },
+    findings: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          severity: { type: "string", enum: SEVERITIES, description: "P0 막힘 · P1 큰 문제 · P2 작은 문제 · P3 다듬기" },
+          file: { type: "string", description: "파일이나 프레임 (예: design/frames/S15.png, design/tokens.json)" },
+          line: { type: ["integer", "null"] },
+          why: { type: "string", description: "한국어로: 무엇이 틀렸고 어떻게 고칠지 (PO가 검토 페이지에서 읽음)" },
+        },
+        required: ["severity", "file", "line", "why"],
+        additionalProperties: false,
+      },
+    },
+    heuristics: {
+      type: "array",
+      description: "닐슨 휴리스틱 1~10 순서의 점수 0~4. 판정할 수 없으면 null. N03F 리뷰만 매기고 다른 리뷰는 열 칸 모두 null",
+      items: { type: ["integer", "null"] },
+    },
+    generic: { type: ["boolean", "null"], description: "다른 제품이 이 디자인을 그대로 써도 되면 true (N00F, N03F 리뷰). 다른 리뷰는 null" },
+  },
+  required: ["pass", "findings", "heuristics", "generic"],
+  additionalProperties: false,
+} as const;
+
+export interface DesignVerdict {
+  pass: boolean;
+  findings: { severity: Severity; file: string; line: number | null; why: string }[];
+  heuristics: (number | null)[];
+  generic: boolean | null;
+}
+
+export interface ReviewScores {
+  p0: number;
+  p1: number;
+  p2: number;
+  p3: number;
+  heuristics?: number;
+  applicable?: number;
+  generic?: boolean;
+}
+
+/** 디자인 리뷰의 답을 읽는다. 등급이 없는 지적은 실패면 P1, 통과면 P3로 본다 (예전 출력 형식) */
+export function parseDesignVerdict(v: unknown): DesignVerdict | null {
+  if (typeof v !== "object" || v === null) return null;
+  const o = v as Record<string, unknown>;
+  if (typeof o.pass !== "boolean" || !Array.isArray(o.findings)) return null;
+  const fallback: Severity = o.pass ? "P3" : "P1";
+  const findings = o.findings
+    .filter((f): f is Record<string, unknown> => typeof f === "object" && f !== null)
+    .map((f) => ({
+      severity: (SEVERITIES as readonly string[]).includes(String(f.severity)) ? (f.severity as Severity) : fallback,
+      file: String(f.file ?? ""),
+      line: typeof f.line === "number" ? f.line : null,
+      why: String(f.why ?? ""),
+    }));
+  const heuristics = Array.isArray(o.heuristics) ? o.heuristics.slice(0, 10).map((x) => (typeof x === "number" && Number.isInteger(x) && x >= 0 && x <= 4 ? x : null)) : [];
+  return { pass: o.pass, findings, heuristics, generic: typeof o.generic === "boolean" ? o.generic : null };
+}
+
+/** 등급별 지적 수와 점수. 휴리스틱은 N03F만, 「다른 제품이 그대로 써도 되나」는 N00F·N03F만 남긴다 */
+export function designScores(v: DesignVerdict, nodeId: string): ReviewScores {
+  const count = (s: Severity) => v.findings.filter((f) => f.severity === s).length;
+  const scored = v.heuristics.filter((x): x is number => x !== null);
+  return {
+    p0: count("P0"),
+    p1: count("P1"),
+    p2: count("P2"),
+    p3: count("P3"),
+    ...(nodeId === "N03F" && scored.length ? { heuristics: scored.reduce((a, b) => a + b, 0), applicable: scored.length } : {}),
+    ...((nodeId === "N00F" || nodeId === "N03F") && v.generic !== null ? { generic: v.generic } : {}),
+  };
+}
+
+/** 디자인 노드(작업 세션이 Figma에 그리는 노드)인가: 리뷰가 등급과 점수를 매긴다 */
+export const isDesignNode = (node: NodeDef) => node.method === "figma" && node.actor === "worker";
 
 function sumTurns(a: TurnResult, b: TurnResult): TurnResult {
   const tokens =
@@ -526,14 +616,23 @@ function runGateReview(o: SessionNodeOptions & { feature: string | null; runId: 
   const snap = ledgerSnapshot(root);
   // 디자인 노드의 리뷰는 Figma를 읽기만 한다 (그린 세션과 다른 세션, 조각 3)
   const reviewFigma = node.figma ? figmaFor({ ...node, figma: "read" }, o.config) : {};
-  const turn = o.adapter.runTurn({ root, prompt: rctx.prompt, sessionId: null, env: o.env, timeoutMs: o.timeoutMs, readOnly: true, jsonSchema: REVIEW_SCHEMA, ...reviewFigma, ...imagesOf(rctx) });
+  const design = isDesignNode(node);
+  const turn = o.adapter.runTurn({ root, prompt: rctx.prompt, sessionId: null, env: o.env, timeoutMs: o.timeoutMs, readOnly: true, jsonSchema: design ? DESIGN_REVIEW_SCHEMA : REVIEW_SCHEMA, ...reviewFigma, ...imagesOf(rctx) });
   const intact = ledgerIntact(root, snap);
   let stop: string | undefined;
   if (!intact.allowed) stop = `원장이 리뷰 세션 동안 바뀌었습니다: ${intact.reason}`;
   const sessionsAfter = readEvents(root).events.filter((e) => e.type === "hook_run" && e.check === "session" && e.run === runId).length;
   if (!stop && turn.ok && sessionsAfter <= sessionsBefore) stop = `훅이 돌지 않았습니다 (${o.adapter.agent} 리뷰 세션 시작 기록 없음)`;
   const diff = checkDiff(root, nodeId, runId, true, nodes, feature);
-  const verdict = turn.ok ? parseVerdict(turn.structured ?? safeJson(turn.text)) : null;
+  const raw = turn.ok ? (turn.structured ?? safeJson(turn.text)) : undefined;
+  const dv = design && turn.ok ? parseDesignVerdict(raw) : null;
+  // 디자인 리뷰 (조각 6): 다른 제품이 그대로 써도 되면 「흔한 기본값」 P1. 합격은 P0·P1이 없을 때만 (점수로 가르지 않음)
+  if (dv?.generic === true && !dv.findings.some((f) => (f.severity === "P0" || f.severity === "P1") && /흔한 기본값/.test(f.why))) {
+    dv.findings.push({ severity: "P1", file: "design", line: null, why: "흔한 기본값: 리뷰가 이 디자인을 다른 제품이 그대로 써도 된다고 답했습니다. 브랜드 방향과 근거 기록에 맞게 이 제품만의 선택으로 바꿉니다" });
+  }
+  const scores = dv ? designScores(dv, nodeId) : undefined;
+  const verdict = design ? (dv ? { pass: dv.pass && scores!.p0 + scores!.p1 === 0, findings: dv.findings } : null) : parseVerdict(raw);
+  const line = (f: { file: string; line: number | null; why: string; severity?: Severity }) => `- ${f.severity ? `[${f.severity}] ` : ""}${f.file}${f.line ? `:${f.line}` : ""} ${f.why}`;
   const notes: string[] = [];
   let cause: Cause | undefined;
   if (!turn.ok) {
@@ -543,17 +642,27 @@ function runGateReview(o: SessionNodeOptions & { feature: string | null; runId: 
     cause = "env";
     notes.push("리뷰 결과를 정해진 형식으로 읽지 못했습니다");
   } else if (!verdict.pass) {
-    notes.push(`리뷰 세션의 지적 (고친 뒤 다시 리뷰받습니다):\n${verdict.findings.map((f) => `- ${f.file}${f.line ? `:${f.line}` : ""} ${f.why}`).join("\n")}`);
+    if (dv?.pass && scores) notes.push(`리뷰는 통과라고 답했지만 P0·P1 지적이 ${scores.p0 + scores.p1}개라 실패로 봅니다 (조각 6: 합격은 P0·P1이 없을 때)`);
+    notes.push(`리뷰 세션의 지적 (고친 뒤 다시 리뷰받습니다${design ? ". P0·P1을 고칩니다" : ""}):\n${verdict.findings.map(line).join("\n")}`);
   } else if (verdict.findings.length) {
     // 통과해도 참고 지적은 남긴다. 「스펙·시나리오 모순」은 검토 페이지가 PO에게 보여 준다
-    notes.push(`${REVIEW_NOTE_HEAD}\n${verdict.findings.map((f) => `- ${f.file}${f.line ? `:${f.line}` : ""} ${f.why}`).join("\n")}`);
+    notes.push(`${REVIEW_NOTE_HEAD}\n${verdict.findings.map(line).join("\n")}`);
   }
+  if (scores) notes.push(`등급과 점수: ${scoreText(scores)}`);
   if (diff.violations.length) notes.push(diff.message);
   const passed = !stop && turn.ok && !!verdict?.pass && diff.violations.length === 0;
   const summary = [passed ? `${nodeId} 리뷰 세션 통과` : stop ? `${nodeId} 리뷰 멈춤: ${stop}` : `${nodeId} 리뷰 세션 실패`, ...notes].join("\n");
   mkdirSync(join(root, GATE_DIR), { recursive: true });
   writeFileSync(join(root, GATE_DIR, `${runId}.summary.md`), `${o.gateSummary}\n\n${summary}\n`, "utf8");
-  return { passed, ...(cause ? { cause } : {}), ...(stop ? { stop } : {}), summary, turn, loaded: rctx.loaded };
+  return { passed, ...(cause ? { cause } : {}), ...(stop ? { stop } : {}), summary, turn, loaded: rctx.loaded, ...(scores ? { scores } : {}) };
+}
+
+/** 등급과 점수 한 줄 (관문 요약, 검토 페이지) */
+export function scoreText(s: ReviewScores): string {
+  const parts = [`P0 ${s.p0} · P1 ${s.p1} · P2 ${s.p2} · P3 ${s.p3}`];
+  if (s.applicable) parts.push(`휴리스틱 ${s.heuristics ?? 0}/${s.applicable * 4} (${s.applicable}개 매김)`);
+  if (s.generic !== undefined) parts.push(`다른 제품이 그대로 써도 됨: ${s.generic ? "예" : "아니오"}`);
+  return parts.join(" · ");
 }
 
 /** 이 노드 실행(그린 세션과 리뷰 세션)에서 훅이 본 Figma 도구 호출 수 (조각 3) */
@@ -584,4 +693,54 @@ export function perTurnCost(events: LedgerEvent[], turn: TurnResult, resumed: st
   const before = resumed ? lastSessionUsd(events, turn.sessionId) : 0;
   const own = Math.max(0, Math.round((turn.costUsd - before) * 1e6) / 1e6);
   return { turn: { ...turn, costUsd: own }, sessionCost: { session: turn.sessionId, usd: turn.costUsd } };
+}
+
+// ---------------------------------------------------------------- 디자인 비평만 따로 (조각 6: 전후 프레임에 같은 리뷰를 돌려 등급과 점수가 가려내는지 봄)
+
+export interface CritiqueOutcome {
+  verdict: DesignVerdict | null;
+  scores?: ReviewScores;
+  summary: string;
+  turn: TurnResult;
+  /** 결과를 남긴 파일 (.4dd/gates/, git이 보지 않음) */
+  file: string;
+}
+
+/**
+ * 디자인 노드의 리뷰 세션 한 차례를 지금 파일에 그대로 돌린다 (개발자 명령 4dd critique). 노드를 돌리지 않으므로 원장과 흐름을 건드리지 않고,
+ * 훅도 켜지 않는다(FOURDD_NODE 없음, 리뷰 세션은 읽기 전용). 다른 하네스 버전이 그린 프레임도 같은 루브릭으로 잴 수 있다
+ */
+export function runCritique(o: { root: string; config: Config; nodes: NodeSet; nodeId: string; feature: string; adapter: Adapter; timeoutMs?: number; figma?: boolean }): CritiqueOutcome {
+  const node = getNode(o.nodes, o.nodeId);
+  if (!isDesignNode(node) || !node.gate?.review) throw new Error(`${o.nodeId}는 디자인 노드가 아닙니다 (N00F, N03W, N03F)`);
+  const rctx = buildContext({ root: o.root, nodes: o.nodes, nodeId: o.nodeId, task: null, feature: o.feature, instruction: node.gate.review, readOnly: true });
+  const prompt = `${rctx.prompt.trimEnd()}\n\n## 이번 차례\n비평만 하는 차례입니다(하네스 버전을 견주는 측정). 위 기준대로 지금 파일과 프레임을 판정합니다.${o.figma ? "" : " 이번 차례에는 Figma를 열지 않습니다. 파일과 이미지로만 판정하고, Figma로만 확인할 수 있는 것은 지적하지 않습니다."}\n`;
+  const turn = o.adapter.runTurn({
+    root: o.root,
+    prompt,
+    sessionId: null,
+    env: { FOURDD_ROOT: o.root },
+    timeoutMs: o.timeoutMs ?? o.nodes.defaults.turn_timeout_min * 60_000,
+    readOnly: true,
+    jsonSchema: DESIGN_REVIEW_SCHEMA,
+    ...(o.figma ? figmaFor({ ...node, figma: "read" }, o.config) : {}),
+    ...imagesOf(rctx),
+  });
+  const verdict = turn.ok ? parseDesignVerdict(turn.structured ?? safeJson(turn.text)) : null;
+  if (verdict?.generic === true && !verdict.findings.some((f) => (f.severity === "P0" || f.severity === "P1") && /흔한 기본값/.test(f.why))) {
+    verdict.findings.push({ severity: "P1", file: "design", line: null, why: "흔한 기본값: 리뷰가 이 디자인을 다른 제품이 그대로 써도 된다고 답했습니다" });
+  }
+  const scores = verdict ? designScores(verdict, o.nodeId) : undefined;
+  const passed = !!verdict && !!scores && verdict.pass && scores.p0 + scores.p1 === 0;
+  const head = !turn.ok ? `${o.nodeId} 비평 실패: ${turn.error ?? "알 수 없는 오류"}` : !verdict || !scores ? `${o.nodeId} 비평 결과를 읽지 못했습니다` : `${o.nodeId} 비평: ${passed ? "통과" : "실패"} · ${scoreText(scores)}`;
+  const summary = [
+    head,
+    ...(verdict?.findings ?? []).map((f) => `- [${f.severity}] ${f.file}${f.line ? `:${f.line}` : ""} ${f.why}`),
+    turn.costUsd !== undefined ? `표시 가격 $${turn.costUsd.toFixed(3)} · ${turn.minutes}분` : `${turn.minutes}분`,
+  ].join("\n");
+  mkdirSync(join(o.root, GATE_DIR), { recursive: true });
+  const stamp = new Date().toISOString().slice(0, 19).replaceAll(":", "");
+  const file = join(o.root, GATE_DIR, `critique-${o.nodeId}-${stamp}.json`);
+  writeFileSync(file, JSON.stringify({ node: o.nodeId, feature: o.feature, harness: o.nodes.version, passed, verdict, scores, loaded: rctx.loaded, cost_usd: turn.costUsd, minutes: turn.minutes }, null, 2) + "\n", "utf8");
+  return { verdict, ...(scores ? { scores } : {}), summary, turn, file };
 }

@@ -19,11 +19,11 @@ import { git } from "./git.ts";
 import { addLearningCandidate } from "./human.ts";
 import { appendEvent, DIR, FEATURE_NAME, nextId, readEvents, type LedgerEvent } from "./ledger.ts";
 import { computeBaseline, writeBaseline } from "./lock.ts";
-import { allowedCauses, approvalNode, getNode, isProductNode, loadNodes, type Cause, type NodeSet, type Profile } from "./nodes.ts";
+import { allowedCauses, altRoute, approvalNode, getNode, isProductNode, loadNodes, type Cause, type NodeSet, type Profile, type WorkType } from "./nodes.ts";
 import { hasDesignSystem } from "./profile.ts";
 import { spikeReport } from "./spike.ts";
 import { noteReviewOnIssues } from "./intake.ts";
-import { combinedHash, featureIds, featureOfTask, featurePath, hashFiles, openQuestions, readText, reviewFilesFor, sha256, SPRINT_FILE, type FileHash, type StoryType } from "./plan.ts";
+import { combinedHash, featureIds, featureOfTask, featurePath, featureWorkType, hashFiles, openQuestions, readText, reviewFilesFor, sha256, SPRINT_FILE, type FileHash, type StoryType } from "./plan.ts";
 import { featureTitle, renderReviewPage } from "./review.ts";
 import { PRODUCT_FILE, hasProduct, readProduct } from "./product.ts";
 import { demoFile, openBugs, serviceComplete, sideFile, sprintProgress, verifyFile } from "./sprintreview.ts";
@@ -215,6 +215,21 @@ export function recordOpinion(root: string, reviewId: string, quote: string, who
 }
 
 // ---------------------------------------------------------------- 4dd product (N00, 조각 4)
+
+/**
+ * N04를 통과한(패킷 0-1이 있는) 화면 기능 (조각 6). 하나라도 있으면 디자인 시스템을 다시 그리지 않는다:
+ * 승인된 프레임과 구현을 모두 다시 해야 하기 때문이다 (명세 「나쁠 때 되돌리는 길」)
+ */
+export function approvedScreenFeatures(root: string, events: LedgerEvent[]): string[] {
+  let projectType: WorkType = "backend";
+  try {
+    projectType = loadConfig(root).work_type;
+  } catch {
+    return [];
+  }
+  const approved = [...new Set(events.flatMap((e) => (e.type === "packet" && e.boundary === "0-1" ? [...(e.features ?? []), ...(e.feature ? [e.feature] : [])] : [])))];
+  return approved.filter((f) => featureWorkType(root, f, projectType) !== "backend");
+}
 
 /** PO가 제품 목표의 말과 함께 준 좋은 화면 예 (조각 6 2단계) */
 export interface ProductPhotos {
@@ -706,6 +721,13 @@ export function rejectReview(root: string, reviewId: string, quote: string, opts
   if (def.kind === "decision") {
     const causes = allowedCauses(nodes, node);
     if (!opts.cause || !causes.includes(opts.cause)) throw new PoError(`${node}에서 되돌릴 때는 원인을 고릅니다: ${causes.join(", ")} (--cause)`);
+    // 조각 6: 「디자인 시스템부터」 (N04 design_wrong → N00F). 이미 N04를 통과한 화면 기능이 없을 때만
+    if (opts.to) {
+      const alt = altRoute(nodes, node, opts.cause);
+      if (alt !== opts.to) throw new PoError(`${node}에서 ${opts.cause}로 되돌릴 때 고를 수 있는 다른 출발점은 ${alt ?? "없습니다"} (--to)`);
+      const blocker = approvedScreenFeatures(root, readEvents(root).events);
+      if (blocker.length) throw new PoError(`이미 화면을 승인한 기능(${blocker.join(", ")})이 있어 디자인 시스템부터 다시 그릴 수 없습니다. 화면만 고치려면 --to 없이 ${opts.cause}로 되돌립니다`);
+    }
   } else if (!opts.to || !(def.on_reject ?? []).includes(opts.to)) {
     throw new PoError(`${node}에서 되돌릴 때는 고칠 노드를 고릅니다: ${(def.on_reject ?? []).join(", ")} (--to)`);
   }
@@ -732,7 +754,7 @@ export function rejectReview(root: string, reviewId: string, quote: string, opts
   const sha = commit(root, node, target ?? feature, `${node}: 되돌림 (${sprint ?? feature ?? "제품 목표"}, ${reviewId})`, [...(task ? [`4DD-Task: ${task}`] : []), `4DD-Human: ${id}`, `4DD-Review: ${reviewId}`]);
   appendEvent(root, H, { type: "commit", sha, node, task });
   loadState(root);
-  const where = opts.cause ? `${opts.cause}로 스펙부터` : feature === null ? "제품 목표를 다시" : `${opts.to}${target ? ` (${target})` : ""}부터`;
+  const where = opts.cause && opts.to ? `${opts.cause}, 디자인 시스템(${opts.to})부터` : opts.cause ? `${opts.cause}로 스펙부터` : feature === null ? "제품 목표를 다시" : `${opts.to}${target ? ` (${target})` : ""}부터`;
   return `${id} 되돌림을 남겼습니다 (${where}). PO의 말이 다음 차례의 힌트가 됩니다${lid ? `. 학습 후보 ${lid}로 더했습니다` : ""}. 4dd run으로 이어 갑니다`;
 }
 

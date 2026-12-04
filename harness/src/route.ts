@@ -111,6 +111,8 @@ function afterReview(nodes: NodeSet, h: Human, end: NodeEnd, failures: Failure[]
   }
   // 되돌림: 판단 노드(N04)는 원인별 경로로, 작업 노드(N15)는 사람이 고른 노드로
   if (node.kind === "decision") {
+    // 사람이 고른 다른 출발점 (조각 6: N04 「디자인 시스템부터」 → N00F). PO 창구가 고를 수 있는지 이미 확인했다
+    if (h.to) return { kind: "node", node: h.to };
     const r = h.cause ? failRoute(nodes, end.node, h.cause) : null;
     return r && r.goto !== "human" ? { kind: "node", node: r.goto } : { kind: "human", node: end.node, reason: "review" };
   }

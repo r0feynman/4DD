@@ -18,6 +18,9 @@ export const HARNESS_DESIGN_DIR = fileURLToPath(new URL("../design/", import.met
 export const PRINCIPLES_FILE = join(HARNESS_DESIGN_DIR, "principles.md");
 /** 원장 loaded에 남기는 공통 파일의 이름 (프로젝트 파일과 헷갈리지 않게 harness/를 붙임) */
 export const PRINCIPLES_ID = "harness/design/principles.md";
+/** 디자인 리뷰 루브릭 (조각 6, Impeccable 옮김): 디자인 노드의 리뷰 세션이 받는다 */
+export const RUBRIC_FILE = join(HARNESS_DESIGN_DIR, "critique-rubric.md");
+export const RUBRIC_ID = "harness/design/critique-rubric.md";
 export const REFS_DIR = "design/references";
 export const RATIONALE_FILE = "design/rationale.md";
 export const BRAND_SECTION = "브랜드 방향";
