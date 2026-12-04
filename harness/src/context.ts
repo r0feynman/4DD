@@ -9,6 +9,8 @@ import { join } from "node:path";
 import { loadConfig } from "./config.ts";
 import { CODE_CONNECT_FILE, FRAMES_DIR, THEME_FILE, TOKENS_FILE } from "./design.ts";
 import { taskPlatforms, taskStartRef, GATE_DIR } from "./gate.ts";
+import { COLOR_COMMAND } from "./adapters.ts";
+import { COLOR_VARIANTS } from "./color.ts";
 import { git } from "./git.ts";
 import { globsText } from "./glob.ts";
 import { DIR, readEvents, type LedgerEvent } from "./ledger.ts";
@@ -17,7 +19,7 @@ import { getNode, instructionPath, resolveWrites, type NodeDef, type NodeSet } f
 import { e2eFile, featureFiles, featureIds, featurePath, readSprint, readText, sections, SPRINT_FILE } from "./plan.ts";
 import { checkProject, featureNames, nextIds, parseSpec, parseTasks, scenariosForTask, type FeatureTrace } from "./trace.ts";
 import { PRODUCT_FILE, projectHasScreens, readProduct } from "./product.ts";
-import { BRAND_ID, BRAND_SECTION, parseBrand, PRINCIPLES_FILE, PRINCIPLES_ID, RATIONALE_FILE, REFS_DIR, refFiles, RUBRIC_FILE, RUBRIC_ID, sessionImage } from "./designref.ts";
+import { BRAND_ID, BRAND_SECTION, matchPatterns, parseBrand, PRINCIPLES_FILE, PRINCIPLES_ID, RATIONALE_FILE, REFS_DIR, refFiles, RUBRIC_FILE, RUBRIC_ID, sessionImage } from "./designref.ts";
 import { verifyBrief } from "./sprintreview.ts";
 import { feedbackBrief, KIND_WORD, readQuote, reopening, reopenIndex } from "./feedback.ts";
 import { loadState } from "./state.ts";
@@ -246,12 +248,22 @@ const IMITATION_RULE =
  * 넣은 것마다 원장 loaded에 경로와 해시(file 종류)를 남기고, 좋은 화면 예 이미지는 줄인 사본을 images에 담는다.
  * product: N00의 차례 (브랜드 방향 칸을 쓰는 차례라, 좋은 화면 예는 design/references/의 파일 전부)
  */
-function designReferenceWork(root: string, reads: Set<string>, loaded: Loaded[], images: string[], product = false): string[] {
+function designReferenceWork(root: string, reads: Set<string>, loaded: Loaded[], images: string[], product = false, story = "", spec = ""): string[] {
   const work: string[] = [];
   if (reads.has("design_principles") && existsSync(PRINCIPLES_FILE)) {
     const text = readFileSync(PRINCIPLES_FILE, "utf8");
     work.push(`### 디자인 원칙 (하네스 공통, ${PRINCIPLES_ID})\n${text.replace(/^#.*\n+/, "").trim()}`);
     loaded.push({ kind: "file", id: PRINCIPLES_ID, hash: shortHash(text) });
+  }
+  // 화면 패턴 (오너 결정 2026-12-04): 이 기능의 스토리·스펙에 맞는 화면 종류의 패턴만
+  if (reads.has("screen_patterns")) {
+    const hits = matchPatterns(`${story}\n${spec}`);
+    for (const p of hits) loaded.push({ kind: "file", id: p.id, hash: shortHash(p.text) });
+    work.push(
+      hits.length
+        ? [`### 화면 패턴 (하네스 공통, 이 기능에 맞는 화면 종류 ${hits.length}개)`, "잘 만든 앱들이 이 종류의 화면에서 공통으로 하는 것과 피할 흔한 기본값입니다. 디자인 원칙과 함께 따르고, 어긋나면 시나리오와 브랜드 방향이 먼저입니다.", ...hits.map((p) => p.text.replace(/^#\s*/, "#### ").trim())].join("\n\n")
+        : "### 화면 패턴\n이 기능에 맞는 화면 패턴이 아직 없습니다. 디자인 원칙으로 그립니다.",
+    );
   }
   const brandText = sections(readText(root, PRODUCT_FILE) ?? "").get(BRAND_SECTION);
   if (reads.has("brand")) {
@@ -647,8 +659,18 @@ function planWork(root: string, node: NodeDef, feature: string, task: string | n
     const s = readText(root, fp("states.md"));
     work.push(s ? `### 화면 상태 (${fp("states.md")})\n${s.trim()}` : `### 화면 상태\n${fp("states.md")}이 아직 없습니다.`);
   }
-  // 조각 6: 디자인 레퍼런스 (디자인 원칙, 브랜드 방향, 좋은 화면 예, 디자인 근거 기록)
-  work.push(...designReferenceWork(root, reads, loaded, images));
+  // 조각 6: 디자인 레퍼런스 (디자인 원칙, 브랜드 방향, 화면 패턴, 좋은 화면 예, 디자인 근거 기록)
+  work.push(...designReferenceWork(root, reads, loaded, images, false, readText(root, fp("story.md")) ?? "", readText(root, fp("spec.md")) ?? ""));
+  // 조각 6: 색은 주 색에서 계산 (디자인 시스템을 만드는 노드). 하네스에 든 계산 도구라 네트워크 없이 돈다
+  if (node.writes.includes("design/tokens.json")) {
+    work.push(
+      [
+        "### 색 계산 (Material 색 계산 도구, 하네스 명령)",
+        `\`${COLOR_COMMAND} --seed <#RRGGBB> [--variant ${COLOR_VARIANTS.join("|")}]\``,
+        "주 색 하나를 정해 이 명령을 부르면 Material 3 색 역할(tokens.json의 `color`에 그대로 넣을 JSON)과 글자·바탕 대비가 나옵니다. 색 역할은 이 값을 그대로 쓰고, 근거 기록의 `- color:` 줄에 `seed #RRGGBB <계산 방식>`을 적습니다. 관문이 그 주 색으로 다시 계산해 견줍니다.",
+      ].join("\n"),
+    );
+  }
   if (reads.has("design_system")) {
     const tokens = readText(root, "design/tokens.json");
     const cc = readText(root, "design/code-connect.json");

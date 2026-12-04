@@ -6,11 +6,12 @@ import { PNG } from "pngjs";
 import { beforeAll, describe, expect, it } from "vitest";
 import { buildBlind, decodeBlind, parsePairs } from "../src/blind.ts";
 import { renderReviewPage } from "../src/review.ts";
-import type { Adapter, TurnRequest } from "../src/adapters.ts";
+import { claudeArgs, COLOR_COMMAND, type Adapter, type TurnRequest } from "../src/adapters.ts";
 import { loadConfig } from "../src/config.ts";
 import { buildContext } from "../src/context.ts";
+import { checkSeedColors, colorReport, schemeFromSeed, seedOf } from "../src/color.ts";
 import { checkContrast, checkRationale, checkScale, contrastRatio, parseHex } from "../src/design.ts";
-import { RUBRIC_ID } from "../src/designref.ts";
+import { matchPatterns, RUBRIC_ID, screenPatterns } from "../src/designref.ts";
 import { runGate } from "../src/gate.ts";
 import { git } from "../src/git.ts";
 import { fixtureDir, initProject } from "../src/init.ts";
@@ -31,14 +32,8 @@ const put = (rel: string, data: string | Buffer) => {
   writeFileSync(join(root, rel), data);
 };
 
-/** Material 3 꼴의 좋은 토큰 (초록 주 색) */
-const GOOD_COLOR = {
-  primary: "#2E6B4F", onPrimary: "#FFFFFF", primaryContainer: "#B1F1CE", onPrimaryContainer: "#002113",
-  secondaryContainer: "#CFE9D9", onSecondaryContainer: "#0B1F15",
-  surface: "#F6FBF5", surfaceContainerLow: "#F0F5EF", surfaceContainer: "#EAEFE9", surfaceContainerHigh: "#E4EAE4",
-  onSurface: "#171D19", onSurfaceVariant: "#404943",
-  outline: "#707973", outlineVariant: "#C0C9C1", error: "#BA1A1A", onError: "#FFFFFF", errorContainer: "#FFDAD6", onErrorContainer: "#410002",
-};
+/** Material 3 꼴의 좋은 토큰: 초록 주 색에서 계산한 색 역할 (오너 결정 2026-12-04: 색은 계산으로) */
+const GOOD_COLOR = schemeFromSeed("#2E6B4F", "tonal_spot");
 const GOOD_FONT = {
   family: "Noto Sans KR",
   headlineMedium: { size: 28, lineHeight: 36, weight: 500 },
@@ -66,7 +61,7 @@ const RATIONALE = [
   "## 빌린 특징",
   "- 카드로 묶은 목록 ← design/references/ref2.png",
   "## 토큰 근거",
-  "- color: 주 색은 브랜드 방향 「초록」, 면은 톤 세 단계 (원칙 8)",
+  "- color: seed #2E6B4F tonal_spot, 주 색은 브랜드 방향 「초록」, 면은 톤 세 단계 (원칙 8)",
   "- space: 4의 배수, 묶음 사이 24 (원칙 3)",
   "- font: 다섯 단계 이상, 본문 14 이상 (원칙 2, 7)",
   "- radius: 차분한 느낌이라 카드 12, 버튼은 완전히 둥긂",
@@ -95,7 +90,7 @@ describe("기계 검사: 색 대비, 글자 단계·간격, 근거 기록 (조�
     put("design/tokens.json", JSON.stringify({ ...GOOD, color: { ...GOOD_COLOR, onPrimary: "#9FD8B9", onSurfaceVariant: "#8A938C" } }));
     const low = checkContrast(root);
     expect(low.ok).toBe(false);
-    expect(low.detail).toMatch(/onPrimary #9FD8B9 \/ primary #2E6B4F = [0-9.]+:1/);
+    expect(low.detail).toMatch(/onPrimary #9FD8B9 \/ primary #236A4C = [0-9.]+:1/);
     expect(low.detail).toMatch(/onSurfaceVariant #8A938C \/ surfaceContainerHigh/);
     put("design/tokens.json", JSON.stringify({ ...GOOD, color: { ...GOOD_COLOR, onDisabled: "#DDDDDD", disabled: "#EEEEEE" } }));
     expect(checkContrast(root)).toMatchObject({ ok: true, detail: expect.stringMatching(/Material 3 색 역할 18개가 있고 글자·바탕 짝 \d+개가 모두 4.5:1 이상/) });
@@ -113,6 +108,20 @@ describe("기계 검사: 색 대비, 글자 단계·간격, 근거 기록 (조�
     expect(more).toMatch(/labelMedium에 줄 높이/);
     put("design/tokens.json", JSON.stringify(GOOD));
     expect(checkScale(root)).toMatchObject({ ok: true, detail: expect.stringMatching(/글자 단계 6개/) });
+  });
+
+  it("색은 계산으로: 주 색에서 Material 3 역할을 내고, 근거 기록의 seed로 다시 계산해 토큰과 견준다", () => {
+    expect(GOOD_COLOR.primary).toBe("#236A4C");
+    expect(Object.keys(GOOD_COLOR)).toEqual(expect.arrayContaining(["onPrimaryContainer", "surfaceContainerHigh", "onErrorContainer", "inversePrimary"]));
+    expect(seedOf("- color: seed #2e6b4f vibrant, 초록")).toEqual({ seed: "#2E6B4F", variant: "vibrant" });
+    expect(seedOf("- color: 초록")).toBeNull();
+    expect(colorReport("#2E6B4F")).toMatch(/모든 짝이 4.5:1 이상입니다/);
+    const read = (files: Record<string, string>) => (rel: string) => files[rel] ?? null;
+    const tokens = JSON.stringify({ color: GOOD_COLOR });
+    expect(checkSeedColors(root, read({ "design/tokens.json": tokens, "design/rationale.md": "## 토큰 근거\n- color: 초록" }))).toMatchObject({ ok: false, detail: expect.stringMatching(/주 색과 계산 방식을 적습니다/) });
+    expect(checkSeedColors(root, read({ "design/tokens.json": tokens, "design/rationale.md": "- color: seed #2E6B4F tonal_spot" })).ok).toBe(true);
+    const hand = JSON.stringify({ color: { ...GOOD_COLOR, primary: "#2563EB" } });
+    expect(checkSeedColors(root, read({ "design/tokens.json": hand, "design/rationale.md": "- color: seed #2E6B4F tonal_spot" }))).toMatchObject({ ok: false, detail: expect.stringMatching(/primary #2563EB \(계산 #236A4C\)/) });
   });
 
   it("rationale_complete: 근거 기록이 없거나 칸이 비거나 묶음·부품의 근거 줄이 없거나 40줄을 넘으면 막는다", () => {
@@ -189,6 +198,20 @@ describe("디자인 리뷰의 등급과 점수 (조각 6)", () => {
       expect(end?.type === "node_end" ? end.review_scores : null).toEqual({ p0: 0, p1: 1, p2: 0, p3: 1 });
       expect(end?.type === "node_end" ? end.loaded.map((l) => l.id) : []).toContain(RUBRIC_ID);
       git(root, ["checkout", "--", "."]);
+    });
+
+    it("화면 패턴: 스토리·스펙의 화면 종류에 맞는 패턴만 디자인 노드와 리뷰에 들어가고, N00F는 색 계산 명령을 받는다", () => {
+      expect(screenPatterns().map((p) => p.name)).toEqual(["입력 폼", "로그인"]);
+      expect(matchPatterns("앱에서 로그인하고 싶어요").map((p) => p.id)).toEqual(["harness/design/patterns/login.md"]);
+      expect(matchPatterns("비밀번호 바꾸기 화면").map((p) => p.id)).toEqual(["harness/design/patterns/form.md"]);
+      expect(matchPatterns("회원 목록")).toEqual([]);
+      const w = buildContext({ root, nodes, nodeId: "N03W", task: null, feature: "login-screen", instruction: "instructions/N03W.review.md", readOnly: true });
+      expect(w.prompt).toContain("### 화면 패턴 (하네스 공통, 이 기능에 맞는 화면 종류 1개)");
+      expect(w.prompt).toContain("#### 화면 패턴: 로그인");
+      expect(w.loaded.map((l) => l.id)).toContain("harness/design/patterns/login.md");
+      const f = buildContext({ root, nodes, nodeId: "N00F", task: null, feature: "login-screen" });
+      expect(f.prompt).toContain(`\`${COLOR_COMMAND} --seed <#RRGGBB>`);
+      expect(claudeArgs({ root, prompt: "", sessionId: null, env: {}, timeoutMs: 1, figma: { level: "write", server: "figma-4dd", url: "https://x" } }, "s", false)).toContain(`Bash(${COLOR_COMMAND} *)`);
     });
 
     it("P2·P3만 있으면 통과하고 참고로 남는다", () => {

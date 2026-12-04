@@ -16,6 +16,7 @@ import { runLoop } from "./run.ts";
 import { setupCodexHooks } from "./setup.ts";
 import { runCritique, runSessionNode } from "./turn.ts";
 import { buildBlind, decodeBlind, parsePairs, type BlindKey } from "./blind.ts";
+import { COLOR_VARIANTS, colorReport, type ColorVariant } from "./color.ts";
 import { checkCommit, checkDiff } from "./guard.ts";
 import { runHook, type Tool } from "./hooks.ts";
 import { initProject } from "./init.ts";
@@ -43,6 +44,7 @@ const USAGE = `사용법: 4dd <명령>
 
   run [--agent claude|codex] [--max-tasks N] [--root 폴더]   지휘 루프. 끝나거나 사람이 필요할 때까지 돈다 (0 끝 · 3 사람 대기 · 1 오류)
   human <approve|hint|reclassify|hold> [글|원인] [--minutes N] [--by po|dev] [--to <노드>] [--root 폴더]   사람 개입을 남기고 다시 시작할 수 있게 한다. approve --to는 같은 노드를 다시 하지 않고 그 노드부터 이어 감
+  color --seed <#RRGGBB> [--variant tonal_spot|content|fidelity|vibrant|expressive|neutral]   주 색 하나에서 Material 3 색 역할(tokens.json의 color)과 대비. 디자인 세션이 부름 (조각 6)
   blind --old <프로젝트> --new <프로젝트> --feature <기능> --pairs <짝.json> --out <폴더>   가린 전후 비교 페이지(화면마다 A·B, 좌우 섞음)와 열쇠 파일. --decode <열쇠.json> "<답>"으로 새 하네스 쪽 비율 (개발자, 조각 6)
   critique --feature <기능> [--node N03F|N00F|N03W] [--agent claude|codex] [--figma]   디자인 노드의 리뷰 세션만 지금 파일에 돌려 등급(P0~P3)과 점수를 .4dd/gates/에 남김. 원장과 흐름은 그대로 (개발자, 조각 6)
   product "<PO의 말>" [--by po|dev|script] [--channel chat|terminal]   N00: PO가 말한 만들 서비스를 받는다. 스토리보다 먼저 제품 목표와 완성 조건을 쓰고 PO 승인을 받는다. 완성 조건을 바꿀 때도 같은 명령 (PO 창구, 조각 4)
@@ -735,6 +737,17 @@ function main(argv: string[]): number {
     }
     if (cmd === "check") return check(rest[0], rest.slice(1));
     if (cmd === "gate") return gate(rest);
+    if (cmd === "color") {
+      // 조각 6: 주 색 하나에서 Material 3 색 역할과 대비 (디자인 세션이 부름, 네트워크 없이)
+      const { opt } = parseArgs(rest);
+      const seed = str(opt.seed);
+      if (!seed) {
+        err(`사용법: 4dd color --seed <#RRGGBB> [--variant ${COLOR_VARIANTS.join("|")}]`);
+        return 1;
+      }
+      out(colorReport(seed, (str(opt.variant) ?? "tonal_spot") as ColorVariant));
+      return 0;
+    }
     if (cmd === "blind") {
       // 조각 6: 가린 전후 비교 페이지. 열쇠 파일(어느 쪽이 새것인가)은 페이지와 따로 둔다
       const { pos, opt } = parseArgs(rest);

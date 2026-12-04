@@ -7,6 +7,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 export type Agent = "claude" | "codex";
 
@@ -88,6 +89,9 @@ function spawnError(cmd: string, r: { error?: Error }): { error: string } | unde
 
 // ---------------------------------------------------------------- Claude
 
+/** 디자인 세션이 색을 계산하는 명령 (4dd color, 조각 6). 경로에 빈칸이 없다고 보고 따옴표 없이 적는다 */
+export const COLOR_COMMAND = `${process.execPath} ${fileURLToPath(new URL("./cli.ts", import.meta.url))} color`;
+
 /** 작업 세션이 셸로 할 수 있는 것. 테스트를 돌리고 파일을 살펴보는 정도만 허용한다. */
 export const CLAUDE_ALLOWED_BASH = ["npx vitest *", "npm test *", "npm test", "npm run *", "ls *", "ls", "cat *", "git status *", "git status", "git diff *", "git diff", "git log *"];
 
@@ -109,8 +113,9 @@ export function claudeArgs(req: TurnRequest, sessionId: string, resume: boolean)
     if (figma.length) args.push("--allowedTools", ...figma);
   } else {
     args.push("--tools", "Read,Edit,Write,Glob,Grep,Bash", "--permission-mode", "acceptEdits");
-    // Figma 도구가 주는 짧은 다운로드 주소로 프레임 이미지를 받으려고 curl을 연다 (N03F)
-    const bash = req.figma ? [...CLAUDE_ALLOWED_BASH, "curl *"] : CLAUDE_ALLOWED_BASH;
+    // Figma 도구가 주는 짧은 다운로드 주소로 프레임 이미지를 받으려고 curl을 연다 (N03F).
+    // 디자인 노드는 하네스의 색 계산 명령도 연다 (조각 6: 색은 주 색에서 계산, 지시문이 이 명령 그대로를 알려 줌)
+    const bash = req.figma ? [...CLAUDE_ALLOWED_BASH, "curl *", `${COLOR_COMMAND} *`] : CLAUDE_ALLOWED_BASH;
     args.push("--allowedTools", ...bash.map((c) => `Bash(${c})`), ...figma);
     args.push("--disallowedTools", "Bash(git commit *)", "Bash(git push *)");
   }

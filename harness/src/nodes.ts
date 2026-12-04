@@ -50,6 +50,8 @@ export const CONTEXT_ITEMS = [
   "retro_packet", "retro",
   // 조각 6: 디자인 레퍼런스. 디자인 원칙(하네스 공통), 브랜드 방향(제품 목표의 칸), 좋은 화면 예(이미지, 하네스가 줄여 넘김), 디자인 근거 기록
   "design_principles", "brand", "design_refs", "rationale",
+  // 조각 6 (오너 결정 2026-12-04): 화면 패턴. 화면 종류마다 잘 만든 앱들이 공통으로 하는 것과 피할 흔한 기본값 (하네스 공통, 글만)
+  "screen_patterns",
 ] as const;
 export const GATE_CHECKS = [
   "scenario_files_exist", "new_tests", "test_count_kept", "tdd_order", "no_new_skips", "locked_unchanged",

@@ -2191,7 +2191,13 @@ def dr_counts():
         return {"dr_stage": "명세", "dr_label": f"제안 {props}개 · 오너 승인 전"}
     if done == len(steps):
         return {"dr_stage": "끝", "dr_label": f"구현 {done}/{len(steps)}단계 끝"}
-    return {"dr_stage": "구현" if done else "명세 승인", "dr_label": f"구현 {done}/{len(steps)}단계 끝 · MVP 1~5단계"}
+    return {"dr_stage": "구현" if done else "명세 승인", "dr_label": f"구현 {done}/{len(steps)}단계 끝 · MVP 1~{dr_mvp(sd)}단계"}
+
+
+def dr_mvp(sd):
+    """명세 「구현 순서」의 「1~N단계가 첫 MVP」에서 N (없으면 5)."""
+    m = re.search(r"1~([0-9]+)단계가 첫 MVP", section(sd, "## 구현 순서"))
+    return int(m.group(1)) if m else 5
 
 
 def dr_pipeline(ctx, code, who_for):
@@ -2244,6 +2250,10 @@ def page_slice6(ctx):
     # 정한 것: 오너 결정 · 제안 · 오너가 고름 · 새 용어
     def tag(r):
         date = re.search(r"20[0-9]{2}-[0-9]{2}-[0-9]{2}", r["항목"])
+        # 오너가 같은 날 방향을 바꾼 결정 (2026-12-04): 처음 결정은 지우지 않고 「바뀜」·「넓힘」, 아직 묻는 중이면 「오너 확인 중」
+        for word in ("오너 확인 중", "바뀜", "넓힘"):
+            if word in r["항목"]:
+                return f"{word} · {date.group()}" if date else word
         if "새 용어" in r["항목"]:
             return f"새 용어 · 승인됨 {date.group()}" if date else "새 용어 · 승인 전"
         if date:
@@ -2253,10 +2263,17 @@ def page_slice6(ctx):
         return "제안 · 승인 전"
 
     def title(r):
-        return re.sub(r" [(](?:새 용어, )?(?:20[0-9-]+|새 용어|오너가 고름)[)]$", "", r["항목"])
+        return re.sub(r" [(](?:새 용어, |새 항목, )?(?:20[0-9-]+|새 용어|오너가 고름)(?:, (?:바뀜|넓힘|오너 확인 중))?[)]$", "", r["항목"])
+
+    def decided_cls(r):
+        if "바뀜" in r["항목"]:
+            return "c-plain un"
+        if "오너 확인 중" in r["항목"]:
+            return "c-human prop"
+        return "c-human" if is_owner(r) else ("c-fig prop" if "오너가 고름" in r["항목"] else "c-plain prop")
 
     decided = "".join(
-        f'<div class="card top {"c-human" if is_owner(r) else ("c-fig prop" if "오너가 고름" in r["항목"] else "c-plain prop")}"><span class="k">{esc(tag(r))}</span>'
+        f'<div class="card top {decided_cls(r)}"><span class="k">{esc(tag(r))}</span>'
         f'<span class="t">{inline(title(r))}</span><span class="d">{chipify(ctx, r["결정"])}</span>'
         + (f'<span class="d"><b>이유</b> · {chipify(ctx, r["이유"])}</span>' if r.get("이유", "").strip() not in ("", "—") else "")
         + (f'<span class="d"><b>다른 안</b> · {chipify(ctx, r["다른 안"])}</span>' if r.get("다른 안", "").strip() not in ("", "—") else "")
@@ -2264,12 +2281,12 @@ def page_slice6(ctx):
         for r in rows
     )
 
-    # 레퍼런스 세 가지: 층 카드, 원칙 아홉 줄, 어긋날 때의 순서
-    layer_cls = {"디자인 원칙": "c-sdd", "브랜드 방향": "c-human", "좋은 화면 예": "c-fig"}
+    # 디자인 레퍼런스: 층 카드, 원칙 아홉 줄, 어긋날 때의 순서 (2026-12-04 화면 패턴을 더함, 좋은 화면 예는 선택 사항)
+    layer_cls = {"디자인 원칙": "c-sdd", "화면 패턴": "c-sdd", "브랜드 방향": "c-human", "좋은 화면 예": "c-fig", "좋은 화면 예 (선택 사항)": "c-plain un"}
     layers = "".join(
         f'<div class="card top {layer_cls.get(r["레퍼런스"], "c-plain")}"><span class="k">{esc(r["레퍼런스"])}</span><span class="t">{chipify(ctx, r["무엇"])}</span>'
         f'<span class="d"><b>어디</b> · {inline(r["어디"])}</span><span class="d"><b>누가 넣나</b> · {chipify(ctx, r["누가 넣나"])}</span><span class="d"><b>누가 승인</b> · {chipify(ctx, r["누가 승인"])}</span></div>'
-        for r in first_table(sd, "## 레퍼런스 세 가지")
+        for r in first_table(sd, "## 디자인 레퍼런스")
     )
     principles = [re.sub(r"^\d+\.\s*", "", l).strip() for l in section(sd, "### 디자인 원칙 (초안)").splitlines() if re.match(r"^\d+\.\s", l)]
     principle_cards = "".join(
@@ -2381,6 +2398,7 @@ def page_slice6(ctx):
         f'<div class="card top c-plain"><span class="k">{esc(r["항목"])} · {esc(r["상한"])}</span><span class="d">{chipify(ctx, r["어림"])}</span></div>' for r in first_table(sd, "## 비용 상한")
     )
     done_steps = steps_done(sd)
+    mvp = dr_mvp(sd)
     next_step = next((r["단계"] for r in steps if r["단계"] not in done_steps), None)
 
     def step_tag(r):
@@ -2392,7 +2410,7 @@ def page_slice6(ctx):
         return '<span class="st st-spec">다음</span>' if n == next_step else ""
 
     step_html = '<div class="lsteps">' + "".join(
-        f'<div class="lstep {"c-tdd" if int(r["단계"]) <= 5 else "c-plain"}"><span class="n">{esc(r["단계"])}단계{" · MVP" if int(r["단계"]) <= 5 else ""}</span>{step_tag(r)}<span class="do">{chipify(ctx, r["만드는 것"])}</span><span class="when">확인 · {chipify(ctx, r["확인"])}</span></div>'
+        f'<div class="lstep {"c-tdd" if int(r["단계"]) <= mvp else "c-plain"}"><span class="n">{esc(r["단계"])}단계{" · MVP" if int(r["단계"]) <= mvp else ""}</span>{step_tag(r)}<span class="do">{chipify(ctx, r["만드는 것"])}</span><span class="when">확인 · {chipify(ctx, r["확인"])}</span></div>'
         for r in steps
     ) + "</div>"
     step_dots = "".join("●" if r["단계"] in done_steps else "○" for r in steps)
@@ -2420,7 +2438,7 @@ def page_slice6(ctx):
     <div class="stat"><b>{n_owner}</b><span>오너 결정 (승인 포함)</span></div>
     <div class="stat"><b>{n_prop}</b><span>승인 전 제안</span></div>
     <div class="stat"><b>{n_term}</b><span>새 용어</span></div>
-    <div class="stat"><b>{len(done_steps)}/{len(steps)}</b><span>구현 단계 끝 <span class="stepdots" aria-hidden="true">{step_dots}</span> (MVP 1~5)</span></div>
+    <div class="stat"><b>{len(done_steps)}/{len(steps)}</b><span>구현 단계 끝 <span class="stepdots" aria-hidden="true">{step_dots}</span> (MVP 1~{mvp})</span></div>
     <div class="stat"><b>{len(crit)}</b><span>완료 기준</span></div>
   </div>
 </header>
@@ -2430,8 +2448,8 @@ def page_slice6(ctx):
   <div class="less">{why}</div>
 </section>
 <section>
-  <h2>레퍼런스 세 가지</h2>
-  <p>디자인 노드가 따라 그리고 리뷰가 판정하는 기준 묶음입니다. 디자인 원칙은 모든 프로젝트에, 브랜드 방향과 좋은 화면 예는 프로젝트마다 둡니다.</p>
+  <h2>디자인 레퍼런스</h2>
+  <p>디자인 노드가 따라 그리고 리뷰가 판정하는 기준 묶음입니다. 디자인 원칙과 화면 패턴은 모든 프로젝트에(하네스 공통), 브랜드 방향은 프로젝트마다(N00 초안) 둡니다. 좋은 화면 예(오너 사진)는 선택 사항입니다.</p>
   <div class="cards">{layers}</div>
   <h3 class="sub">디자인 원칙 (초안)</h3>
   <div class="cards onto-cards">{principle_cards}</div>
@@ -2440,7 +2458,7 @@ def page_slice6(ctx):
 </section>
 <section>
   <h2>레퍼런스가 흐르는 길</h2>
-  <p>오너의 말과 사진이 제품 목표의 칸이 되고, 디자인 노드가 근거를 적고 그린 뒤, 리뷰가 등급과 점수를 매기고, PO가 N04에서 봅니다.</p>
+  <p>제품 목표로 N00이 브랜드 방향 초안을 쓰고 PO가 승인하면, 디자인 노드가 근거를 적고 주 색에서 색을 계산해 그린 뒤, 리뷰가 등급과 점수를 매기고, PO가 N04에서 봅니다.</p>
   {flow_html}
   <div class="cards onto-cards">{events}{files}</div>
 </section>
@@ -2502,7 +2520,7 @@ def page_slice6(ctx):
 </section>
 <section>
   <h2>구현 순서</h2>
-  <p>1~5단계가 첫 MVP입니다. 오너가 새 화면을 고르는지를 가장 먼저 봅니다. 끝낸 단계 {len(done_steps)}개 <span class="stepdots" aria-hidden="true">{step_dots}</span></p>
+  <p>1~{mvp}단계가 첫 MVP입니다. 오너가 새 화면을 고르는지를 가장 먼저 봅니다. 끝낸 단계 {len(done_steps)}개 <span class="stepdots" aria-hidden="true">{step_dots}</span></p>
   {step_html}
 </section>
 <section>

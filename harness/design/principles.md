@@ -2,7 +2,7 @@
 
 모든 프로젝트의 디자인 노드(N00F 디자인 시스템, N03W 와이어프레임, N03F 완성 화면)와 그 리뷰가 따릅니다. 이 파일은 하네스 파일이라, 바꾸면 사람이 승인하고 하네스 버전을 올립니다.
 
-레퍼런스끼리 어긋나면 앞의 것을 따릅니다: ① 시나리오(동작과 문구) ② 브랜드 방향 ③ 이 원칙 ④ Material 3 규칙 ⑤ 좋은 화면 예의 따라 할 점(주된 방향이 다른 예보다 먼저).
+레퍼런스끼리 어긋나면 앞의 것을 따릅니다: ① 시나리오(동작과 문구) ② 브랜드 방향 ③ 이 원칙 ④ 화면 패턴(`harness/design/patterns/`, 화면 종류마다) ⑤ Material 3 규칙 ⑥ 좋은 화면 예의 따라 할 점(있으면, 주된 방향이 다른 예보다 먼저).
 
 ## 원칙 아홉
 
@@ -18,7 +18,7 @@
 
 ## Material 3 규칙 (모바일, 라이트 모드)
 
-- **색 역할:** 주 색 하나에서 톤(0~100) 팔레트를 만들고 색을 역할 이름으로 씁니다. 주 색 계열 `primary`(톤 40), `onPrimary`(100), `primaryContainer`(90), `onPrimaryContainer`(10), 보조 `secondaryContainer`·`onSecondaryContainer`(주 색을 덜 진하게 한 계열 90·10), 면 `surface`(중립 98), `surfaceContainerLow`·`surfaceContainer`·`surfaceContainerHigh`(중립 96·94·92), 글자 `onSurface`(중립 10), `onSurfaceVariant`(중립 변형 30), 선 `outline`(중립 변형 50), `outlineVariant`(중립 변형 80), 오류 `error`(40), `onError`(100), `errorContainer`(90), `onErrorContainer`(10). 중립은 주 색의 색조를 아주 조금 섞은 회색입니다. 글자 색은 그 면의 짝인 `on…` 역할만 씁니다.
+- **색 역할:** 주 색 하나에서 톤(0~100) 팔레트를 **계산해**(하네스 명령 `4dd color --seed`, Material 색 계산 도구) 색을 역할 이름으로 씁니다. 주 색 계열 `primary`(톤 40), `onPrimary`(100), `primaryContainer`(90), `onPrimaryContainer`(10), 보조 `secondaryContainer`·`onSecondaryContainer`(주 색을 덜 진하게 한 계열 90·10), 면 `surface`(중립 98), `surfaceContainerLow`·`surfaceContainer`·`surfaceContainerHigh`(중립 96·94·92), 글자 `onSurface`(중립 10), `onSurfaceVariant`(중립 변형 30), 선 `outline`(중립 변형 50), `outlineVariant`(중립 변형 80), 오류 `error`(40), `onError`(100), `errorContainer`(90), `onErrorContainer`(10). 중립은 주 색의 색조를 아주 조금 섞은 회색입니다. 글자 색은 그 면의 짝인 `on…` 역할만 씁니다.
 - **글자 단계:** 크기/줄 높이는 `headlineMedium` 28/36, `headlineSmall` 24/32, `titleLarge` 22/28, `titleMedium` 16/24(굵게), `bodyLarge` 16/24, `bodyMedium` 14/20, `labelLarge` 14/20(굵게), `labelMedium` 12/16(굵게)에서 화면에 맞게 다섯 단계 이상을 고릅니다. 본문은 14 이상이고 12는 짧은 표시(라벨)에만 씁니다. 굵기는 보통(400)과 중간(500)이나 굵게(700) 두 가지로 위계를 냅니다.
 - **모양 단계:** 모서리는 `extraSmall` 4, `small` 8, `medium` 12, `large` 16, `extraLarge` 28, `full`(완전히 둥긂) 가운데서 부품마다 하나씩 정합니다. 예: 입력칸 4, 카드 12, 버튼은 `full`이나 브랜드 느낌에 맞는 한 단계.
 - **누르는 곳:** 버튼, 입력칸, 아이콘 버튼, 목록 줄은 48×48dp 이상입니다. 아이콘 버튼은 아이콘 24에 누르는 곳 48입니다.

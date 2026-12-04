@@ -263,3 +263,37 @@ export function pathImages(path: string): IncomingImage[] {
     : [path];
   return files.map((f) => ({ data: readFileSync(f), from: f }));
 }
+
+// ---------------------------------------------------------------- 화면 패턴 (조각 6, 오너 결정 2026-12-04)
+//
+// 화면 종류마다 잘 만든 앱들이 공통으로 하는 것과 피할 흔한 기본값을 글로만 적은 하네스 공통 파일 (harness/design/patterns/*.md).
+// 공개 가이드(Material 3, Apple HIG)를 읽고 정리했고 이미지는 없다. 기능의 스토리·스펙 글에 파일의 키워드가 있으면 그 패턴을 넣는다.
+
+export const PATTERNS_DIR = join(HARNESS_DESIGN_DIR, "patterns");
+
+export interface ScreenPattern {
+  /** 원장 loaded의 이름: harness/design/patterns/login.md */
+  id: string;
+  name: string;
+  keywords: string[];
+  text: string;
+}
+
+export function screenPatterns(dir = PATTERNS_DIR): ScreenPattern[] {
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir)
+    .filter((f) => f.endsWith(".md"))
+    .sort()
+    .map((f) => {
+      const text = readFileSync(join(dir, f), "utf8");
+      const name = /^#\s*화면 패턴\s*[:：]\s*(.+)$/m.exec(text)?.[1]?.trim() ?? f.replace(/\.md$/, "");
+      const keywords = (/^키워드\s*[:：]\s*(.+)$/m.exec(text)?.[1] ?? "").split(/[,，]/).map((k) => k.trim().toLowerCase()).filter(Boolean);
+      return { id: `harness/design/patterns/${f}`, name, keywords, text };
+    });
+}
+
+/** 글(스토리, 스펙)에 키워드가 하나라도 있는 패턴 */
+export function matchPatterns(text: string, all = screenPatterns()): ScreenPattern[] {
+  const t = text.toLowerCase();
+  return all.filter((p) => p.keywords.some((k) => t.includes(k)));
+}

@@ -16,15 +16,16 @@
   },
   "devDependencies": {
     "@types/node": "^24.19.3",
+    "@types/pngjs": "^6.0.5",
     "typescript": "^7.0.2",
-    "vitest": "^5.1.1",
-    "@types/pngjs": "^6.0.5"
+    "vitest": "^5.1.1"
   },
   "dependencies": {
+    "@material/material-color-utilities": "0.3.0",
     "marked": "^15.0.12",
-    "yaml": "^2.9.1",
-    "zod": "^4.6.7",
     "pixelmatch": "^8.0.0",
-    "pngjs": "^7.0.0"
+    "pngjs": "^7.0.0",
+    "yaml": "^2.9.1",
+    "zod": "^4.6.7"
   }
 }

@@ -84,7 +84,7 @@
 
 ### 조각 6 ([명세](../docs/harness-slice6.md))
 
-디자인 레퍼런스 보충. 명세 승인 (2026-12-04). 1~5단계가 첫 MVP입니다.
+디자인 레퍼런스 보충. 명세 승인 (2026-12-04), 같은 날 오너가 방향을 바꿈(화면 패턴, 브랜드 초안, 색 계산). 1~7단계가 첫 MVP입니다.
 
 | 단계 | 내용 | 상태 |
 |---|---|---|
@@ -92,7 +92,9 @@
 | 2 | 오너 입력 길 (PO 창구가 말·링크·사진을 받음) | 코드 끝, 실제 확인 기다림 (`4dd product --chat-photos <n>`이 PO 창구 세션의 대화 기록에서 사람이 붙인 사진을 꺼내 `design/references/`에, 공유 폴더 `--photos`, `--replace-photos`, 공개 원격이면 거부, 원장 `human`의 `photos`, 버전 0.17.0) |
 | 3 | 디자인 노드와 리뷰의 등급·점수, 관문 셋 | 끝 (N00F 근거 기록·Material 3 토큰·부품 여덟·견본 `design/sample.png`, 관문 `design_contrast`·`design_scale`·`rationale_complete`, `design/critique-rubric.md`, 디자인 리뷰 출력 `severity`·`heuristics`·`generic`과 P0·P1이면 실패, 원장 `review_scores`, 보고서 「디자인 리뷰 점수」, N04 `alt: N00F`(「디자인 시스템부터」), `4dd critique`, 버전 0.18.0) |
 | 4 | 검토 페이지의 레퍼런스 칸, 가린 전후 비교 페이지 | 끝 (N00 페이지의 브랜드 방향 카드와 좋은 화면 예·사진도 승인 해시에, N04 페이지의 화면 리뷰 등급·점수·프레임마다 등급 칩·견본·근거 기록·「디자인 시스템부터 다시」 안내, `4dd blind`(가린 A·B 페이지와 열쇠, `--decode`), 버전 0.19.0) |
-| 5 | 실제 실행 Claude: 「로그인 화면」 전후와 오너 평가 | 전 |
+| 5 | 디자인 하네스가 알아서 (2026-12-04 오너 결정) | 끝 (화면 패턴 `design/patterns/login.md`·`form.md`와 맥락 항목 `screen_patterns`, 색 계산 `@material/material-color-utilities` 0.3.0과 `4dd color`, `design_contrast`가 근거 기록의 seed로 다시 계산, N00 브랜드 방향 초안, 사진 길은 선택, 버전 0.20.0) |
+| 6 | 디자인 시스템 시안 (오너 확인 중) | 보류 |
+| 7 | 실제 실행 Claude: 「로그인 화면」 전후와 오너 평가 | 전 |
 
 #### 하네스 버전 올리는 법 (조각 5)
 
@@ -151,6 +153,8 @@ src/spike.ts                스파이크: 임시 폴더에서 N21~N25만 돌리�
 src/intake.ts               이슈 입력 통로: 라벨 이슈를 gh로 읽어 스토리·의견, 답글과 닫기 (4dd intake, 조각 5)
 src/designref.ts            디자인 레퍼런스: 브랜드 방향 칸 읽기, 좋은 화면 예 목록, 세션에 넘길 이미지 줄이기, 채팅 사진 꺼내기 (조각 6)
 src/blind.ts                가린 전후 비교 페이지와 열쇠, 오너의 답 풀기 (4dd blind, 조각 6)
+src/color.ts                색 계산: 주 색에서 Material 3 색 역할과 대비 (4dd color, 관문의 seed 견주기, 조각 6)
+design/patterns/            화면 패턴: 화면 종류마다 잘 만든 앱들이 공통으로 하는 것과 피할 흔한 기본값 (글만, 조각 6)
 design/principles.md        디자인 원칙과 Material 3 규칙 (하네스 공통, 디자인 노드와 리뷰가 받음, 조각 6)
 design/critique-rubric.md   디자인 리뷰 루브릭: 등급 P0~P3, 닐슨 휴리스틱 0~4점, 4DD의 P1 목록 (Impeccable 옮김, 조각 6)
 nodes/nodes.yaml            노드 정의의 원본 (Stage 2)

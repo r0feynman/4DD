@@ -8,6 +8,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { join } from "node:path";
 import type { Config } from "./config.ts";
 import { appendEvent, DIR, nextId, readEvents, type LedgerEvent } from "./ledger.ts";
+import { checkSeedColors } from "./color.ts";
 import { checkContrast, checkRationale, checkScale, checkCodeConnect, checkFrames, checkStates, checkTokens, FRAMES_DIR } from "./design.ts";
 import { compareShot, describe as describeVisual, visualSettings } from "./visual.ts";
 import { changedFiles } from "./git.ts";
@@ -494,8 +495,12 @@ function planCheck(name: GateCheck, ctx: GateContext, events: LedgerEvent[]): Ga
     case "tokens_match":
       return { name, ...checkTokens(root) };
     // 조각 6: 디자인 시스템의 기계 검사 (리뷰 전)
-    case "design_contrast":
-      return { name, ...checkContrast(root) };
+    case "design_contrast": {
+      // 대비와 함께, 색이 근거 기록의 주 색에서 계산한 값인지 (오너 결정 2026-12-04: 색은 계산으로)
+      const a = checkContrast(root);
+      const b = checkSeedColors(root, (rel) => readText(root, rel));
+      return { name, ok: a.ok && b.ok, detail: [a.detail, b.detail].join("\n") };
+    }
     case "design_scale":
       return { name, ...checkScale(root) };
     case "rationale_complete":
