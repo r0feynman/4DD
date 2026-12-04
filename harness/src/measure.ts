@@ -13,6 +13,9 @@ const MERGE_DE = 8;
 const MIN_RATIO = 0.004;
 /** 채도 있는 색으로 보는 Lab 채도 */
 const CHROMA = 20;
+/** 넓은 색 밖에서도 팔레트에 남기는 강조색: 면적과 Lab 채도 */
+const ACCENT_MIN_RATIO = 0.001;
+const ACCENT_CHROMA = 40;
 /** 주 색이 「면」인지 「강조점」인지 가르는 면적 */
 const SURFACE_RATIO = 0.12;
 
@@ -112,7 +115,9 @@ export function measurePixels(img: Pixels): Measured {
         best = c;
       }
     }
-    if (best && (bestD < MERGE_DE || (clusters.length >= 48 && o.n / total < MIN_RATIO))) {
+    // 묶음이 많아지면 작은 통은 가까운 묶음에 넣되, 멀리 떨어진 진한 색(작은 브랜드 강조색)은 따로 남긴다 (128개까지)
+    const keepApart = chromaOf(lab) >= ACCENT_CHROMA && bestD >= 25 && clusters.length < 128;
+    if (best && (bestD < MERGE_DE || (clusters.length >= 48 && o.n / total < MIN_RATIO && !keepApart))) {
       best.n += o.n;
       best.r += o.r;
       best.g += o.g;
@@ -134,10 +139,10 @@ export function measurePixels(img: Pixels): Measured {
     }
   }
   const bg = [...edge.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? clusters[0];
-  const palette = clusters
-    .filter((c) => c.n / total >= MIN_RATIO)
-    .slice(0, 8)
-    .map((c) => ({ hex: color(c), ratio: Math.round((c.n / total) * 1000) / 1000, chroma: Math.round(chromaOf(c.lab)) }));
+  // 넓은 색 여덟에, 면적은 작아도 채도가 높은 색(브랜드 강조색: 버튼, 아이콘) 넷을 더한다 (5차 실행에서 찾음: 사진이 많은 화면에서 주황 버튼이 빠짐)
+  const wide = clusters.filter((c) => c.n / total >= MIN_RATIO).slice(0, 8);
+  const accents = clusters.filter((c) => !wide.includes(c) && c.n / total >= ACCENT_MIN_RATIO && chromaOf(c.lab) >= ACCENT_CHROMA).slice(0, 4);
+  const palette = [...wide, ...accents].map((c) => ({ hex: color(c), ratio: Math.round((c.n / total) * 1000) / 1000, chroma: Math.round(chromaOf(c.lab)) }));
   // 4) 주 색: 바탕이 아닌 채도 있는 색 가운데 가장 넓은 것
   const chromatic = clusters.filter((c) => c !== bg && c.n / total >= MIN_RATIO && chromaOf(c.lab) >= CHROMA);
   const main = chromatic.filter((c) => chromaOf(c.lab) >= 25).sort((a, b) => b.n - a.n)[0] ?? null;

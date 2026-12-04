@@ -1,20 +1,20 @@
 {
   "artifact_url": "https://claude.ai/artifact/QvwmRXisABunc6DLTiaegf",
-  "source_hash": "0b2f09f43b00070c8fcf53c5348d8b80e41f6530fff81149a2041bffb0f26735",
-  "published_at": "2026-12-04T21:33:43",
-  "artifact_version": "95 (1796387622-3038)",
+  "source_hash": "44da0dd19e642a49cae85ec8fdd5fdf42aad2ff9fa69e29ac68f3d9e5cfe3570",
+  "published_at": "2026-12-04T21:44:30",
+  "artifact_version": "96 (1796388269-6d08)",
   "pages": {
-    "index.html": "ce503e6e2148626cb38cc758be59739bf6e2285dc04263ea8ce45acfab131649",
-    "workflow.html": "279b1a7a6f3c9575a7e1eeda13d7a7098eb30d3dc094bd75be024a305389f672",
-    "harness.html": "6a626aae03bfbcdfe15c20dc4e441af515157847c854ded7c94aa9e57a6d2bc5",
-    "slices.html": "724ba53e9fe05f6a1093f33ed04411467ab74b0c343d65f5fc68bf2504df84b9",
-    "slice1.html": "1714629f6fb77003587894a451f52629dd0033eee1b3ba3e8e82e55ebff4349f",
-    "slice2.html": "53a28e766f64da6f09385267bd807427bf548d5b91624ac87802b5492395fd12",
-    "slice3.html": "85595a4e3530c931c5e73c0531293ffd16a076dcb6ebc0ef3f329f97f8385e59",
-    "slice4.html": "9d20d46249cb5df135ccd471a5b43772a27eb17f86b573e2938091775c5dc711",
-    "slice5.html": "22a1743f7c6428191b30b15f1cc4c75b179f92579baecb028d7cdf4dffd3d1d3",
-    "slice6.html": "f72b28532a094afdb597399a4482dd06d2cdb2fa656095bbdad33d6eda764111",
-    "glossary.html": "ffbe4cb560bf4f85c3ee74e41c2a395a5d9c7abe521d3565309488d8a286945b",
-    "changes.html": "d57fac815fe4d6777b0b7ab318c1fe6ee45c6087b6bc2130982ba04361c200b4"
+    "index.html": "7da187686b6d9c02687cdfbedd7334dca4465419425cb53478f1809176e6f155",
+    "workflow.html": "8220acee6af23b29c02e5068dcf1991ac49e2476aa3a2f3101e5ad9c7a7d8a8c",
+    "harness.html": "59ca96ff7e0e15c15c0fd9bed7b1398e69b626412b7a3be8b82f24123f19650e",
+    "slices.html": "41e563ba28b136c2854417925e1676af6e73cc40374e4f9d2e13bca9fd7adf73",
+    "slice1.html": "a0467d633640ff3d5d8011096f5f7c443bafc2642d97d60a6a9e254f07e764de",
+    "slice2.html": "f690931c7df249b0dfe0a09d7623743a6f614dd1c4fcb62bb66d48e8d8870a61",
+    "slice3.html": "998e4d04e0593090ddee5c6a532431522d7dd3ee1d9b3e4e4d120beb68836194",
+    "slice4.html": "2c92875f055fab8ec23a91d814fdbc4d072568ebc708c9bc5c32d46eb896fd38",
+    "slice5.html": "fd41d55a2ca4fbd9d02b5aee72d1a1f37aff036b130419835d32363cd43ae792",
+    "slice6.html": "6f63c221f3bd85d8c96cb7acc759dae425626797dc5820b2b1fcc597e7b1a1d0",
+    "glossary.html": "d57fe7f81c38e1667f3c0be51ad437a2223199e49625015d5471db7df6461bfe",
+    "changes.html": "e33651eef173ffabd6f93e0c9a2610fd83ba49867fda7f3c55cd74beccb65c74"
   }
 }

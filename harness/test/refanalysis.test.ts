@@ -55,6 +55,22 @@ describe("잴 수 있는 값 (4dd measure)", () => {
     expect(() => measureFile(join(dir, "x.jpg"))).toThrow(/JPEG 머리에서 크기를 읽지 못했습니다/);
   });
 
+  it("사진처럼 색이 많은 화면에서도 면적이 작은 진한 강조색(버튼)을 팔레트에 남긴다 (5차 실행에서 찾음)", () => {
+    const w = 180;
+    const h = 360;
+    const p = new PNG({ width: w, height: h });
+    for (let y = 0; y < h; y++)
+      for (let x = 0; x < w; x++) {
+        // 위쪽 2/3은 잿빛 사진처럼 여러 색 (통이 많아짐), 아래는 흰 바탕에 주황 버튼
+        const photo = y < h * 0.66;
+        const n = (x * 7 + y * 13) % 97;
+        const px: [number, number, number] = photo ? [90 + n, 95 + ((n * 3) % 60), 80 + ((n * 5) % 70)] : y >= h * 0.8 && y < h * 0.86 && x >= 60 && x < 120 ? rgb("#FF6803") : [250, 250, 250];
+        p.data.set([...px, 255], (y * w + x) * 4);
+      }
+    const m = measurePng(PNG.sync.write(p));
+    expect(m.palette.map((c) => c.hex)).toContain("#FF6803");
+  });
+
   it("레퍼런스 차례(Claude)는 잴 명령을 허용 명령으로 받는다", () => {
     const args = claudeArgs({ root: "/p", prompt: "", sessionId: null, env: {}, timeoutMs: 1, web: true }, "s", false);
     expect(args).toContain(`Bash(${MEASURE_COMMAND} *)`);
