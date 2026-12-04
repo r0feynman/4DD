@@ -346,6 +346,44 @@ describe("시안 차례 중에 PO가 말을 더함 (2026-12-04 오너 의견)", 
   });
 });
 
+describe("하네스를 고친 뒤 다시 돌 때", () => {
+  it("지난 관문에 걸린 시안이 지금 하네스로 지나면 다시 그리지 않고 리뷰로 간다", () => {
+    const root = join(mkdtempSync(join(tmpdir(), "4dd-drafts-recheck-")), "proj");
+    initProject(root, { from: fixtureDir("login-app"), install: false });
+    tellProduct(root, "회원 가입하고 로그인하는 앱을 만들고 싶어요", SCRIPT, ENV);
+    const a = agent();
+    // 처음 그린 시안 A가 관문에 걸리게 (목록에 없는 글꼴), 다시 그리러 오면 실행을 끊음 (하네스를 고치려고 멈춘 것처럼)
+    const run = a.runTurn.bind(a);
+    let drawsA = 0;
+    a.runTurn = (req) => {
+      const m = /`(design\/drafts\/r\d+\/)A\.json`/.exec(req.prompt);
+      if (m && ++drawsA === 2) throw new Error("실행을 끊음");
+      const r = run(req);
+      if (m && drawsA === 1) {
+        const file = join(req.root, `${m[1]}A.json`);
+        const d = JSON.parse(readFileSync(file, "utf8"));
+        d.values.font = "pretendard";
+        writeFileSync(file, JSON.stringify(d));
+      }
+      return r;
+    };
+    expect(() => runLoop({ root, adapter: a })).toThrow("실행을 끊음");
+    const ends = () => readEvents(root).events.filter((e) => e.type === "node_end" && e.node === "N00F").map((e) => (e.type === "node_end" ? `${e.part}:${e.result}` : ""));
+    expect(ends()).toEqual(["research:pass", "drafts:fail"]);
+    // 하네스를 고친 것처럼 파일을 지금 규칙에 맞게 (실제로는 관문 규칙이 바뀜)
+    const file = join(root, roundDir(1), "A.json");
+    const d = JSON.parse(readFileSync(file, "utf8"));
+    d.values.font = "noto-sans-kr";
+    writeFileSync(file, JSON.stringify(d));
+    const before = a.calls.length;
+    const r2 = runLoop({ root, adapter: a });
+    expect(r2.reason, r2.message).toBe("wait_human");
+    expect(ends()).toEqual(["research:pass", "drafts:fail", "drafts:pass"]);
+    const after = a.calls.slice(before).filter((c) => c.env.FOURDD_NODE === "N00F");
+    expect(after.map((c) => (c.readOnly ? "review" : c.figma ? "draw" : "?"))).toEqual(["review"]);
+  });
+});
+
 describe("시안 관문", () => {
   let root = "";
   const put = (rel: string, data: string | Buffer) => {

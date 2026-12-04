@@ -29,11 +29,11 @@ export class ColorError extends Error {
   }
 }
 
-/** 주 색 하나에서 라이트 모드 Material 3 색 역할 (#RRGGBB, 대문자) */
-export function schemeFromSeed(seed: string, variant: ColorVariant = "tonal_spot"): Record<string, string> {
+/** 주 색 하나에서 Material 3 색 역할 (#RRGGBB, 대문자). 기본은 라이트 모드, dark면 어두운 바탕용 (시안의 바탕이 어두울 때) */
+export function schemeFromSeed(seed: string, variant: ColorVariant = "tonal_spot", dark = false): Record<string, string> {
   if (!parseHex(seed)) throw new ColorError(`주 색은 #RRGGBB입니다: ${seed}`);
   if (!COLOR_VARIANTS.includes(variant)) throw new ColorError(`계산 방식은 ${COLOR_VARIANTS.join(", ")} 가운데 하나입니다: ${variant}`);
-  const scheme = new CTORS[variant](Hct.fromInt(argbFromHex(seed)), false, 0);
+  const scheme = new CTORS[variant](Hct.fromInt(argbFromHex(seed)), dark, 0);
   const colors = MaterialDynamicColors as unknown as Record<string, { getArgb(s: unknown): number }>;
   const out: Record<string, string> = {};
   for (const role of [...COLOR_ROLES, ...EXTRA_ROLES]) out[role] = hexFromArgb(colors[role].getArgb(scheme)).toUpperCase();

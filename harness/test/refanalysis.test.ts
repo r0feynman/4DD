@@ -6,7 +6,8 @@ import { dirname, join } from "node:path";
 import { PNG } from "pngjs";
 import { beforeEach, describe, expect, it } from "vitest";
 import { claudeArgs, MEASURE_COMMAND } from "../src/adapters.ts";
-import { analysisPath, checkDrafts, checkResearch, DRAFT_REVIEW_SCHEMA, FONTS_FILE, loadFonts, parseDraftReview, readAnalysis } from "../src/drafts.ts";
+import { analysisPath, checkDrafts, checkResearch, DRAFT_REVIEW_SCHEMA, draftPalette, FONTS_FILE, loadFonts, parseDraftReview, readAnalysis, type Draft } from "../src/drafts.ts";
+import { rolePairs } from "../src/color.ts";
 import { measureFile, measurePng } from "../src/measure.ts";
 
 const rgb = (hex: string): [number, number, number] => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)) as [number, number, number];
@@ -161,6 +162,18 @@ describe("레퍼런스 먼저 (레퍼런스 차례의 관문)", () => {
       expect(r.ok).toBe(true);
     });
 
+    it("주 색의 색상이 가까워도 한쪽이 어두운 바탕이면 다른 시안으로 본다", () => {
+      put("design/drafts/r1/refs/C1.png", screen("#041F43", "#1B4FA0"));
+      expect(checkResearch(root, 1).ok).toBe(true);
+      for (const id of ["A", "B"] as const) draft(id);
+      draft("C", {}, { background: "#041F43", primary: "#1B4FA0" });
+      expect(checkDrafts(root, 1, ["A", "B", "C"]).detail).not.toMatch(/주 색이 비슷합니다/);
+      draft("C", {}, { background: "#FFFFFF", primary: "#1B4FA0" });
+      put("design/drafts/r1/refs/C1.png", screen("#FFFFFF", "#1B4FA0"));
+      expect(checkResearch(root, 1).ok).toBe(true);
+      expect(checkDrafts(root, 1, ["A", "B", "C"]).detail).toMatch(/시안 A\(#1B64DA\)와 C\(#1B4FA0\)의 주 색이 비슷합니다/);
+    });
+
     it("잰 색에서 먼 색, adjust 없는 톤 바꿈, 목록에 없는 글꼴, 적용한 곳 모자람, 주된 레퍼런스가 다름, seed가 주 색과 다름을 막는다", () => {
       draft("A", { main: "A2", seed: "#123456", applied: [{ ref: "A2", what: "x", where: "y" }] }, { primary: "#E8730C", font: "pretendard" });
       draft("B", {}, { primary: "#8F3F05" });
@@ -178,6 +191,18 @@ describe("레퍼런스 먼저 (레퍼런스 차례의 관문)", () => {
       expect(r.detail.split("\n").filter((l) => l.includes("시안 C"))).toEqual([]);
       expect(r.bad).toEqual(["A", "B"]);
     });
+  });
+});
+
+describe("어두운 바탕의 레퍼런스 (r2 실행에서 찾음)", () => {
+  it("바탕이 어두우면 어두운 바탕용 계산으로 글자 색을 채우고, 덮어쓴 주 색 위 글자는 대비가 큰 쪽을 고른다", () => {
+    const d = { seed: "#102F59", variant: "fidelity", values: { background: "#041F43", primary: "#102F59" } } as unknown as Draft;
+    const p = draftPalette(d)!;
+    expect(p.surface).toBe("#041F43");
+    expect(p.onPrimary).toBe("#FFFFFF");
+    expect(rolePairs(p).filter((x) => x.ratio < 4.5)).toEqual([]);
+    const light = draftPalette({ seed: "#4250AF", variant: "fidelity", values: { background: "#F6F8FD", primary: "#4250AF" } } as unknown as Draft)!;
+    expect(rolePairs(light).filter((x) => x.ratio < 4.5)).toEqual([]);
   });
 });
 

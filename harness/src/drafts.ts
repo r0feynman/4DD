@@ -417,9 +417,17 @@ export function checkResearch(root: string, round: number, publicRemote = false)
 /** 시안의 팔레트: 주 색(seed)으로 계산한 색 역할에 분석 값(주 색, 바탕색)을 덮어씀 (2026-12-04: seed는 빈 역할을 채우는 데만) */
 export function draftPalette(d: Draft): Record<string, string> | null {
   try {
-    const scheme = { ...schemeFromSeed(d.seed, d.variant) };
-    if (d.values && /^#[0-9A-F]{6}$/.test(d.values.primary)) scheme.primary = d.values.primary;
-    if (d.values && /^#[0-9A-F]{6}$/.test(d.values.background)) scheme.surface = d.values.background;
+    const bg = d.values && /^#[0-9A-F]{6}$/.test(d.values.background) ? d.values.background : null;
+    // 바탕이 어두운 레퍼런스(밤 화면)는 어두운 바탕용 계산으로 나머지 역할을 채운다 (흰 바탕 계산의 어두운 글자는 어두운 바탕에서 읽히지 않음)
+    const dark = !!bg && contrastOf(bg, "#FFFFFF") > contrastOf(bg, "#000000");
+    const scheme = { ...schemeFromSeed(d.seed, d.variant, dark) };
+    if (d.values && /^#[0-9A-F]{6}$/.test(d.values.primary)) {
+      scheme.primary = d.values.primary;
+      // 주 색을 분석 값으로 덮으면 그 위 글자는 계산한 색, 흰색, 짙은 글자 가운데 대비가 가장 큰 것
+      const light = schemeFromSeed(d.seed, d.variant, false);
+      scheme.onPrimary = [scheme.onPrimary, "#FFFFFF", light.onSurface].reduce((a, b) => (contrastOf(b, scheme.primary) > contrastOf(a, scheme.primary) ? b : a));
+    }
+    if (bg) scheme.surface = bg;
     return scheme;
   } catch {
     return null;
@@ -504,7 +512,9 @@ export function checkDrafts(root: string, round: number, ids: string[], research
         problems.push(`시안 ${a.id}와 ${b.id}의 느낌이 겹칩니다 (${shared.join(", ")}). 브랜드 방향이 서로 달라야 합니다`);
         bad.add(b.id);
       }
-      if (/^#[0-9A-F]{6}$/.test(a.seed) && /^#[0-9A-F]{6}$/.test(b.seed) && hueDistance(hueOf(a.seed), hueOf(b.seed)) < MIN_HUE_DISTANCE) {
+      // 주 색의 색상이 가까워도 한쪽은 어두운 바탕, 한쪽은 밝은 바탕이면 다른 시안으로 본다 (분석 값에서 온 색은 레퍼런스끼리 계열이 겹칠 수 있음)
+      const darkBg = (d: Draft) => (d.values && /^#[0-9A-F]{6}$/.test(d.values.background) ? contrastOf(d.values.background, "#FFFFFF") > contrastOf(d.values.background, "#000000") : false);
+      if (/^#[0-9A-F]{6}$/.test(a.seed) && /^#[0-9A-F]{6}$/.test(b.seed) && darkBg(a) === darkBg(b) && hueDistance(hueOf(a.seed), hueOf(b.seed)) < MIN_HUE_DISTANCE) {
         problems.push(`시안 ${a.id}(${a.seed})와 ${b.id}(${b.seed})의 주 색이 비슷합니다 (색상 차이 ${Math.round(hueDistance(hueOf(a.seed), hueOf(b.seed)))}°, ${MIN_HUE_DISTANCE}° 이상)`);
         bad.add(b.id);
       }
@@ -770,10 +780,14 @@ export function runDraftPart(o: { root: string; config: Config; nodes: NodeSet; 
     if (turn.ok && !hookAlive(root, runId)) stop = `훅이 돌지 않았습니다 (${adapter.agent} 세션 시작 기록 없음)`;
   } else {
     const all = plan.kind === "refine" ? [plan.from!.split("/")[1]] : [...DRAFT_LETTERS];
-    const ids = last.bad.length ? last.bad : all;
-    const ctx = draftsContext(root, nodes, plan, ids, last.text);
+    // 지난 관문에 걸린 시안을 지금 하네스로 다시 봐서, 이제 지나는 시안은 다시 그리지 않는다 (하네스를 고친 뒤 다시 돌 때)
+    const recheck = last.bad.length && all.every((x) => draftIds(root, round).includes(x)) ? checkDrafts(root, round, all, researchRoundOf(plan)) : null;
+    const ids = !last.bad.length ? all : recheck?.ok ? [] : recheck?.bad.length ? recheck.bad : last.bad;
+    if (recheck) notes.push(recheck.ok ? `지난 관문의 시안 ${last.bad.join(", ")}이 지금 하네스로는 지나 다시 그리지 않음` : `다시 그릴 시안: ${ids.join(", ") || "없음"}`);
+    const ctx = draftsContext(root, nodes, plan, ids.length ? ids : all, last.text);
     loaded = ctx.loaded;
     const rr = researchRoundOf(plan);
+    if (!ids.length) turn = { ok: true, sessionId: null, text: "", costUsd: 0, minutes: 0, turns: 0, timedOut: false };
     let session: string | null = null;
     for (const [i, id] of ids.entries()) {
       // 방향의 레퍼런스 이미지 (Codex는 붙여 넘김, Claude는 경로를 Read로)와 분석 카드
