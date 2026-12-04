@@ -58,6 +58,8 @@
 | [docs/harness-slice2.md](docs/harness-slice2.md) | 하네스 조각 2 명세: PO가 스토리를 채팅으로 적고 검토 페이지에서 승인하면, 에이전트가 Stage 0·1 문서를 쓰고 Stage 2까지 이어 감 |
 | [docs/harness-slice3.md](docs/harness-slice3.md) | 하네스 조각 3 명세: 화면 기능을 Figma 디자인부터 Android·웹 구현과 화면 비교까지 |
 | [docs/harness-slice4.md](docs/harness-slice4.md) | 하네스 조각 4 명세: 스프린트 한 바퀴를 Stage 0부터 4까지 돌고, 완성 조건을 모두 채우면 멈춤. 제품 목표, 여러 스토리, 스프린트 리뷰와 회고, 진행 요약, 승인 버튼, 시험 세트 |
+| [docs/harness-slice5.md](docs/harness-slice5.md) | 하네스 조각 5 명세: 회고의 학습 후보가 시험을 거쳐 규칙이 되고, 공통 층으로 비슷한 다른 프로젝트에 옮겨 감. 하네스 버전, 사람 표본, 프로필, 이슈 입력 통로 |
+| [docs/harness-slice6.md](docs/harness-slice6.md) | 하네스 조각 6 명세: 디자인 레퍼런스 보충. 디자인 노드가 따라 그릴 디자인 원칙·브랜드 방향·좋은 화면 예, 디자인 근거 기록, 리뷰 등급과 점수, 가린 전후 비교 |
 | [templates/specs/example/](templates/specs/example/) | `spec.md`, `design.md`, `tasks.md`, `.feature` 예시 |
 | [docs/changelog.md](docs/changelog.md) | 변경 기록 (최근 것부터) |
 | [site/index.html](site/index.html) | 한 페이지로 보는 4DD 개발론 (브라우저에서 열기) |

@@ -34,7 +34,7 @@ PAGES = [
     ("slice3.html", "조각 3"),
     ("slice4.html", "조각 4"),
     ("slice5.html", "조각 5"),
-    ("designref.html", "디자인 레퍼런스"),
+    ("slice6.html", "조각 6"),
     ("glossary.html", "용어집"),
     ("changes.html", "변경 기록"),
 ]
@@ -745,6 +745,9 @@ def page_harness(ctx):
 
     open_items = bold_bullets(section(hd, "## 열린 결정"))
     opens = "".join(f'<div class="card top c-human"><span class="k">열린 결정</span><span class="t">{inline(k)}</span><span class="d">{inline(v)}</span></div>' for k, v in open_items)
+    if not opens:  # 열린 결정이 없으면 그 칸의 첫 문장을 카드 하나로
+        none_note = section(hd, "## 열린 결정").strip().split("\n")[0]
+        opens = f'<div class="card top c-plain"><span class="t">지금 열린 결정은 없습니다</span><span class="d">{inline(none_note)}</span></div>'
 
     layers = "".join(
         f'<div class="layer c-{palette[i % len(palette)]}"><b>{inline(r["층"])}</b><span class="what">{inline(r["무엇"])}<small>{inline(r["형식"])}</small></span><span class="badge c-plain">{inline(r["원본인가"])}</span></div>'
@@ -2172,20 +2175,23 @@ def page_slice5(ctx):
     return subpage(ctx, "slice5.html", "4DD 조각 5", body)
 
 
-# ---------------------------------------------------------------- 페이지: 디자인 레퍼런스 보충 (나중에 반드시 할 일의 명세)
+# ---------------------------------------------------------------- 페이지: 조각 6 디자인 레퍼런스 보충
 
-DR_DOC = "docs/harness-design-reference.md"
+DR_DOC = "docs/harness-slice6.md"
 
 
 def dr_counts():
-    """첫 페이지 카드: 디자인 레퍼런스 보충 명세의 제안 수와 단계."""
+    """첫 페이지 카드: 조각 6이 명세 단계면 제안 수, 승인 뒤에는 끝낸 단계 수."""
     sd = read(DR_DOC)
     rows = first_table(sd, "## 정한 것")
-    props = sum(1 for r in rows if not re.search(r"20[0-9]{2}-[0-9]{2}-[0-9]{2}", r["항목"]) and "새 용어" not in r["항목"])
+    props = sum(1 for r in rows if not re.search(r"20[0-9]{2}-[0-9]{2}-[0-9]{2}", r["항목"]))
     steps = first_table(sd, "## 구현 순서")
     done = sum(1 for r in steps if r.get("상태", "").startswith("끝"))
-    stage = "명세" if done == 0 else ("끝" if done == len(steps) else "구현")
-    return {"dr_stage": stage, "dr_label": f"제안 {props}개 · 오너 승인 전" if stage == "명세" else f"구현 {done}/{len(steps)}단계 끝"}
+    if props:
+        return {"dr_stage": "명세", "dr_label": f"제안 {props}개 · 오너 승인 전"}
+    if done == len(steps):
+        return {"dr_stage": "끝", "dr_label": f"구현 {done}/{len(steps)}단계 끝"}
+    return {"dr_stage": "구현" if done else "명세 승인", "dr_label": f"구현 {done}/{len(steps)}단계 끝 · MVP 1~5단계"}
 
 
 def dr_pipeline(ctx, code, who_for):
@@ -2213,7 +2219,7 @@ def sev_badge(level):
     return f'<span class="sev {cls}">{esc(level)}</span>'
 
 
-def page_designref(ctx):
+def page_slice6(ctx):
     sd = read(DR_DOC)
     status = re.search(r"^> \*\*상태 \(([^)]*)\):\*\* (.*)$", sd, flags=re.M)
     lead = next((p.strip() for p in sd.split("\n\n")[2:] if p.strip() and not p.lstrip().startswith((">", "#", "|", "-"))), "")
@@ -2225,7 +2231,7 @@ def page_designref(ctx):
     n_owner = sum(1 for r in rows if is_owner(r))
     n_term = sum(1 for r in rows if "새 용어" in r["항목"])
     n_pick = sum(1 for r in rows if "오너가 고름" in r["항목"])
-    n_prop = len(rows) - n_owner - n_term
+    n_prop = len(rows) - n_owner
     steps = first_table(sd, "## 구현 순서")
     crit = [l[6:] for l in section(sd, "## 완료 기준").splitlines() if l.startswith(("- [ ] ", "- [x] "))]
 
@@ -2237,19 +2243,20 @@ def page_designref(ctx):
 
     # 정한 것: 오너 결정 · 제안 · 오너가 고름 · 새 용어
     def tag(r):
-        if is_owner(r):
-            return "오너 결정"
+        date = re.search(r"20[0-9]{2}-[0-9]{2}-[0-9]{2}", r["항목"])
         if "새 용어" in r["항목"]:
-            return "새 용어 · 승인 전"
+            return f"새 용어 · 승인됨 {date.group()}" if date else "새 용어 · 승인 전"
+        if date:
+            return f"오너 결정 · {date.group()}" if re.match(r"오너(가 정했| 평가입니다)", r.get("이유", "")) else f"승인됨 · {date.group()}"
         if "오너가 고름" in r["항목"]:
             return "오너가 고름 · 추천 있음"
         return "제안 · 승인 전"
 
     def title(r):
-        return re.sub(r" [(](?:20[0-9-]+|새 용어|오너가 고름)[)]$", "", r["항목"])
+        return re.sub(r" [(](?:새 용어, )?(?:20[0-9-]+|새 용어|오너가 고름)[)]$", "", r["항목"])
 
     decided = "".join(
-        f'<div class="card top {"c-human" if is_owner(r) else ("c-fig prop" if "오너가 고름" in r["항목"] else "c-plain prop")}"><span class="k">{tag(r)}</span>'
+        f'<div class="card top {"c-human" if is_owner(r) else ("c-fig prop" if "오너가 고름" in r["항목"] else "c-plain prop")}"><span class="k">{esc(tag(r))}</span>'
         f'<span class="t">{inline(title(r))}</span><span class="d">{chipify(ctx, r["결정"])}</span>'
         + (f'<span class="d"><b>이유</b> · {chipify(ctx, r["이유"])}</span>' if r.get("이유", "").strip() not in ("", "—") else "")
         + (f'<span class="d"><b>다른 안</b> · {chipify(ctx, r["다른 안"])}</span>' if r.get("다른 안", "").strip() not in ("", "—") else "")
@@ -2391,15 +2398,15 @@ def page_designref(ctx):
         else:
             review_rounds += f'<h3 class="sub">{esc(head)}</h3><div class="cards onto-cards">{bullet_cards(ctx, body, "찾은 문제 → 바꾼 점")}</div>'
 
-    st_text = f'<span class="st st-spec">{esc(status.group(1))} · 명세 초안 · 오너 승인 전</span>' if status else ""
+    st_text = f'<span class="st st-spec">{esc(status.group(1))} · {"명세 승인 · 구현 " + str(sum(1 for r in steps if r.get("상태", "").startswith("끝"))) + "/" + str(len(steps)) + "단계" if n_prop == 0 else "명세 초안 · 오너 승인 전"}</span>' if status else ""
     body = f"""
 <header>
-  <h1>디자인 레퍼런스 보충</h1>
+  <h1>조각 6 · 디자인 레퍼런스 보충</h1>
   <p class="lead">{chipify(ctx, lead)}</p>
   <div>{st_text}</div>
   <div class="stats">
-    <div class="stat"><b>{n_prop}</b><span>제안 (승인 전)</span></div>
-    <div class="stat"><b>{n_pick}</b><span>그 가운데 오너가 고를 것</span></div>
+    <div class="stat"><b>{n_owner}</b><span>오너 결정 (승인 포함)</span></div>
+    <div class="stat"><b>{n_prop}</b><span>승인 전 제안</span></div>
     <div class="stat"><b>{n_term}</b><span>새 용어</span></div>
     <div class="stat"><b>{len(steps)}</b><span>구현 단계 (MVP 1~5)</span></div>
     <div class="stat"><b>{len(crit)}</b><span>완료 기준</span></div>
@@ -2427,7 +2434,7 @@ def page_designref(ctx):
 </section>
 <section>
   <h2>정한 것</h2>
-  <p>오너 결정 {n_owner}건, 제안 {n_prop}건(그 가운데 오너가 고를 선택지 {n_pick}건), 새 용어 {n_term}건입니다. 점선 카드가 승인 전입니다.</p>
+  <p>오너 결정 {n_owner}건(새 용어 {n_term}건 포함), 승인 전 제안 {n_prop}건입니다. 노란 카드가 오너가 정하거나 승인한 것이고, 점선 카드가 승인 전입니다. 「다른 안」은 고르지 않은 안의 기록입니다.</p>
   <div class="cards onto-cards">{decided}</div>
 </section>
 <section>
@@ -2508,7 +2515,7 @@ def page_designref(ctx):
 </section>
 {source_block(DR_DOC)}
 """
-    return subpage(ctx, "designref.html", "4DD 디자인 레퍼런스", body)
+    return subpage(ctx, "slice6.html", "4DD 조각 6", body)
 
 
 def spec_link(r):
@@ -2560,7 +2567,7 @@ def page_slices(ctx):
     )
     must = "".join(
         f'<div class="card top c-human"><span class="k">나중에 반드시</span><span class="t">{inline(re.sub(r" [(]20[0-9-]+[^)]*[)]$", "", k))}</span><span class="d">{chipify(ctx, v)}</span>'
-        + ('<a class="sc-link" href="designref.html">명세 보기 →</a>' if k.startswith("디자인 레퍼런스") and (ROOT / DR_DOC).exists() else "")
+        + ('<a class="sc-link" href="slice6.html">조각 6 명세 보기 →</a>' if k.startswith("디자인 레퍼런스") and (ROOT / DR_DOC).exists() else "")
         + "</div>"
         for k, v in sl["must"]
     )
@@ -2758,7 +2765,7 @@ def page_index(ctx):
       <a class="card top c-fig" href="slice3.html"><span class="k">조각 3 · 끝</span><span class="t">구현 {wf["slice3_steps"]}단계 · Figma 노드 4개</span><span class="d">Figma 디자인부터 앱 구현과 화면 비교까지, Android와 웹에서</span></a>
       <a class="card top c-scrum" href="slice4.html"><span class="k">조각 4 · 끝</span><span class="t">구현 {wf["slice4_steps_done"]}/{wf["slice4_steps"]}단계 끝 · 완료 기준 {wf["slice4_done"]}개</span><span class="d">스프린트 한 바퀴를 Stage 0부터 4까지 돌고, 완성 조건을 모두 채우면 멈춤</span></a>
       <a class="card top c-tdd" href="slice5.html"><span class="k">조각 5 · {esc(wf["slice5_stage"])}</span><span class="t">{wf["slice5_label"]}</span><span class="d">회고의 학습 후보가 시험을 거쳐 규칙이 되고, 비슷한 다른 프로젝트로 옮겨 감</span></a>
-      <a class="card top c-fig" href="designref.html"><span class="k">디자인 레퍼런스 · {esc(wf["dr_stage"])}</span><span class="t">{wf["dr_label"]}</span><span class="d">디자인 노드가 따라 그릴 원칙·브랜드 방향·좋은 화면 예와 리뷰의 등급·점수 (완성 선언 전에)</span></a>
+      <a class="card top c-fig" href="slice6.html"><span class="k">조각 6 · {esc(wf["dr_stage"])}</span><span class="t">{wf["dr_label"]}</span><span class="d">디자인 노드가 따라 그릴 디자인 레퍼런스와 리뷰의 등급·점수, 가린 전후 비교 (완성 선언 전에)</span></a>
       <a class="card top c-scrum" href="glossary.html"><span class="k">용어집</span><span class="t">용어 {wf["terms"]}개</span><span class="d">노드 ID 읽는 법, 스테이지, 용어</span></a>
       <a class="card top c-fig" href="changes.html"><span class="k">변경 기록</span><span class="t">{wf["changes"]}건 · 최근 {esc(wf["latest"])}</span><span class="d">언제 무엇이 바뀌었나</span></a>
     </div>
@@ -2838,7 +2845,7 @@ def build():
         "slice3.html": page_slice3(ctx),
         "slice4.html": page_slice4(ctx),
         "slice5.html": page_slice5(ctx),
-        "designref.html": page_designref(ctx),
+        "slice6.html": page_slice6(ctx),
         "glossary.html": page_glossary(ctx),
         "changes.html": page_changes(ctx),
     }
