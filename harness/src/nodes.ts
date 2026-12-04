@@ -52,6 +52,8 @@ export const CONTEXT_ITEMS = [
   "design_principles", "brand", "design_refs", "rationale",
   // 조각 6 (오너 결정 2026-12-04): 화면 패턴. 화면 종류마다 잘 만든 앱들이 공통으로 하는 것과 피할 흔한 기본값 (하네스 공통, 글만)
   "screen_patterns",
+  // 조각 6 (2026-12-04 오너 결정): PO가 고른 시안 (디자인 시스템과 화면이 따름)
+  "draft",
 ] as const;
 export const GATE_CHECKS = [
   "scenario_files_exist", "new_tests", "test_count_kept", "tdd_order", "no_new_skips", "locked_unchanged",
@@ -384,8 +386,9 @@ export function nextNode(set: NodeSet, id: string, workType: WorkType, skip?: (n
 }
 
 /** once: project인 노드(N00F)가 이 프로젝트에서 이미 통과했는가 (조각 3). nextNode의 skip으로 쓴다 */
-export function onceDone(set: NodeSet, events: readonly { type: string; node?: string; result?: string }[]): (node: string) => boolean {
-  return (node) => set.nodes[node]?.once === "project" && events.some((e) => e.type === "node_end" && e.node === node && e.result === "pass");
+export function onceDone(set: NodeSet, events: readonly { type: string; node?: string; result?: string; part?: string }[]): (node: string) => boolean {
+  // 노드 안의 부분 차례(조각 6: N00F의 레퍼런스·시안 차례)는 그 노드를 했다고 세지 않는다
+  return (node) => set.nodes[node]?.once === "project" && events.some((e) => e.type === "node_end" && e.node === node && e.result === "pass" && !(e as { part?: string }).part);
 }
 
 export interface Route {

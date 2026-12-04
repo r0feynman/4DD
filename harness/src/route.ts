@@ -20,6 +20,7 @@
 import { reopenIndex } from "./feedback.ts";
 import { serviceComplete } from "./sprintreview.ts";
 import type { LedgerEvent } from "./ledger.ts";
+import { draftsPending } from "./draftplan.ts";
 import { approvalNode, failRoute, getNode, goesBack, isProductNode, nextNode, onceDone, stageRoute, type Cause, type NodeSet, type WorkType } from "./nodes.ts";
 import type { State } from "./state.ts";
 
@@ -304,30 +305,36 @@ function decideSprint(events: LedgerEvent[], nodes: NodeSet, state: State, next:
  * 제품 목표 (조각 4). 마지막으로 받은 PO의 말(4dd product) 뒤의 N00 기록만 본다.
  * 아직 안 돌았으면 N00 · 통과하면 검토 승인을 기다림 · 실패, 되돌림, 힌트면 다시 (승인되면 상태가 approved라 여기 오지 않음)
  */
-function decideProduct(events: LedgerEvent[], nodes: NodeSet): Step {
+function decideProduct(events: LedgerEvent[], nodes: NodeSet, drafts = false): Step {
   const id = approvalNode(nodes, "product");
   if (!id) return { kind: "pick" };
   const since = events.findLastIndex((e) => e.type === "human" && e.kind === "product");
   const ends = events.slice(since + 1).filter((e): e is NodeEnd => e.type === "node_end" && e.node === id && e.task === null);
   const end = ends.at(-1);
   if (!end) return { kind: "node", node: id };
-  const human = events.slice(events.lastIndexOf(end) + 1).some((e) => e.type === "human" && e.kind !== "opinion" && e.node === id && e.task === null);
+  // PO의 다시·다듬기 요청(조각 6 시안)은 제품 목표를 다시 쓰지 않고 시안 차례만 연다
+  const human = events.slice(events.lastIndexOf(end) + 1).some((e) => e.type === "human" && e.kind !== "opinion" && e.kind !== "drafts" && e.node === id && e.task === null);
   if (human) return { kind: "node", node: id };
-  if (end.result === "pass" || end.result === "wait") return { kind: "human", node: id, reason: "review" };
-  return { kind: "node", node: id };
+  if (end.result === "fail") return { kind: "node", node: id };
+  // 조각 6 (2026-12-04 오너 결정): 화면이 있는 프로젝트는 검토 대기 전에 N00F의 시안 차례(레퍼런스 → 시안 3개)를 돈다
+  if (drafts && draftsPending(events)) return { kind: "node", node: DRAFT_NODE };
+  return { kind: "human", node: id, reason: "review" };
 }
+
+/** 시안 차례를 도는 노드 (디자인 시스템 노드의 부분 차례) */
+export const DRAFT_NODE = "N00F";
 
 /**
  * hold: 지금은 건너뛸 노드 (지휘 프로그램이 파일을 보고 정함). 조각 3: 스펙에 물을 것이 남았으면 디자인 노드를 건너뛰고
  * N04에서 먼저 묻는다. 답을 받아 스펙이 정해진 뒤에 화면을 한 번만 그린다.
  */
-export function decideNext(events: LedgerEvent[], nodes: NodeSet, workType: WorkType, state: State, hold: (node: string) => boolean = () => false): Step {
+export function decideNext(events: LedgerEvent[], nodes: NodeSet, workType: WorkType, state: State, hold: (node: string) => boolean = () => false, opts: { drafts?: boolean } = {}): Step {
   const once = onceDone(nodes, events);
   const skip = (n: string) => once(n) || hold(n);
   const next: Next = (id) => nextNode(nodes, id, workType, skip);
   if (state.status === "waiting_human" && state.waiting) return { kind: "human", node: state.waiting.node, reason: state.waiting.reason };
   if (state.status === "stopped") return { kind: "human", node: state.node ?? "N21", reason: "stopped" };
-  if (productTurn(state)) return decideProduct(events, nodes);
+  if (productTurn(state)) return decideProduct(events, nodes, !!opts.drafts);
   if (sprintPlanning(state)) return decideSprint(events, nodes, state, next);
   if (sprintReviewing(state, events, nodes)) return decideReview(events, nodes, state, hold);
   // 서비스 완성 뒤에는 돌지 않는다 (PO가 제품 목표를 다시 말하면 productTurn으로 다시 연다)

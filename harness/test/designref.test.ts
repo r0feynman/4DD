@@ -157,7 +157,7 @@ describe("레퍼런스 자리와 맥락 (조각 6 1단계, 각본 PO)", () => {
     const ends = readEvents(root).events.filter((e) => e.type === "node_end" && e.node === "N00");
     expect(ends.map((e) => (e.type === "node_end" ? e.result : ""))).toEqual(["fail", "pass"]);
     const prompt = agent.calls[0].prompt;
-    expect(prompt).toContain("### 이 프로젝트의 화면\n있음 (작업 유형 feature, 플랫폼 android, web). `## 브랜드 방향`을 씁니다.");
+    expect(prompt).toContain("### 이 프로젝트의 화면\n있음 (작업 유형 feature, 플랫폼 android, web). `## 브랜드 방향`은 `- 시안에서 고름` 한 줄입니다");
     expect(prompt).toContain("### PO가 준 좋은 화면 예 (design/references/)");
     expect(prompt).toMatch(/\.4dd\/shots\/refs\/[0-9a-f]{12}-720\.png` \(원본 design\/references\/ref1\.png을 줄인 사본\) · 브랜드 방향에 아직 없음/);
     expect(prompt).toContain("design/references/ref2.png) · 브랜드 방향에 아직 없음");

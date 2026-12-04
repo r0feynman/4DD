@@ -30,6 +30,11 @@ export interface TurnRequest {
    * Claude는 지시문에 적힌 경로를 Read 도구로 연다 (claude -p에는 이미지를 붙이는 인자가 없음)
    */
   images?: string[];
+  /**
+   * 웹을 연다 (조각 6: 시안의 레퍼런스 차례). Claude는 웹 검색·웹 읽기 도구와 내려받기(curl, grep),
+   * Codex는 웹 검색과 작업 폴더 샌드박스의 네트워크
+   */
+  web?: boolean;
 }
 
 export interface FigmaAccess {
@@ -112,11 +117,11 @@ export function claudeArgs(req: TurnRequest, sessionId: string, resume: boolean)
     args.push("--tools", "Read,Glob,Grep", "--permission-mode", "dontAsk");
     if (figma.length) args.push("--allowedTools", ...figma);
   } else {
-    args.push("--tools", "Read,Edit,Write,Glob,Grep,Bash", "--permission-mode", "acceptEdits");
+    args.push("--tools", req.web ? "Read,Edit,Write,Glob,Grep,Bash,WebSearch,WebFetch" : "Read,Edit,Write,Glob,Grep,Bash", "--permission-mode", "acceptEdits");
     // Figma 도구가 주는 짧은 다운로드 주소로 프레임 이미지를 받으려고 curl을 연다 (N03F).
     // 디자인 노드는 하네스의 색 계산 명령도 연다 (조각 6: 색은 주 색에서 계산, 지시문이 이 명령 그대로를 알려 줌)
-    const bash = req.figma ? [...CLAUDE_ALLOWED_BASH, "curl *", `${COLOR_COMMAND} *`] : CLAUDE_ALLOWED_BASH;
-    args.push("--allowedTools", ...bash.map((c) => `Bash(${c})`), ...figma);
+    const bash = req.figma ? [...CLAUDE_ALLOWED_BASH, "curl *", `${COLOR_COMMAND} *`] : req.web ? [...CLAUDE_ALLOWED_BASH, "curl *", "grep *"] : CLAUDE_ALLOWED_BASH;
+    args.push("--allowedTools", ...bash.map((c) => `Bash(${c})`), ...figma, ...(req.web ? ["WebSearch", "WebFetch"] : []));
     args.push("--disallowedTools", "Bash(git commit *)", "Bash(git push *)");
   }
   if (req.jsonSchema) args.push("--json-schema", JSON.stringify(req.jsonSchema));
@@ -194,13 +199,15 @@ export function codexMcpOverrides(req: TurnRequest, servers: readonly string[]):
 }
 
 export function codexArgs(req: TurnRequest, schemaFile: string | null, servers: readonly string[] = []): string[] {
-  const args = req.sessionId ? ["exec", "resume", req.sessionId] : ["exec"];
+  // 웹 검색은 codex의 맨 앞 옵션 (조각 6: 시안의 레퍼런스 차례)
+  const args = [...(req.web ? ["--search"] : []), ...(req.sessionId ? ["exec", "resume", req.sessionId] : ["exec"])];
   // 이미지는 맨 앞에 하나씩 (`--image`는 값을 여럿 받으므로, 맨 끝의 「-」(표준 입력)를 이미지로 읽지 않게 다른 인자 앞에 둠)
   for (const img of req.images ?? []) args.push(`--image=${img}`);
   args.push("--json");
   if (!req.sessionId) args.push("-C", req.root, "-s", req.readOnly ? "read-only" : "workspace-write");
   if (schemaFile) args.push("--output-schema", schemaFile);
   args.push(...codexMcpOverrides(req, servers));
+  if (req.web && !req.readOnly && !req.figma) args.push("-c", "sandbox_workspace_write.network_access=true");
   // 지시문은 표준 입력으로 (「-」). 인자 하나는 128KB까지라 큰 지시문이면 명령이 뜨지 못한다
   args.push("-");
   return args;

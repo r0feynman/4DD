@@ -14,6 +14,8 @@ import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadConfig } from "./config.ts";
 import { imageExt, MAX_REFS, REFS_DIR, refFiles, type IncomingImage } from "./designref.ts";
+import { applyChosenDraft, draftsForPage } from "./drafts.ts";
+import { chosenDraft } from "./draftplan.ts";
 import { approvedScreenFeatures } from "./design.ts";
 export { approvedScreenFeatures };
 import { HUMAN_DIR } from "./context.ts";
@@ -62,6 +64,8 @@ export interface Speaker {
   type?: StoryType;
   /** 스토리의 프로필 (조각 5 7단계, 4dd story --profile): full(기본) · lite · spike */
   profile?: Profile;
+  /** 시안 (조각 6): 제품 목표를 승인하며 고른 시안이나 다듬을 시안의 글자 (A, B, C) */
+  draft?: string;
 }
 
 /** 하네스가 띄운 세션에서는 사람 명령을 쓰지 않는다 (승인을 지키는 겹: 사람 명령의 세션 검사) */
@@ -119,10 +123,16 @@ function waitingReview(root: string, nodes: NodeSet, state: State): Waiting {
  * 버튼 글: `승인 RV7 · 1a2b3c4d` · `고칠 점 RV7 · <글>` · `피드백 RV7 · <글>` (스프린트 리뷰).
  * 창구는 받은 글을 그대로 --quote로 넘기고, 하네스가 검토 ID와 해시 앞 8자를 확인한다
  */
-export function parseButtonText(text: string): { kind: "approve" | "fix" | "feedback"; review: string; hash?: string; body: string } | null {
+export function parseButtonText(text: string): { kind: "approve" | "fix" | "feedback" | "again" | "refine"; review: string; hash?: string; draft?: string; body: string } | null {
   const t = text.trim();
-  const ok = /^승인\s+(RV\d+)\s*·\s*([0-9a-f]{8})\s*$/.exec(t);
-  if (ok) return { kind: "approve", review: ok[1], hash: ok[2], body: "" };
+  // 조각 6 시안: 「승인 RV3 · 1a2b3c4d · 시안 B」(고른 시안과 함께 승인)
+  const ok = /^승인\s+(RV\d+)\s*·\s*([0-9a-f]{8})(?:\s*·\s*시안\s+([A-Z]))?\s*$/.exec(t);
+  if (ok) return { kind: "approve", review: ok[1], hash: ok[2], ...(ok[3] ? { draft: ok[3] } : {}), body: "" };
+  // 「다시 RV3 · <의견>」(새 시안 3개) · 「다듬기 RV3 · 시안 B · <의견>」
+  const again = /^다시\s+(RV\d+)\s*·\s*([\s\S]*)$/.exec(t);
+  if (again) return { kind: "again", review: again[1], body: again[2].trim() };
+  const refine = /^다듬기\s+(RV\d+)\s*·\s*시안\s+([A-Z])\s*·\s*([\s\S]+)$/.exec(t);
+  if (refine) return { kind: "refine", review: refine[1], draft: refine[2], body: refine[3].trim() };
   const m = /^(고칠 점|피드백)\s+(RV\d+)\s*·\s*([\s\S]+)$/.exec(t);
   return m ? { kind: m[1] === "고칠 점" ? "fix" : "feedback", review: m[2], body: m[3].trim() } : null;
 }
@@ -413,7 +423,9 @@ export function buildReview(root: string, env: NodeJS.ProcessEnv = process.env):
       ? [PRODUCT_FILE, retroFile(w.sprint!)]
       : null;
   // 조각 6: 제품 목표의 검토는 좋은 화면 예 이미지도 함께 보여 주고 고정한다 (PO가 승인한 사진만 디자인 노드가 받음)
-  const files = hashFiles(root, review ?? (w.feature === null ? [PRODUCT_FILE, ...refFiles(root)] : features.flatMap((f) => reviewFilesFor(root, f, node.review ?? []))));
+  // 시안이 있으면 지금 차례의 시안 파일과 이미지도 (PO가 본 시안과 고르는 시안이 같게)
+  const draftFiles = w.feature === null && !chosenDraft(events) ? (draftsForPage(root, events)?.files ?? []) : [];
+  const files = hashFiles(root, review ?? (w.feature === null ? [PRODUCT_FILE, ...refFiles(root), ...draftFiles] : features.flatMap((f) => reviewFilesFor(root, f, node.review ?? []))));
   const hash = combinedHash(files);
   const html = renderReviewPage({ root, node, feature: w.feature, features, sprint: w.sprint, id, hash, files, events });
   mkdirSync(join(root, REVIEW_DIR), { recursive: true });
@@ -583,6 +595,40 @@ function checkReview(root: string, nodes: NodeSet, reviewId: string): Waiting & 
   return { ...w, review };
 }
 
+/**
+ * 시안 다시·다듬기 (조각 6, 2026-12-04 오너 결정): PO가 제품 목표 검토 페이지에서 「새 시안 3개 다시」나 「이 시안 다듬기」를 고름.
+ * 횟수 제한 없이 받는다. 다음 4dd run이 새 시안 차례를 돌고 새 검토 페이지를 기다린다
+ */
+export function requestDrafts(root: string, reviewId: string, quote: string, who: Speaker = {}, env: NodeJS.ProcessEnv = process.env): string {
+  refuseInSession(env);
+  const nodes = loadNodes();
+  const H = nodes.version;
+  const { node } = checkReview(root, nodes, reviewId);
+  if (!isProductNode(nodes, node)) throw new PoError(`${reviewId}는 제품 목표 검토 페이지가 아닙니다. 시안은 제품 목표 검토 페이지에서 고릅니다`);
+  const { events } = readEvents(root);
+  const drafts = draftsForPage(root, events);
+  if (!drafts || chosenDraft(events)) throw new PoError("이 페이지에는 고를 시안이 없습니다");
+  if (!checkPageSpeaker(root, who, events)) refuseAsOpinion(root, nodes, node, reviewId, quote, who, { task: null, feature: null });
+  let body = quote.trim();
+  let letter = (who.draft ?? "").trim().toUpperCase();
+  if (who.channel === "page") {
+    const b = parseButtonText(quote);
+    if (!b || (b.kind !== "again" && b.kind !== "refine") || b.review !== reviewId) throw new PoError(`버튼 글은 「다시 ${reviewId} · <의견>」이나 「다듬기 ${reviewId} · 시안 B · <의견>」 꼴입니다: ${quote.slice(0, 60)}`);
+    body = b.body;
+    letter = b.draft ?? "";
+  }
+  if (letter && !drafts.drafts.some((d) => d.id === letter)) throw new PoError(`이번 차례(r${drafts.round})에 시안 ${letter}가 없습니다: ${drafts.drafts.map((d) => d.id).join(", ")}`);
+  if (letter && !body) throw new PoError("다듬을 점을 한 줄 적어 주세요 (--quote)");
+  const id = nextId(events, "HU");
+  const hash = saveText(root, id, body || "(의견 없이 새 시안 3개)");
+  const ref = letter ? `r${drafts.round}/${letter}` : undefined;
+  appendEvent(root, H, { type: "human", id, node, task: null, kind: "drafts", review: reviewId, by: who.by ?? "po", channel: who.channel ?? "chat", text_hash: hash, ...(ref ? { draft: ref } : {}), ...whoHash(who.who), ...(who.comment ? { comment: who.comment } : {}) });
+  const sha = commit(root, node, null, `${node}: 시안 ${ref ? `${ref} 다듬기` : "새 3개"} 요청 (${reviewId})`, [`4DD-Human: ${id}`, `4DD-Review: ${reviewId}`]);
+  appendEvent(root, H, { type: "commit", sha, node, task: null });
+  loadState(root);
+  return `${id} ${ref ? `시안 ${ref} 다듬기` : "새 시안 3개"}를 남겼습니다 (${reviewId}). 4dd run이 새 차례 r${drafts.round + 1}을 돌고 다시 검토 페이지를 기다립니다`;
+}
+
 export function approveReview(root: string, reviewId: string, quote: string, who: Speaker = {}, env: NodeJS.ProcessEnv = process.env): string {
   refuseInSession(env);
   if (!quote.trim()) throw new PoError("PO의 말을 그대로 남겨야 합니다 (--quote \"…\")");
@@ -599,6 +645,7 @@ export function approveReview(root: string, reviewId: string, quote: string, who
     const b = parseButtonText(quote);
     if (!b || b.kind !== "approve") throw new PoError(`버튼 승인 글은 「승인 ${reviewId} · ${review.hash.slice(0, 8)}」 꼴입니다: ${quote.slice(0, 60)}`);
     if (b.review !== reviewId || b.hash !== review.hash.slice(0, 8)) throw new PoError(`버튼을 누른 페이지(${b.review} · ${b.hash})가 지금 검토 페이지(${reviewId} · ${review.hash.slice(0, 8)})와 다릅니다. 새 페이지를 보여 주고 다시 받습니다`);
+    if (b.draft) who = { ...who, draft: b.draft };
   }
   const page = { ...whoHash(who.who), ...(who.comment ? { comment: who.comment } : {}) };
   // 검토 해시: PO가 본 것과 승인되는 것이 같아야 한다
@@ -634,15 +681,26 @@ export function approveReview(root: string, reviewId: string, quote: string, who
   }
   const hash = saveText(root, id, quote);
   if (feature === null) {
+    // 조각 6 시안: 시안이 있는 검토면 PO가 고른 시안이 브랜드 방향과 레퍼런스가 된다 (고르지 않으면 승인하지 않음)
+    const drafts = draftsForPage(root, events);
+    let chosen: string | null = null;
+    let files = review.files;
+    if (drafts && !chosenDraft(events)) {
+      const letter = (who.draft ?? "").trim().toUpperCase();
+      if (!letter) throw new PoError(`시안 ${drafts.drafts.length}개 가운데 하나를 골라 승인합니다 (--draft ${drafts.drafts.map((d) => d.id).join("|")}). 다시 보고 싶으면 4dd drafts again|refine`);
+      if (!drafts.drafts.some((d) => d.id === letter)) throw new PoError(`이번 차례(r${drafts.round})에 시안 ${letter}가 없습니다: ${drafts.drafts.map((d) => d.id).join(", ")}`);
+      chosen = `r${drafts.round}/${letter}`;
+      files = hashFiles(root, applyChosenDraft(root, H, chosen));
+    }
     // 제품 목표 (조각 4): 패킷 product 하나가 product.md와 완성 조건 ID를 고정한다
-    appendEvent(root, H, { type: "human", id, node, task: null, kind: "approve", review: reviewId, by: who.by ?? "po", channel: who.channel ?? "chat", text_hash: hash, ...page });
+    appendEvent(root, H, { type: "human", id, node, task: null, kind: "approve", review: reviewId, by: who.by ?? "po", channel: who.channel ?? "chat", text_hash: hash, ...page, ...(chosen ? { draft: chosen } : {}) });
     const pk = nextId(readEvents(root).events, "PK");
-    appendEvent(root, H, { type: "packet", id: pk, boundary: "product", files: review.files, refs: (readProduct(root)?.conditions ?? []).map((c) => c.id), review: reviewId });
+    appendEvent(root, H, { type: "packet", id: pk, boundary: "product", files, refs: (readProduct(root)?.conditions ?? []).map((c) => c.id), review: reviewId });
     writeBaseline(root, computeBaseline(root, loadConfig(root)));
     const sha = commit(root, node, null, `${node}: 승인 (제품 목표, ${reviewId})`, [`4DD-Human: ${id}`, `4DD-Review: ${reviewId}`, `4DD-Packet: ${pk}`]);
     appendEvent(root, H, { type: "commit", sha, node, task: null });
     loadState(root);
-    return `${id} 승인을 남겼습니다 (${reviewId}, 패킷 product ${pk}). 4dd run으로 이어 갑니다`;
+    return `${id} 승인을 남겼습니다 (${reviewId}, 패킷 product ${pk}${chosen ? `, 고른 시안 ${chosen}을 브랜드 방향과 레퍼런스로` : ""}). 4dd run으로 이어 갑니다`;
   }
   appendEvent(root, H, { type: "human", id, node, task, kind: "approve", ...(sprint ? { sprint } : { feature }), review: reviewId, by: who.by ?? "po", channel: who.channel ?? "chat", text_hash: hash, ...page });
   // 스프린트의 패킷 1 → 2는 기능마다 하나씩, 그 기능의 파일과 스프린트 파일을 고정한다 (조각 4)

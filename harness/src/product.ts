@@ -165,9 +165,10 @@ export function checkProductSections(root: string): CheckResult {
   if (p.brand) {
     const missing = missingRefFiles(root, p.brand);
     if (missing.length) problems.push(`브랜드 방향의 좋은 화면 예 파일이 없습니다: ${missing.join(", ")} (PO가 준 사진은 design/references/에 있습니다)`);
-    if (p.brand.none && projectHasScreens(root)) problems.push("화면이 있는 프로젝트라 브랜드 방향을 `- 없음`으로 둘 수 없습니다. PO가 말하지 않았으면 제품 목표에 맞게 초안을 씁니다");
+    if (p.brand.none && projectHasScreens(root)) problems.push("화면이 있는 프로젝트라 브랜드 방향을 `- 없음`으로 두지 않고 `- 시안에서 고름`으로 둡니다 (하네스가 시안 3개를 만들어 PO가 고름)");
+    if (p.brand.pending && projectHasScreens(root) === false) problems.push("화면이 없는 프로젝트라 브랜드 방향은 `- 없음`입니다");
   }
-  const brand = !p.brand ? "" : p.brand.none ? " · 브랜드 방향 없음 (화면 없음)" : ` · 브랜드 방향 ${p.brand.feel.join(", ")} (좋은 화면 예 ${p.brand.refs.length}장)`;
+  const brand = !p.brand ? "" : p.brand.none ? " · 브랜드 방향 없음 (화면 없음)" : p.brand.pending ? " · 브랜드 방향은 시안에서 고름" : ` · 브랜드 방향 ${p.brand.feel.join(", ")} (좋은 화면 예 ${p.brand.refs.length}장)`;
   return problems.length
     ? { ok: false, detail: `product.md 형식: ${problems.join(" · ")}` }
     : { ok: true, detail: `목표: ${p.goal} · 완성 조건 ${p.conditions.length}개 (요구사항 ${p.conditions.filter((c) => c.method === "요구사항").length}, PO ${p.conditions.filter((c) => c.method === "PO").length})${brand} · 물을 것 ${p.questions.length}개` };

@@ -11,6 +11,7 @@ import { CODE_CONNECT_FILE, FRAMES_DIR, THEME_FILE, TOKENS_FILE } from "./design
 import { taskPlatforms, taskStartRef, GATE_DIR } from "./gate.ts";
 import { COLOR_COMMAND } from "./adapters.ts";
 import { COLOR_VARIANTS } from "./color.ts";
+import { chosenDraft } from "./draftplan.ts";
 import { git } from "./git.ts";
 import { globsText } from "./glob.ts";
 import { DIR, readEvents, type LedgerEvent } from "./ledger.ts";
@@ -248,7 +249,7 @@ const IMITATION_RULE =
  * 넣은 것마다 원장 loaded에 경로와 해시(file 종류)를 남기고, 좋은 화면 예 이미지는 줄인 사본을 images에 담는다.
  * product: N00의 차례 (브랜드 방향 칸을 쓰는 차례라, 좋은 화면 예는 design/references/의 파일 전부)
  */
-function designReferenceWork(root: string, reads: Set<string>, loaded: Loaded[], images: string[], product = false, story = "", spec = ""): string[] {
+export function designReferenceWork(root: string, reads: Set<string>, loaded: Loaded[], images: string[], product = false, story = "", spec = ""): string[] {
   const work: string[] = [];
   if (reads.has("design_principles") && existsSync(PRINCIPLES_FILE)) {
     const text = readFileSync(PRINCIPLES_FILE, "utf8");
@@ -312,6 +313,34 @@ function designReferenceWork(root: string, reads: Set<string>, loaded: Loaded[],
       work.push(`### 디자인 근거 기록 (${RATIONALE_FILE}, N00F가 씀)\n${r.trim()}`);
       loaded.push({ kind: "file", id: RATIONALE_FILE, hash: shortHash(r.trim()) });
     } else work.push(`### 디자인 근거 기록\n${RATIONALE_FILE}이 아직 없습니다 (N00F가 디자인 시스템을 그리기 전에 씁니다).`);
+  }
+  // 조각 6 시안: PO가 고른 시안 (주 색과 계산 방식, 부품 견본, 화면 구성 예시). 디자인 시스템과 화면이 이 시안을 따른다
+  if (reads.has("draft")) {
+    const ref = chosenDraft(readEvents(root).events);
+    const m = ref ? /^r(\d+)\/([A-Z])$/.exec(ref) : null;
+    const rel = m ? `design/drafts/r${m[1]}/${m[2]}.json` : "";
+    const text = rel ? readText(root, rel) : null;
+    if (text) {
+      loaded.push({ kind: "file", id: rel, hash: shortHash(text) });
+      let pics: string[] = [];
+      try {
+        const d = JSON.parse(text) as { parts?: string; screens?: { image?: string }[] };
+        pics = [d.parts, ...(d.screens ?? []).map((s) => s.image)].filter((x): x is string => typeof x === "string" && existsSync(join(root, x)));
+      } catch {
+        pics = [];
+      }
+      const withImages = reads.has("design_refs");
+      const shown = withImages ? pics.map((x) => sessionImage(root, x)) : [];
+      for (const img of shown) images.push(img.path);
+      work.push(
+        [
+          `### 고른 시안 (${ref}, PO가 제품 목표와 함께 승인)`,
+          "디자인 시스템과 화면은 이 시안의 주 색·계산 방식(seed, variant), 느낌, 부품 견본과 화면 구성 예시의 모양을 따릅니다. 레퍼런스의 빌린 점도 이 시안의 것입니다.",
+          `\`\`\`json\n${text.trim()}\n\`\`\``,
+          ...(shown.length ? [`부품 견본과 화면 예시 (Read 도구로 엶): ${shown.map((x) => `\`${x.path}\``).join(", ")}`] : []),
+        ].join("\n"),
+      );
+    }
   }
   return work;
 }
@@ -490,7 +519,7 @@ function productWork(root: string, node: NodeDef, loaded: Loaded[], images: stri
       } catch {
         what = "";
       }
-      work.push(`### 이 프로젝트의 화면\n${screens ? `있음 (${what}). \`## 브랜드 방향\`을 씁니다.` : `없음 (${what}). \`## 브랜드 방향\`은 \`- 없음\` 한 줄입니다.`}`);
+      work.push(`### 이 프로젝트의 화면\n${screens ? `있음 (${what}). \`## 브랜드 방향\`은 \`- 시안에서 고름\` 한 줄입니다(이미 고른 시안의 줄이 있으면 그대로).` : `없음 (${what}). \`## 브랜드 방향\`은 \`- 없음\` 한 줄입니다.`}`);
     }
   }
   if (reads.has("design_refs")) work.push(...designReferenceWork(root, new Set(["design_refs"]), loaded, images, true));

@@ -50,6 +50,10 @@ export interface BrandRef {
 export interface Brand {
   /** 화면이 없는 서비스: `- 없음` */
   none: boolean;
+  /** 화면이 있는 프로젝트에서 아직 시안을 고르지 않음: `- 시안에서 고름` (조각 6, 2026-12-04) */
+  pending?: boolean;
+  /** 고른 시안 (`- 시안: r2/B 이름`) */
+  draft?: string;
   feel: string[];
   color: string | null;
   font: string | null;
@@ -74,6 +78,7 @@ export function parseBrand(body: string): Brand {
     .filter((x): x is string => !!x);
   const brand: Brand = { none: false, feel: [], color: null, font: null, avoid: null, refs: [], problems: [] };
   if (items.length === 1 && NONE.test(items[0])) return { ...brand, none: true };
+  if (items.length === 1 && /^시안에서 고름/.test(items[0])) return { ...brand, pending: true };
   for (const item of items) {
     const kv = KEY_VALUE.exec(item);
     if (!kv) {
@@ -93,11 +98,12 @@ export function parseBrand(body: string): Brand {
       brand.refs.push({ target, note, main: !!ref[1], link });
       continue;
     }
-    if (key === "느낌") brand.feel = value.split(/[,，、]/).map((w) => w.trim()).filter(Boolean);
+    if (key === "시안") brand.draft = value;
+    else if (key === "느낌") brand.feel = value.split(/[,，、]/).map((w) => w.trim()).filter(Boolean);
     else if (key === "주 색") brand.color = value;
     else if (key === "글꼴 성격") brand.font = value;
     else if (key === "피할 것") brand.avoid = value;
-    else brand.problems.push(`브랜드 방향에 없는 줄입니다 (느낌, 주 색, 글꼴 성격, 좋은 화면 예, 피할 것): ${key}`);
+    else brand.problems.push(`브랜드 방향에 없는 줄입니다 (시안, 느낌, 주 색, 글꼴 성격, 좋은 화면 예, 피할 것): ${key}`);
   }
   if (!brand.feel.length) brand.problems.push("느낌이 없습니다 (- 느낌: 차분한, 믿음직한, 군더더기 없는)");
   else if (brand.feel.length > 3) brand.problems.push(`느낌은 세 단어까지입니다 (${brand.feel.length}개)`);

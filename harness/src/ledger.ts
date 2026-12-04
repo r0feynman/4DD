@@ -107,7 +107,9 @@ export const EventSchema = z.discriminatedUnion("type", [
     /** Figma 도구를 부른 수 (조각 3: 하루 읽기 한도 안에 드는지) */
     figma_calls: z.strictObject({ read: z.number().int().min(0), write: z.number().int().min(0) }).optional(),
     /** 노드 안의 다른 차례 (조각 5 4단계): promote = N44 뒤 승격 리뷰(L1). 노드의 통과·실패와 상관없이 그 차례의 비용만 남긴다 */
-    part: z.enum(["promote"]).optional(),
+    part: z.enum(["promote", "research", "drafts"]).optional(),
+    /** 시안 차례 번호 (조각 6, N00F의 research·drafts 부분): design/drafts/r<번호>/ */
+    round: z.number().int().min(1).optional(),
     /**
      * 디자인 노드 리뷰의 등급과 점수 (조각 6). 숫자만 남긴다: 등급별 지적 수, 닐슨 휴리스틱 합계와 매긴 수(N03F),
      * 「다른 제품이 그대로 써도 되나」(N00F·N03F). 합격은 등급(P0·P1 없음)으로만 가르고 점수는 회고의 추이로 쓴다
@@ -190,7 +192,7 @@ export const EventSchema = z.discriminatedUnion("type", [
      * product: PO가 만들 서비스를 말함 (조각 4, 4dd product). 그 말이 N00의 입력이다
      * · opinion: 설정의 PO가 아닌 사람이 검토 페이지에서 보낸 승인·고칠 점 (조각 4 7단계). 의견으로만 남고 기다림을 풀지 않는다
      */
-    kind: z.enum(["approve", "edit", "hint", "reject", "reclassify", "hold", "story", "product", "opinion"]),
+    kind: z.enum(["approve", "edit", "hint", "reject", "reclassify", "hold", "story", "product", "opinion", "drafts"]),
     reason: Cause.optional(),
     /** reclassify일 때 바로잡은 원인, reject(N04)일 때 고칠 곳의 원인 */
     cause: Cause.optional(),
@@ -219,6 +221,10 @@ export const EventSchema = z.discriminatedUnion("type", [
     sprint: Sprint.optional(),
     /** 스토리의 프로필 (조각 5 7단계): full(기본) · lite(화면 Figma 노드를 건너뜀) · spike(임시 폴더에서 N21~N25만 돌고 결과 보고만 남김) */
     profile: z.enum(["full", "lite", "spike"]).optional(),
+    /**
+     * 시안 (조각 6, 2026-12-04 오너 결정). approve: PO가 고른 시안 (r2/B) · drafts: 「이 시안 다듬기」면 다듬을 시안, 없으면 「새 시안 3개 다시」
+     */
+    draft: z.string().regex(/^r\d+\/[A-Z]$/).optional(),
     /** PO가 제품 목표의 말과 함께 준 좋은 화면 예 (조각 6 2단계, 4dd product): PO 창구가 design/references/에 넣은 파일과 해시, 받은 순서 */
     photos: z.array(FileHash).min(1).max(5).optional(),
   }),

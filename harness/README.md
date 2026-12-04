@@ -93,7 +93,7 @@
 | 3 | 디자인 노드와 리뷰의 등급·점수, 관문 셋 | 끝 (N00F 근거 기록·Material 3 토큰·부품 여덟·견본 `design/sample.png`, 관문 `design_contrast`·`design_scale`·`rationale_complete`, `design/critique-rubric.md`, 디자인 리뷰 출력 `severity`·`heuristics`·`generic`과 P0·P1이면 실패, 원장 `review_scores`, 보고서 「디자인 리뷰 점수」, N04 `alt: N00F`(「디자인 시스템부터」), `4dd critique`, 버전 0.18.0) |
 | 4 | 검토 페이지의 레퍼런스 칸, 가린 전후 비교 페이지 | 끝 (N00 페이지의 브랜드 방향 카드와 좋은 화면 예·사진도 승인 해시에, N04 페이지의 화면 리뷰 등급·점수·프레임마다 등급 칩·견본·근거 기록·「디자인 시스템부터 다시」 안내, `4dd blind`(가린 A·B 페이지와 열쇠, `--decode`), 버전 0.19.0) |
 | 5 | 디자인 하네스가 알아서 (2026-12-04 오너 결정) | 끝 (화면 패턴 `design/patterns/login.md`·`form.md`와 맥락 항목 `screen_patterns`, 색 계산 `@material/material-color-utilities` 0.3.0과 `4dd color`, `design_contrast`가 근거 기록의 seed로 다시 계산, N00 브랜드 방향 초안, 사진 길은 선택, 버전 0.20.0) |
-| 6 | 디자인 시스템 시안 (오너 확인 중) | 보류 |
+| 6 | 시안 3개 (2026-12-04 오너 결정) | 끝 (N00F 부분 차례 research(웹)·drafts(시안마다 한 차례), 원장 `part`·`round`, `design/drafts/r<차례>/`, 관문 `drafts_complete`, 시안 리뷰와 추천 `review.json`, 제품 목표 검토 페이지의 시안 카드·무드보드·차례 비용, `4dd drafts again|refine`, `4dd human approve --draft`, 고른 시안을 브랜드 방향·`design/references/`로, 맥락 항목 `draft`, 버전 0.21.0) |
 | 7 | 실제 실행 Claude: 「로그인 화면」 전후와 오너 평가 | 전 |
 
 #### 하네스 버전 올리는 법 (조각 5)
@@ -153,6 +153,8 @@ src/spike.ts                스파이크: 임시 폴더에서 N21~N25만 돌리�
 src/intake.ts               이슈 입력 통로: 라벨 이슈를 gh로 읽어 스토리·의견, 답글과 닫기 (4dd intake, 조각 5)
 src/designref.ts            디자인 레퍼런스: 브랜드 방향 칸 읽기, 좋은 화면 예 목록, 세션에 넘길 이미지 줄이기, 채팅 사진 꺼내기 (조각 6)
 src/blind.ts                가린 전후 비교 페이지와 열쇠, 오너의 답 풀기 (4dd blind, 조각 6)
+src/draftplan.ts            시안 차례 정하기: 원장만 보고 차례 번호·종류·다음 부분, 고른 시안 (조각 6)
+src/drafts.ts               시안: 레퍼런스·시안 차례 돌리기, 관문, 시안 리뷰, 페이지용 시안, 고른 시안을 제품 목표로 (조각 6)
 src/color.ts                색 계산: 주 색에서 Material 3 색 역할과 대비 (4dd color, 관문의 seed 견주기, 조각 6)
 design/patterns/            화면 패턴: 화면 종류마다 잘 만든 앱들이 공통으로 하는 것과 피할 흔한 기본값 (글만, 조각 6)
 design/principles.md        디자인 원칙과 Material 3 규칙 (하네스 공통, 디자인 노드와 리뷰가 받음, 조각 6)

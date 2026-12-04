@@ -44,7 +44,7 @@ export function profileSkipsBetween(nodes: NodeSet, from: string | null, to: str
 
 /** lite 화면 기능이면 디자인 시스템이 있어야 받는다 (N00F를 통과했거나 design/tokens.json이 있음) */
 export function hasDesignSystem(root: string, events: LedgerEvent[]): boolean {
-  return existsSync(join(root, "design", "tokens.json")) || events.some((e) => e.type === "node_end" && e.node === "N00F" && e.result === "pass");
+  return existsSync(join(root, "design", "tokens.json")) || events.some((e) => e.type === "node_end" && e.node === "N00F" && e.result === "pass" && !e.part);
 }
 
 /** N22·N24·N25·N27 맥락에 붙는 lite 안내 */

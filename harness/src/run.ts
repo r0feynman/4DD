@@ -36,6 +36,9 @@ import { loadState, type State } from "./state.ts";
 import { localDay, progressDay, writeProgress, PROGRESS_FILE } from "./progress.ts";
 import { checkProject, type FeatureTrace, type Task } from "./trace.ts";
 import { perTurnCost, runReviewNode, runSessionNode } from "./turn.ts";
+import { DRAFT_NODE, runDraftPart } from "./drafts.ts";
+import { projectHasScreens } from "./product.ts";
+import { remoteVisibility } from "./po.ts";
 
 export interface RunOptions {
   root: string;
@@ -396,7 +399,9 @@ export function runLoop(opts: RunOptions): RunOutcome {
         : !!unitF && nodes.nodes[n].applies_to.includes(unitType) && skippedByProfile(nodes, n, unitProfile));
     const hold = (n: string) =>
       (asking && nodes.nodes[n]?.stage === 0 && nodes.nodes[n]?.method === "figma") || (late(n) && !sprintNodeRuns(nodes, n, sprintFeats)) || profileSkip(n);
-    let step = decideNext(events, nodes, unitType, state, hold);
+    // 조각 6 (2026-12-04 오너 결정): 화면이 있는 프로젝트는 제품 목표 검토 전에 시안 3개를 만든다
+    // (제품 목표의 브랜드 방향이 「- 시안에서 고름」일 때만. 이미 브랜드 방향이 있는 프로젝트는 시안을 만들지 않음)
+    let step = decideNext(events, nodes, unitType, state, hold, { drafts: product && projectHasScreens(root) === true && !!readProduct(root)?.brand?.pending });
     const task = state.task;
     const feature = unitF;
 
@@ -547,6 +552,14 @@ export function runLoop(opts: RunOptions): RunOutcome {
       else return finish("error", `${nodeId}: 스프린트 리뷰에서 돌리는 법을 모르는 노드입니다`);
       ({ runId, passed, cause, stop, summary } = r);
       log(`${nodeId} ${unit} ${passed ? "통과" : stop ? "멈춤" : `실패${cause ? ` (${cause})` : ""}`}${r.turn ? ` · ${r.turn.minutes}분${r.turn.costUsd !== undefined ? ` · $${r.turn.costUsd.toFixed(3)}` : ""}` : ""}`);
+    } else if (product && nodeId === DRAFT_NODE) {
+      // 조각 6 시안: N00F의 부분 차례(레퍼런스 → 시안 3개와 리뷰). 공개 원격이거나 공개인지 모르면 레퍼런스 이미지를 받지 않는다
+      const vis = remoteVisibility(root).visibility;
+      const r = runDraftPart({ root, config, nodes, adapter, publicRemote: vis === "public" || vis === "unknown" });
+      ({ runId, passed, stop, summary } = r);
+      cause = undefined;
+      const t = r.turn;
+      log(`${nodeId} 시안 ${r.part === "research" ? "레퍼런스" : "시안"} 차례 r${r.round} ${passed ? "통과" : stop ? "멈춤" : "실패"} · ${t.minutes}분${t.costUsd !== undefined ? ` · $${t.costUsd.toFixed(3)}` : ""}`);
     } else if (node.actor === "worker") {
       // 회고 (조각 4 Stage 4): 회고 세션이 읽을 회고 패킷을 원장으로 먼저 만든다 (이미 있으면 그대로)
       if (!task && node.stage === 4 && state.sprint) writeRetroPacket(root, events, nodes, state.sprint);

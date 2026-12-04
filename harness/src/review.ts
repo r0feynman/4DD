@@ -10,6 +10,8 @@ import { PNG } from "pngjs";
 import { FRAMES_DIR, parseStates, RATIONALE_FILE, SAMPLE_FILE } from "./design.ts";
 import { downscale, imageExt, type Brand } from "./designref.ts";
 import { approvedScreenFeatures } from "./design.ts";
+import { draftsForPage } from "./drafts.ts";
+import { schemeFromSeed } from "./color.ts";
 import type { ReviewScores, Severity } from "./turn.ts";
 import { GATE_DIR, SPEC_CONFLICT } from "./gate.ts";
 import { DIR, type LedgerEvent } from "./ledger.ts";
@@ -150,7 +152,7 @@ function notesBlock(notes: ReviewNote[]): string {
  * 디자인 노드(N00F, N03F)의 마지막 리뷰: 원장의 등급과 점수, 관문 요약의 지적. 통과한 차례가 있으면 그 차례를, 없으면 마지막 차례를 본다
  */
 export function designReviewOf(root: string, events: LedgerEvent[], node: string, feature: string | null): { scores?: ReviewScores; notes: ReviewNote[]; result?: string } {
-  const ends = events.filter((e): e is Extract<LedgerEvent, { type: "node_end" }> => e.type === "node_end" && e.node === node && (feature === null || e.feature === feature));
+  const ends = events.filter((e): e is Extract<LedgerEvent, { type: "node_end" }> => e.type === "node_end" && e.node === node && !e.part && (feature === null || e.feature === feature));
   const end = ends.filter((e) => e.result === "pass").at(-1) ?? ends.at(-1);
   if (!end) return { notes: [] };
   const file = join(root, GATE_DIR, `${end.id}.summary.md`);
@@ -187,6 +189,68 @@ export function imageUri(root: string, rel: string, edge = 1080): string | null 
   } catch {
     return `data:image/png;base64,${buf.toString("base64")}`;
   }
+}
+
+/** 시안 카드의 팔레트에 보일 색 역할 (주 색에서 계산) */
+const PALETTE_ROLES = ["primary", "onPrimary", "primaryContainer", "secondaryContainer", "surface", "surfaceContainerHigh", "onSurface", "onSurfaceVariant", "outline", "error"] as const;
+
+/**
+ * 시안 고르기 (조각 6, 2026-12-04 오너 결정): 제품 목표 검토 페이지에 지금 차례의 시안을 카드로 나란히.
+ * 카드마다 브랜드 방향, 무드보드(계산한 팔레트, 글자 견본, 부품 견본, 레퍼런스 이미지와 출처), 화면 구성 예시 2장, 하네스 추천,
+ * 「이 시안으로 승인」·「이 시안 다듬기」, 아래에 「새 시안 3개 다시」. 차례와 비용을 보인다. 레퍼런스 이미지는 비공개 검토 페이지에만
+ */
+function draftsSection(root: string, events: LedgerEvent[]): string {
+  const page = draftsForPage(root, events);
+  if (!page) return `<section class="brand"><span class="k">브랜드 방향</span><p class="muted">시안을 만드는 중입니다. 시안 3개가 나오면 이 페이지에서 고릅니다.</p></section>`;
+  const pick = page.review?.pick ?? null;
+  const cards = page.drafts
+    .map((d) => {
+      const scheme = (() => {
+        try {
+          return schemeFromSeed(d.seed, d.variant);
+        } catch {
+          return null;
+        }
+      })();
+      const palette = scheme ? PALETTE_ROLES.map((r) => `<span class="sw"><i style="background:${esc(scheme[r])}"></i>${esc(r)}<small>${esc(scheme[r])}</small></span>`).join("") : "";
+      const typeset = [28, 22, 16, 14].map((size, i) => `<div style="font-size:${size}px;font-weight:${i < 2 ? 700 : 400};line-height:1.3;color:${esc(scheme?.onSurface ?? "inherit")}">${i === 0 ? esc(d.name) : i === 1 ? "제목 글자 크기" : i === 2 ? "본문 글자: 가나다 ABC 123" : "라벨 글자"}</div>`).join("");
+      const img = (rel: string, edge: number) => imageUri(root, rel, edge);
+      const parts = img(d.parts, 900);
+      const screens = d.screens.map((s) => {
+        const u = img(s.image, 900);
+        return `<figure>${u ? `<img src="${u}" alt="${esc(s.title)}">` : '<p class="warn">이미지 없음</p>'}<figcaption>${esc(s.title)}</figcaption></figure>`;
+      }).join("");
+      const refs = d.references
+        .map((r) => {
+          const u = r.image ? img(r.image, 500) : null;
+          return `<li>${u ? `<img src="${u}" alt="${esc(r.name)}">` : ""}<div><a href="${esc(r.link)}">${esc(r.name)}</a><span>빌린 점: ${esc(r.borrow)}</span><small>출처 ${esc(r.link)}</small></div></li>`;
+        })
+        .join("");
+      const recommended = pick === d.id;
+      return `<article class="card draft${recommended ? " picked" : ""}" data-card="DRAFT-${esc(d.id)}" data-draft-box>
+<header><span class="dl">${esc(d.id)}</span><b>${esc(d.name)}</b>${recommended ? '<span class="pickbadge">하네스 추천</span>' : ""}</header>
+<div class="feels">${d.brand.feel.map((f) => `<span class="feel">${esc(f)}</span>`).join("")}</div>
+<div class="brow"><b>주 색</b><span>${esc(d.brand.color)} <code>${esc(d.seed)}</code></span></div><div class="brow"><b>글꼴 성격</b><span>${esc(d.brand.font)}</span></div><div class="brow"><b>피할 것</b><span>${esc(d.brand.avoid)}</span></div>
+<p class="why">${esc(d.why)}</p>
+${recommended && page.review?.pick_why ? `<p class="pickwhy">추천 까닭: ${esc(page.review.pick_why)}</p>` : ""}
+<div class="screens">${screens}</div>
+<details class="mood"><summary>무드보드 (팔레트, 글자, 부품, 레퍼런스 ${d.references.length}개)</summary>
+<div class="swatches">${palette}</div><div class="typeset">${typeset}</div>
+${parts ? `<figure class="frame"><img src="${parts}" alt="부품 견본"><figcaption>부품 견본</figcaption></figure>` : ""}
+<ul class="drefs">${refs}</ul><p class="muted">레퍼런스는 하네스가 공개 자료에서 모았습니다. 배치와 느낌만 빌리고 로고·문구·색 조합은 옮기지 않습니다.</p></details>
+<div class="btns"><button type="button" class="primary" data-draft-send="approve" data-draft="${esc(d.id)}" disabled>이 시안으로 승인</button></div>
+<textarea rows="2" maxlength="600" placeholder="다듬을 점 한 줄 (예: 주 색을 조금 더 밝게)"></textarea>
+<div class="btns"><button type="button" data-draft-send="refine" data-draft="${esc(d.id)}" disabled>이 시안 다듬기</button></div>
+</article>`;
+    })
+    .join("");
+  const order = ["첫", "두", "세", "네", "다섯", "여섯", "일곱", "여덟", "아홉", "열"][page.round - 1] ?? `${page.round}`;
+  return `<section class="drafts"><h2>시안 고르기</h2>
+<p class="muted">하네스가 레퍼런스를 모아 브랜드 방향과 레퍼런스가 서로 다른 시안을 그렸습니다. 하나를 골라 제품 목표와 함께 승인하거나, 마음에 들 때까지 다시 요청할 수 있습니다. 고른 시안이 브랜드 방향이 되고, 그 시안으로 디자인 시스템과 화면을 만듭니다.</p>
+<div class="stats"><div><b>${page.round}</b><span>${order} 번째 차례${page.kind === "refine" ? " (다듬기)" : ""}</span></div><div><b>$${page.cost.toFixed(2)}</b><span>이 차례 비용</span></div><div><b>$${page.total.toFixed(2)}</b><span>지금까지 시안 비용</span></div></div>
+<div class="grid drafts-grid">${cards}</div>
+<div class="again" data-draft-box><label>새 시안 3개 다시 (한 줄 의견, 비워도 됨)</label><textarea rows="2" maxlength="600" placeholder="예: 더 밝고 친근하게, 초록은 빼고"></textarea><div class="btns"><button type="button" data-draft-send="again" disabled>새 시안 3개 다시</button></div></div>
+</section>`;
 }
 
 /**
@@ -376,7 +440,7 @@ ${p.questions.length ? `<section class="ask"><h2>답이 필요한 것 ${p.questi
 <section class="goal"><span class="k">제품 목표</span><p>${esc(p.goal)}</p></section>
 <section class="stats"><div><b>${p.conditions.length}</b><span>완성 조건</span></div><div><b>${byReq}</b><span>요구사항으로 확인</span></div><div><b>${p.conditions.length - byReq}</b><span>PO가 확인</span></div><div><b>${linkedCount}</b><span>이미 채울 요구사항</span></div></section>
 <section><h2>완성 조건 ${p.conditions.length}개</h2><p class="muted">이 조건을 모두 채우면 하네스가 개발을 멈추고 서비스 완성 승인을 받습니다. 「요구사항으로 확인」은 이어진 요구사항이 모두 검증되면 채운 것이고, 「PO가 확인」은 스프린트 리뷰에서 직접 정합니다.</p><div class="grid">${condCards}</div></section>
-${brandBlock(root, p.brand, false)}
+${p.brand?.pending ? draftsSection(root, events) : brandBlock(root, p.brand, false)}
 ${features.length ? `<section><h2>이미 있는 기능</h2><p class="muted">이미 만든 기능의 요구사항이 어느 완성 조건을 채우는지입니다. ${idChip(NO_CONDITION)}는 어느 조건에도 들지 않는 요구사항입니다.</p><div class="grid">${existing}</div></section>` : ""}
 <section class="two"><div><h2>하지 않는 것</h2><ul>${p.outOfScope.map((x) => `<li>${chips(x)}</li>`).join("") || "<li>없음</li>"}</ul></div></section>
 <section class="how"><h2>답하는 법</h2><p>채팅에 <b>「승인」</b>이라고 적어 주세요. 조건을 더하거나 빼거나 고칠 점이 있으면 그대로 적어 주세요. 에이전트가 제품 목표를 고쳐 새 검토 페이지를 보여 드립니다. 승인하면 이 조건이 개발을 멈추는 기준이 됩니다.</p></section>`;
@@ -699,7 +763,7 @@ h1 { font-size: 24px; margin: 6px 0 4px; } h2 { font-size: 18px; margin: 28px 0 
 .two ul { margin:0; padding-left:18px; }
 .frame { margin:6px 0 0; } .frame img { width:100%; max-width:220px; border:1px solid var(--line); border-radius:14px; display:block; } .frame figcaption { font-size:12px; color:var(--muted); margin-top:4px; }
 .states { display:flex; flex-wrap:wrap; gap:4px; } .states .st { font-size:12px; border:1px solid var(--fig, #b02f78); color:var(--fig, #b02f78); border-radius:999px; padding:1px 8px; } .states .st.na { border-style:dashed; opacity:.6; }
-.ds .swatches { display:flex; flex-wrap:wrap; gap:8px; } .sw { display:flex; flex-direction:column; align-items:center; font-size:12px; gap:2px; } .sw i { width:44px; height:44px; border-radius:10px; border:1px solid var(--line); } .sw small { color:var(--muted); }
+.ds .swatches, .draft .swatches { display:flex; flex-wrap:wrap; gap:8px; } .draft .sw { width:64px; overflow-wrap:anywhere; text-align:center; font-size:11px; } .sw { display:flex; flex-direction:column; align-items:center; font-size:12px; gap:2px; } .sw i { width:44px; height:44px; border-radius:10px; border:1px solid var(--line); } .sw small { color:var(--muted); }
 .chips { display:flex; flex-wrap:wrap; gap:6px; } .chip { font-size:12.5px; border:1px solid var(--line); border-radius:8px; padding:2px 8px; background:var(--surface); }
 .lane { display:flex; flex-wrap:wrap; gap:8px; align-items:stretch; } .lane .card { flex: 1 1 200px; } .arrow { align-self:center; color:var(--muted); font-size:18px; }
 .feat { display:inline-block; margin-top:8px; font:600 12px/1 ui-monospace, Menlo, monospace; border:1px solid var(--line); border-radius:5px; padding:4px 7px; }
@@ -743,6 +807,15 @@ details.code pre { max-height:320px; overflow:auto; font-size:12px; }
 .scorebar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:8px 0; } .sevn { font-size:13px; } .score { font-size:13px; border:1px solid var(--line); border-radius:999px; padding:2px 10px; } .score b { font-size:16px; } .score.good { color:var(--ok); border-color:var(--ok); } .score.bad { color:var(--warn); border-color:var(--warn); }
 .notes { margin:4px 0 0; padding-left:0; list-style:none; display:flex; flex-direction:column; gap:4px; font-size:13px; } .dreview { background:var(--surface); border:1px solid var(--line); border-radius:10px; padding:2px 16px 12px; margin-top:16px; }
 .why { background:var(--bg); border-radius:8px; padding:8px 10px; margin:8px 0; } .frame.sample { max-width:280px; }
+.drafts-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); } .card.draft { border-top:4px solid var(--P); } .card.draft.picked { border:2px solid var(--P); border-top-width:4px; }
+.dl { font: 700 14px/1 ui-monospace, Menlo, monospace; background:var(--P); color:var(--surface); border-radius:6px; padding:4px 8px; } .pickbadge { margin-left:auto; font-size:12px; font-weight:700; color:var(--P); border:1.5px solid var(--P); border-radius:999px; padding:1px 9px; }
+.card.draft .why { font-size:14px; } .pickwhy { font-size:13px; color:var(--P); margin:0; }
+.screens { display:grid; grid-template-columns:1fr 1fr; gap:6px; } .screens figure { margin:0; } .screens img { width:100%; border:1px solid var(--line); border-radius:8px; display:block; } .screens figcaption { font-size:12px; color:var(--muted); }
+details.mood summary { cursor:pointer; font-size:13px; font-weight:700; color:var(--P); } .typeset { margin:8px 0; display:flex; flex-direction:column; gap:2px; }
+.drefs { list-style:none; padding:0; margin:8px 0 0; display:flex; flex-direction:column; gap:8px; } .drefs li { display:grid; grid-template-columns: 64px minmax(0,1fr); gap:8px; font-size:13px; } .drefs img { width:64px; border:1px solid var(--line); border-radius:6px; } .drefs div { display:flex; flex-direction:column; } .drefs small { color:var(--muted); overflow-wrap:anywhere; }
+.again { background:var(--surface); border:1.5px dashed var(--P); border-radius:12px; padding:12px 14px; margin-top:12px; display:flex; flex-direction:column; gap:6px; } .again label { font-size:13px; font-weight:700; color:var(--muted); }
+.card.draft textarea, .again textarea { font:inherit; width:100%; border:1px solid var(--line); border-radius:10px; padding:6px 8px; background:var(--bg); color:var(--fg); }
+.card.draft .btns, .again .btns { display:flex; gap:8px; } .card.draft button, .again button { font:inherit; border-radius:10px; border:1.5px solid var(--P); background:var(--surface); color:var(--P); padding:8px 14px; min-height:44px; cursor:pointer; } .card.draft button.primary { background:var(--P); color:var(--surface); font-weight:700; } .card.draft button:disabled, .again button:disabled { opacity:.45; cursor:default; }
 @media (max-width: 560px) { .lane { flex-direction:column; } .lane .card { flex-basis:auto; } .arrow { transform: rotate(90deg); } }
 `;
 
@@ -752,14 +825,14 @@ details.code pre { max-height:320px; overflow:auto; font-size:12px; }
  * 카드마다 「댓글」 버튼은 셸의 댓글 칸을 그 카드에 연다. 창구가 아티팩트를 comments 기능과 함께 게시해야 쓸 수 있고,
  * 쓸 수 없으면(편집 권한 없음, 창구 세션 꺼짐, 아티팩트 밖) 버튼을 끄고 채팅으로 답하라고 알린다
  */
-function answerBox(id: string, hash: string, sprintReview: boolean): string {
+function answerBox(id: string, hash: string, sprintReview: boolean, drafts = false): string {
   const ok = sprintReview ? `피드백 ${id} · 의견 없음` : `승인 ${id} · ${hash.slice(0, 8)}`;
   const fix = sprintReview ? `피드백 ${id} · ` : `고칠 점 ${id} · `;
   return `
 <section class="answer" id="answer" data-ok="${esc(ok)}" data-fix="${esc(fix)}" data-review="${esc(id)}">
 <h2>버튼으로 답하기</h2>
 <p class="muted" data-state>버튼을 준비하는 중입니다. 쓸 수 없으면 채팅으로 답해 주세요.</p>
-<div class="btns"><button type="button" class="primary" data-send="ok" disabled>${sprintReview ? "의견 없음" : "승인"}</button></div>
+${drafts ? '<p class="muted">승인은 위 시안 카드의 「이 시안으로 승인」으로 합니다. 제품 목표(목표, 완성 조건)를 고칠 점은 아래에 적어 주세요.</p>' : `<div class="btns"><button type="button" class="primary" data-send="ok" disabled>${sprintReview ? "의견 없음" : "승인"}</button></div>`}
 <label for="fix-text">${sprintReview ? "고칠 점, 새로 바라는 것, 잘못 동작하는 것" : "고칠 점"}</label>
 <textarea id="fix-text" rows="3" maxlength="1500" placeholder="${sprintReview ? "여럿이면 한 번에 적어도 됩니다" : "무엇을 어떻게 고칠지 적어 주세요"}"></textarea>
 <div class="btns"><button type="button" data-send="fix" disabled>${sprintReview ? "보내기" : "고칠 점 보내기"}</button></div>
@@ -792,6 +865,27 @@ function answerBox(id: string, hash: string, sprintReview: boolean): string {
     const can = await c.canSendToClaude().catch(() => "off");
     if (can !== "available") { say(why[can] || why.off); return; }
     btns.forEach((b) => { b.disabled = false; });
+    // 시안 (조각 6): 「승인 RV3 · 해시 · 시안 B」 · 「다듬기 RV3 · 시안 B · <의견>」 · 「다시 RV3 · <의견>」
+    document.querySelectorAll("button[data-draft-send]").forEach((b) => {
+      b.disabled = false;
+      b.addEventListener("click", async () => {
+        const kind = b.dataset.draftSend;
+        const letter = b.dataset.draft || "";
+        const area = b.closest("[data-draft-box]")?.querySelector("textarea");
+        const note = area ? area.value.trim() : "";
+        if (kind === "refine" && !note) { say("다듬을 점을 한 줄 적어 주세요."); area && area.focus(); return; }
+        const text = kind === "approve" ? box.dataset.ok + " · 시안 " + letter : kind === "refine" ? "다듬기 " + box.dataset.review + " · 시안 " + letter + " · " + note : "다시 " + box.dataset.review + " · " + note;
+        document.querySelectorAll("button[data-draft-send]").forEach((x) => { x.disabled = true; });
+        try {
+          const anchor = await c.anchorFor(b);
+          await c.sendToClaude({ anchor, text });
+          say(kind === "approve" ? "시안 " + letter + "로 승인을 보냈습니다." : "보냈습니다. 하네스가 새 시안을 그려 이 페이지를 다시 보여 드립니다.");
+        } catch (e) {
+          document.querySelectorAll("button[data-draft-send]").forEach((x) => { x.disabled = false; });
+          say("보내지 못했습니다. 채팅으로 보내 주세요: " + text);
+        }
+      });
+    });
     // 표본 카드 (조각 5 6단계): 「표본 SM3 RV7 · 그대로」 · 「표본 SM3 RV7 · <고칠 점>」
     document.querySelectorAll(".sample-ans[data-sample]").forEach((ans) => {
       const sb = [...ans.querySelectorAll("button[data-sample-send]")];
@@ -884,7 +978,7 @@ export function renderReviewPage(input: ReviewPageInput): string {
 <div class="meta"><span>${isLearn ? `Stage 4 · N44 승격 검토 (${esc(input.sprint!)} 회고 뒤, 사람이 정할 학습 항목)` : isDone ? `Stage 4 · N44 서비스 완성 승인 (${esc(input.sprint!)} 회고 뒤)` : isSprintReview ? "Stage 3 · N33 스프린트 리뷰 (피드백)" : isProduct ? "Stage 0 · N00 제품 목표와 완성 조건 승인" : isPlan ? "Stage 1 · N15 목표와 백로그 승인" : "Stage 0 · N04 스펙과 시나리오 승인"}</span><span>검토 ${esc(id)}</span><span>해시 ${esc(hash.slice(0, 8))}</span></div>
 <h1>${esc(isSprintReview ? `${name} 리뷰` : name)}</h1>
 ${markCards(body + (input.sprint && !isLearn && !isDone && (isPlan || isSprintReview) ? sampleSection(root, events, input.sprint, isPlan ? "N15" : "N33") : ""))}
-${answerBox(id, hash, isSprintReview)}
+${answerBox(id, hash, isSprintReview, isProduct && !!readProduct(root)?.brand?.pending && !!draftsForPage(root, events))}
 ${sources}
 <footer class="stamp">이 페이지는 하네스가 파일에서 바로 만들었습니다 (${esc(node.id)} · ${esc(id)} · ${esc(hash.slice(0, 12))}). ${isLearn ? "승인은 이 해시의 제안에만 적용되고, 다음 스프린트를 열 때부터 맥락에 반영됩니다." : isSprintReview ? "답은 이 스프린트의 리뷰에만 적용됩니다." : "승인은 이 해시의 파일에만 적용됩니다."}</footer>
 </div>

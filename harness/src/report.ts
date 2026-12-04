@@ -492,7 +492,7 @@ export function renderDesignReport(root: string, events: LedgerEvent[]): string 
     lines.push("", "- 합격은 P0·P1이 없을 때이고 점수로 가르지 않습니다. 휴리스틱은 N03F 리뷰만 매기며, 「흔한 기본값」은 리뷰가 「다른 제품이 그대로 써도 된다」고 답한 비율입니다.");
   }
   // 브랜드 방향이 디자인 시스템보다 새것 (명세 「N00F를 다시 도는 때」)
-  const n00f = events.filter((e): e is NodeEnd => e.type === "node_end" && e.node === "N00F" && e.result === "pass").at(-1);
+  const n00f = events.filter((e): e is NodeEnd => e.type === "node_end" && e.node === "N00F" && e.result === "pass" && !e.part).at(-1);
   const used = n00f?.loaded.find((l) => l.kind === "file" && l.id === BRAND_ID)?.hash;
   const brand = sections(readText(root, PRODUCT_FILE) ?? "").get(BRAND_SECTION);
   const now = brand === undefined ? undefined : createHash("sha256").update(brand.trim()).digest("hex").slice(0, 12);

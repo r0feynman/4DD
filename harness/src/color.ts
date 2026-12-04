@@ -99,3 +99,14 @@ export function checkSeedColors(root: string, read: (rel: string) => string | nu
     ? { ok: false, detail: `주 색 ${s.seed} ${s.variant}로 계산한 값과 다른 색 역할: ${diff.join(", ")}. 4dd color --seed ${s.seed} --variant ${s.variant}의 값을 그대로 씁니다` }
     : { ok: true, detail: `색 역할이 주 색 ${s.seed}(${s.variant})로 계산한 값과 같습니다` };
 }
+
+/** 주 색의 색상 (HCT hue, 0~360). 시안끼리 주 색이 다른지 본다 */
+export function hueOf(hex: string): number {
+  return Hct.fromInt(argbFromHex(hex)).hue;
+}
+
+/** 두 색상의 차이 (0~180) */
+export function hueDistance(a: number, b: number): number {
+  const d = Math.abs(a - b) % 360;
+  return d > 180 ? 360 - d : d;
+}
