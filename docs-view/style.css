@@ -502,6 +502,7 @@ details.source[open] summary { margin-bottom: 12px; }
 .md h1 { font-size: 22px; } .md h2 { font-size: 18px; margin-top: 12px; } .md h3 { font-size: 15px; }
 .md ul, .md ol { margin: 0; padding-left: 20px; }
 .md blockquote { margin: 0; padding: 8px 14px; border-left: 3px solid var(--line); color: var(--muted); }
+.md :not(pre) > code { overflow-wrap: anywhere; }
 .md pre { margin: 0; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; overflow-x: auto; font-size: 13px; }
 .md .tbl { overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; }
 .md table { border-collapse: collapse; width: 100%; min-width: 520px; font-size: 13.5px; }
