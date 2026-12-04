@@ -183,6 +183,15 @@ describe("레퍼런스 먼저 (레퍼런스 차례의 관문)", () => {
       expect(r.ok).toBe(true);
     });
 
+    it("시안의 값은 지금 하네스로 다시 잰 레퍼런스와 견준다 (카드에 남은 옛 measured가 아니라)", () => {
+      for (const id of ["A", "B", "C"] as const) draft(id);
+      const rel = analysisPath(1, "A1");
+      const card = JSON.parse(readFileSync(join(root, rel), "utf8"));
+      card.measured = { ...card.measured, background: "#000000", palette: [{ hex: "#000000", ratio: 1, chroma: 0 }], primary: null };
+      writeFileSync(join(root, rel), JSON.stringify(card));
+      expect(checkDrafts(root, 1, ["A", "B", "C"]).ok).toBe(true);
+    });
+
     it("주 색의 색상이 가까워도 한쪽이 어두운 바탕이면 다른 시안으로 본다", () => {
       put("design/drafts/r1/refs/C1.png", screen("#041F43", "#1B4FA0"));
       expect(checkResearch(root, 1).ok).toBe(true);

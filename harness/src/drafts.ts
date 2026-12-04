@@ -462,8 +462,17 @@ function checkValues(root: string, researchRound: number, d: Draft, dir: Directi
       continue;
     }
     const ref = v.from[k] || main;
+    // 지금 하네스로 다시 잰다 (카드의 measured는 레퍼런스 차례 때의 하네스로 잰 값이라, 재는 법을 고친 뒤에는 다를 수 있음)
+    const image = dir.references.find((r) => r.id === ref)?.image;
+    const fresh = (() => {
+      try {
+        return image && existsSync(join(root, image)) ? measureFile(join(root, image)) : null;
+      } catch {
+        return null;
+      }
+    })();
     const card = ref ? readAnalysis(root, researchRound, ref).analysis : null;
-    const m = card?.measured;
+    const m = fresh ?? card?.measured;
     if (!m) {
       problems.push(`시안 ${id}: values.${k}가 온 레퍼런스 ${ref ?? "?"}의 잰 값이 없습니다`);
       continue;
