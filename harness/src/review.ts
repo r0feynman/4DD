@@ -238,9 +238,10 @@ ${recommended && page.review?.pick_why ? `<p class="pickwhy">추천 까닭: ${es
 <div class="swatches">${palette}</div><div class="typeset">${typeset}</div>
 ${parts ? `<figure class="frame"><img src="${parts}" alt="부품 견본"><figcaption>부품 견본</figcaption></figure>` : ""}
 <ul class="drefs">${refs}</ul><p class="muted">레퍼런스는 하네스가 공개 자료에서 모았습니다. 배치와 느낌만 빌리고 로고·문구·색 조합은 옮기지 않습니다.</p></details>
-<div class="btns"><button type="button" class="primary" data-draft-send="approve" data-draft="${esc(d.id)}" disabled>이 시안으로 승인</button></div>
-<textarea rows="2" maxlength="600" placeholder="다듬을 점 한 줄 (예: 주 색을 조금 더 밝게)"></textarea>
-<div class="btns"><button type="button" data-draft-send="refine" data-draft="${esc(d.id)}" disabled>이 시안 다듬기</button></div>
+<label class="nlabel">시안 ${esc(d.id)}에 대한 의견 (좋은 점, 다듬을 점)</label>
+<textarea rows="2" maxlength="600" data-note="${esc(d.id)}" placeholder="예: 주 색을 조금 더 밝게"></textarea>
+<div class="btns"><button type="button" class="primary" data-draft-send="approve" data-draft="${esc(d.id)}" disabled>이 시안으로 승인</button><button type="button" data-draft-send="refine" data-draft="${esc(d.id)}" disabled>이 시안 다듬기</button></div>
+<p class="lockwhy" data-lockwhy hidden></p>
 </article>`;
     })
     .join("");
@@ -249,7 +250,9 @@ ${parts ? `<figure class="frame"><img src="${parts}" alt="부품 견본"><figcap
 <p class="muted">하네스가 레퍼런스를 모아 브랜드 방향과 레퍼런스가 서로 다른 시안을 그렸습니다. 하나를 골라 제품 목표와 함께 승인하거나, 마음에 들 때까지 다시 요청할 수 있습니다. 고른 시안이 브랜드 방향이 되고, 그 시안으로 디자인 시스템과 화면을 만듭니다.</p>
 <div class="stats"><div><b>${page.round}</b><span>${order} 번째 차례${page.kind === "refine" ? " (다듬기)" : ""}</span></div><div><b>$${page.cost.toFixed(2)}</b><span>이 차례 비용</span></div><div><b>$${page.total.toFixed(2)}</b><span>지금까지 시안 비용</span></div></div>
 <div class="grid drafts-grid">${cards}</div>
-<div class="again" data-draft-box><label>새 시안 3개 다시 (한 줄 의견, 비워도 됨)</label><textarea rows="2" maxlength="600" placeholder="예: 더 밝고 친근하게, 초록은 빼고"></textarea><div class="btns"><button type="button" data-draft-send="again" disabled>새 시안 3개 다시</button></div></div>
+<div class="again" data-draft-box><label>전체 의견 (시안 모두에 대한 말, 비워도 됨)</label><textarea rows="2" maxlength="600" data-note="all" placeholder="예: 더 밝고 친근하게, 초록은 빼고"></textarea><div class="btns"><button type="button" data-draft-send="again" disabled>새 시안 3개 다시</button></div><p class="lockwhy" data-lockwhy hidden></p>
+<p class="muted">어느 버튼을 누르든 카드마다 적은 의견과 전체 의견이 함께 갑니다. 적던 글은 이 기기에 잠시 남아 새로 고쳐도 지워지지 않습니다.</p></div>
+<div class="sent" data-sent hidden><b>보낸 글</b><pre></pre><p class="muted"></p></div>
 </section>`;
 }
 
@@ -814,10 +817,28 @@ details.code pre { max-height:320px; overflow:auto; font-size:12px; }
 details.mood summary { cursor:pointer; font-size:13px; font-weight:700; color:var(--P); } .typeset { margin:8px 0; display:flex; flex-direction:column; gap:2px; }
 .drefs { list-style:none; padding:0; margin:8px 0 0; display:flex; flex-direction:column; gap:8px; } .drefs li { display:grid; grid-template-columns: 64px minmax(0,1fr); gap:8px; font-size:13px; } .drefs img { width:64px; border:1px solid var(--line); border-radius:6px; } .drefs div { display:flex; flex-direction:column; } .drefs small { color:var(--muted); overflow-wrap:anywhere; }
 .again { background:var(--surface); border:1.5px dashed var(--P); border-radius:12px; padding:12px 14px; margin-top:12px; display:flex; flex-direction:column; gap:6px; } .again label { font-size:13px; font-weight:700; color:var(--muted); }
+.card.draft .nlabel { font-size:13px; font-weight:700; color:var(--muted); } .lockwhy { font-size:13px; color:var(--human); margin:0; } .sent { background:var(--surface); border:2px solid var(--human); border-radius:12px; padding:12px 14px; margin-top:12px; } .sent pre { white-space:pre-wrap; overflow-wrap:anywhere; font:inherit; margin:6px 0; }
 .card.draft textarea, .again textarea { font:inherit; width:100%; border:1px solid var(--line); border-radius:10px; padding:6px 8px; background:var(--bg); color:var(--fg); }
 .card.draft .btns, .again .btns { display:flex; gap:8px; } .card.draft button, .again button { font:inherit; border-radius:10px; border:1.5px solid var(--P); background:var(--surface); color:var(--P); padding:8px 14px; min-height:44px; cursor:pointer; } .card.draft button.primary { background:var(--P); color:var(--surface); font-weight:700; } .card.draft button:disabled, .again button:disabled { opacity:.45; cursor:default; }
 @media (max-width: 560px) { .lane { flex-direction:column; } .lane .card { flex-basis:auto; } .arrow { transform: rotate(90deg); } }
 `;
+
+/**
+ * 시안 버튼 글 (조각 6, 2026-12-04 고침): 어느 버튼이든 카드마다 적은 의견과 전체 의견을 함께 보낸다.
+ * 「승인 RV3 · 해시 · 시안 B · A: … / 전체: …」 · 「다듬기 RV3 · 시안 B · B: … / 전체: …」(의견이 없으면 null) · 「다시 RV3 · A: … / C: …」.
+ * 페이지 스크립트에 그대로 들어가고, 시험이 같은 글을 parseButtonText로 되읽는다
+ */
+export const DRAFT_MESSAGE_JS = `function draftMessage(kind, review, ok, letter, notes) {
+    const clean = (s) => String(s || "").replace(/\\s+/g, " ").trim();
+    const parts = [];
+    for (const k of Object.keys(notes || {}).filter((k) => k !== "all").sort()) { const v = clean(notes[k]); if (v) parts.push(k + ": " + v); }
+    const all = clean((notes || {}).all);
+    if (all) parts.push("전체: " + all);
+    const body = parts.join(" / ");
+    if (kind === "approve") return ok + " · 시안 " + letter + (body ? " · " + body : "");
+    if (kind === "refine") return body ? "다듬기 " + review + " · 시안 " + letter + " · " + body : null;
+    return "다시 " + review + " · " + body;
+  }`;
 
 /**
  * 버튼으로 답하기 (조각 4 7단계). 페이지 맨 아래의 「승인」(스프린트 리뷰는 「의견 없음」) 버튼과 「고칠 점 보내기」 칸이
@@ -846,6 +867,27 @@ ${drafts ? '<p class="muted">승인은 위 시안 카드의 「이 시안으로 
   const say = (t) => { state.textContent = t; };
   const btns = [...box.querySelectorAll("button[data-send]")];
   const text = box.querySelector("textarea");
+  // 시안 의견: 이 기기에 잠시 보관 (새로 고쳐도 남게). 저장소를 못 쓰면 그냥 넘어간다
+  ${DRAFT_MESSAGE_JS}
+  const key = "4dd:" + box.dataset.review + ":" + box.dataset.ok + ":";
+  const store = (k, v) => { try { if (v === null) localStorage.removeItem(key + k); else localStorage.setItem(key + k, JSON.stringify(v)); } catch (e) {} };
+  const load = (k) => { try { const v = localStorage.getItem(key + k); return v ? JSON.parse(v) : null; } catch (e) { return null; } };
+  const noteAreas = [...document.querySelectorAll("textarea[data-note]")];
+  const readNotes = () => Object.fromEntries(noteAreas.map((a) => [a.dataset.note, a.value]));
+  const draftButtons = [...document.querySelectorAll("button[data-draft-send]")];
+  const WHAT = { approve: "「이 시안으로 승인」", refine: "「이 시안 다듬기」", again: "「새 시안 3개 다시」" };
+  const showSent = (rec) => {
+    const s = document.querySelector("[data-sent]");
+    if (s) { s.hidden = false; s.querySelector("pre").textContent = rec.text; s.querySelector("p").textContent = new Date(rec.at).toLocaleString() + " · 누른 버튼: " + (WHAT[rec.kind] || "") + (rec.letter && rec.kind !== "again" ? " (시안 " + rec.letter + ")" : ""); }
+    const why = (WHAT[rec.kind] || "답") + " 버튼으로 이미 보냈습니다. 하네스가 받아 다음 페이지를 보여 드립니다. 더 할 말은 카드의 「댓글」이나 채팅으로 보내 주세요.";
+    document.querySelectorAll("[data-lockwhy]").forEach((p) => { p.hidden = false; p.textContent = why; });
+    draftButtons.forEach((x) => { x.disabled = true; x.title = why; });
+  };
+  const savedNotes = load("notes");
+  if (savedNotes) noteAreas.forEach((a) => { if (typeof savedNotes[a.dataset.note] === "string" && !a.value) a.value = savedNotes[a.dataset.note]; });
+  noteAreas.forEach((a) => a.addEventListener("input", () => store("notes", readNotes())));
+  const sentBefore = load("sent");
+  if (sentBefore) showSent(sentBefore);
   const use = window.claude && typeof window.claude.use === "function" ? window.claude.use("comments") : Promise.resolve(null);
   Promise.resolve(use).then(async (c) => {
     if (!c) { box.classList.add("off"); say("이 화면에서는 버튼을 쓸 수 없습니다. 채팅으로 답해 주세요."); return; }
@@ -865,24 +907,28 @@ ${drafts ? '<p class="muted">승인은 위 시안 카드의 「이 시안으로 
     const can = await c.canSendToClaude().catch(() => "off");
     if (can !== "available") { say(why[can] || why.off); return; }
     btns.forEach((b) => { b.disabled = false; });
-    // 시안 (조각 6): 「승인 RV3 · 해시 · 시안 B」 · 「다듬기 RV3 · 시안 B · <의견>」 · 「다시 RV3 · <의견>」
-    document.querySelectorAll("button[data-draft-send]").forEach((b) => {
-      b.disabled = false;
+    // 시안 (조각 6): 어느 버튼이든 카드마다 적은 의견과 전체 의견을 함께 보낸다 (draftMessage). 보낸 뒤에는 보낸 글을 보이고 버튼을 까닭과 함께 잠근다
+    draftButtons.forEach((b) => {
+      b.disabled = !!sentBefore;
       b.addEventListener("click", async () => {
         const kind = b.dataset.draftSend;
         const letter = b.dataset.draft || "";
-        const area = b.closest("[data-draft-box]")?.querySelector("textarea");
-        const note = area ? area.value.trim() : "";
-        if (kind === "refine" && !note) { say("다듬을 점을 한 줄 적어 주세요."); area && area.focus(); return; }
-        const text = kind === "approve" ? box.dataset.ok + " · 시안 " + letter : kind === "refine" ? "다듬기 " + box.dataset.review + " · 시안 " + letter + " · " + note : "다시 " + box.dataset.review + " · " + note;
-        document.querySelectorAll("button[data-draft-send]").forEach((x) => { x.disabled = true; });
+        const text = draftMessage(kind, box.dataset.review, box.dataset.ok, letter, readNotes());
+        if (!text) { say("다듬을 점을 시안 카드나 전체 의견에 적어 주세요."); const a = document.querySelector('textarea[data-note="' + letter + '"]'); a && a.focus(); return; }
+        draftButtons.forEach((x) => { x.disabled = true; });
+        say("보내는 중입니다…");
         try {
           const anchor = await c.anchorFor(b);
           await c.sendToClaude({ anchor, text });
-          say(kind === "approve" ? "시안 " + letter + "로 승인을 보냈습니다." : "보냈습니다. 하네스가 새 시안을 그려 이 페이지를 다시 보여 드립니다.");
+          const rec = { kind, letter, text, at: new Date().toISOString() };
+          store("sent", rec);
+          store("notes", null);
+          showSent(rec);
+          say(kind === "approve" ? "시안 " + letter + "로 승인을 보냈습니다." : "보냈습니다. 하네스가 새 시안을 그려 새 페이지로 보여 드립니다.");
         } catch (e) {
-          document.querySelectorAll("button[data-draft-send]").forEach((x) => { x.disabled = false; });
-          say("보내지 못했습니다. 채팅으로 보내 주세요: " + text);
+          draftButtons.forEach((x) => { x.disabled = false; });
+          const code = e && e.code;
+          say((code === "consent_required" ? "보내려면 허락이 필요합니다. 다시 누르면 허락을 묻습니다. " : code === "rate_limited" ? "잠시 뒤에 다시 눌러 주세요. " : "보내지 못했습니다. 적은 글은 그대로 있습니다. ") + "채팅으로 보내도 됩니다: " + text);
         }
       });
     });

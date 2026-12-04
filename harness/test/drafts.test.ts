@@ -10,6 +10,7 @@ import { loadConfig } from "../src/config.ts";
 import { buildContext } from "../src/context.ts";
 import { draftPlan, draftsPending, chosenDraft } from "../src/draftplan.ts";
 import { checkDrafts, checkResearch, roundDir } from "../src/drafts.ts";
+import { DRAFT_MESSAGE_JS } from "../src/review.ts";
 import { refFiles } from "../src/designref.ts";
 import { git } from "../src/git.ts";
 import { fixtureDir, initProject } from "../src/init.ts";
@@ -118,6 +119,43 @@ describe("시안 차례 정하기 (원장만 봄)", () => {
     expect(onceDone(nodes, chosen)("N00F")).toBe(false);
   });
 
+  it("차례 중에 PO가 말을 더하면 그 차례를 레퍼런스부터 다시 하고, 받은 말을 모두 넘긴다", () => {
+    const r1 = [end("research", 1), end("drafts", 1)];
+    const first = req();
+    const midway = [...r1, first, end("research", 2)];
+    expect(draftPlan(midway)).toMatchObject({ round: 2, next: "drafts", request: first.type === "human" ? first.id : "" });
+    const more = req();
+    const amended = [...midway, more];
+    const p = draftPlan(amended);
+    expect(p).toMatchObject({ round: 2, kind: "full", next: "research", restart: true, request: more.type === "human" ? more.id : "" });
+    expect(p.requests).toEqual([first, more].map((e) => (e.type === "human" ? e.id : "")));
+    // 다시 모은 뒤에는 처음부터 다시 하지 않고 시안으로
+    const again = draftPlan([...amended, end("research", 2)]);
+    expect(again).toMatchObject({ round: 2, next: "drafts" });
+    expect(again.restart).toBeUndefined();
+    // 끝난 차례 뒤에 여러 번 보내면 새 차례 하나에 말을 모두 넘긴다
+    const two = draftPlan([...r1, req(), req()]);
+    expect(two).toMatchObject({ round: 2, next: "research" });
+    expect(two.requests).toHaveLength(2);
+  });
+
+  it("시안 버튼 글: 어느 버튼이든 카드마다 적은 의견과 전체 의견이 함께 가고, 창구가 그대로 되읽는다", () => {
+    const draftMessage = new Function(`${DRAFT_MESSAGE_JS}; return draftMessage;`)() as (kind: string, review: string, ok: string, letter: string, notes: Record<string, string>) => string | null;
+    const notes = { A: "글자가 너무 작아요", B: "", C: "색은 좋은데\n버튼이 멀어요", all: "레퍼런스 느낌이 안 나요" };
+    const again = draftMessage("again", "RV1", "승인 RV1 · 1a2b3c4d", "", notes)!;
+    expect(again).toBe("다시 RV1 · A: 글자가 너무 작아요 / C: 색은 좋은데 버튼이 멀어요 / 전체: 레퍼런스 느낌이 안 나요");
+    expect(parseButtonText(again)).toMatchObject({ kind: "again", review: "RV1", body: "A: 글자가 너무 작아요 / C: 색은 좋은데 버튼이 멀어요 / 전체: 레퍼런스 느낌이 안 나요" });
+    const refine = draftMessage("refine", "RV1", "승인 RV1 · 1a2b3c4d", "C", notes)!;
+    expect(parseButtonText(refine)).toMatchObject({ kind: "refine", draft: "C", body: expect.stringContaining("A: 글자가 너무 작아요") });
+    const ok = draftMessage("approve", "RV1", "승인 RV1 · 1a2b3c4d", "B", notes)!;
+    expect(parseButtonText(ok)).toMatchObject({ kind: "approve", hash: "1a2b3c4d", draft: "B", body: expect.stringContaining("전체: 레퍼런스 느낌이 안 나요") });
+    // 의견이 하나도 없으면: 다시는 빈 의견으로, 다듬기는 보내지 않음, 승인은 그대로
+    const none = { A: "", B: " ", C: "", all: "" };
+    expect(draftMessage("again", "RV1", "승인 RV1 · 1a2b3c4d", "", none)).toBe("다시 RV1 · ");
+    expect(draftMessage("refine", "RV1", "승인 RV1 · 1a2b3c4d", "B", none)).toBeNull();
+    expect(draftMessage("approve", "RV1", "승인 RV1 · 1a2b3c4d", "B", none)).toBe("승인 RV1 · 1a2b3c4d · 시안 B");
+  });
+
   it("버튼 글: 시안과 함께 승인, 새 시안 3개 다시, 이 시안 다듬기", () => {
     expect(parseButtonText("승인 RV3 · 1a2b3c4d · 시안 B")).toEqual({ kind: "approve", review: "RV3", hash: "1a2b3c4d", draft: "B", body: "" });
     expect(parseButtonText("다시 RV3 · 더 밝게")).toEqual({ kind: "again", review: "RV3", body: "더 밝게" });
@@ -175,6 +213,13 @@ describe("시안 3개: 각본 PO로 만들고 다시·다듬기 뒤 고름", () 
     expect(html).toMatch(/<b>1<\/b><span>첫 번째 차례<\/span><\/div><div><b>\$[0-9.]+<\/b><span>이 차례 비용/);
     expect(html).toContain('data-draft-send="approve" data-draft="B"');
     expect(html).toContain('data-draft-send="again"');
+    // 카드마다 의견 칸과 전체 의견 칸, 보낸 글 자리, 잠긴 까닭 자리. 적던 글은 이 기기에 잠시 보관 (저장소가 없어도 동작)
+    for (const n of ["A", "B", "C", "all"]) expect(html).toContain(`data-note="${n}"`);
+    expect(html).toContain('<div class="sent" data-sent hidden>');
+    expect(html.match(/data-lockwhy/g)!.length).toBeGreaterThanOrEqual(4);
+    expect(html).toMatch(/try \{ const v = localStorage\.getItem/);
+    expect(html).toContain("function draftMessage(kind, review, ok, letter, notes)");
+    expect(html).toContain(" 버튼으로 이미 보냈습니다");
     expect(html).toContain("출처 https://m3.material.io/a");
     expect(html).not.toContain('data-send="ok"');
     const review = readEvents(root).events.find((e) => e.type === "review" && e.id === rv.id);
@@ -221,8 +266,35 @@ describe("시안 3개: 각본 PO로 만들고 다시·다듬기 뒤 고름", () 
     mkdirSync(join(root, "specs/login-screen"), { recursive: true });
     const ctx = buildContext({ root, nodes, nodeId: "N00F", task: null, feature: "login-screen" });
     expect(ctx.prompt).toContain("### 고른 시안 (r3/B, PO가 제품 목표와 함께 승인)");
+    expect(ctx.prompt).toContain("PO가 고르며 남긴 말 (먼저 반영): B로 할게요");
     expect(ctx.loaded.map((l) => l.id)).toContain("design/drafts/r3/B.json");
     expect(ctx.images.length).toBeGreaterThanOrEqual(3);
+  });
+});
+
+describe("시안 차례 중에 PO가 말을 더함 (2026-12-04 오너 의견)", () => {
+  it("레퍼런스를 모은 뒤 받은 말로 그 차례를 처음부터 다시 하고, 앞 시도의 파일은 버리며, 받은 말을 모두 넘긴다", () => {
+    const root = join(mkdtempSync(join(tmpdir(), "4dd-drafts-mid-")), "proj");
+    initProject(root, { from: fixtureDir("login-app"), install: false });
+    tellProduct(root, "회원 가입하고 로그인하는 앱을 만들고 싶어요", SCRIPT, ENV);
+    const a = agent();
+    expect(runLoop({ root, adapter: a }).reason).toBe("wait_human");
+    const rv = buildReview(root, ENV);
+    requestDrafts(root, rv.id, "", SCRIPT, ENV);
+    expect(runLoop({ root, adapter: a, maxSteps: 1 }).reason).toBe("error");
+    expect(readEvents(root).events.filter((e) => e.type === "node_end" && e.node === "N00F").at(-1)).toMatchObject({ part: "research", round: 2, result: "pass" });
+    expect(requestDrafts(root, rv.id, "레퍼런스와 시안의 느낌이 전부 달랐어", { by: "po", channel: "chat" }, ENV)).toMatch(/HU\d+ 새 시안 3개를 남겼습니다 \(RV\d+, 차례 중에 더한 말\)/);
+    writeFileSync(join(root, roundDir(2), "stale.txt"), "앞 시도");
+    expect(draftPlan(readEvents(root).events)).toMatchObject({ round: 2, next: "research", restart: true });
+    const before = a.calls.length;
+    expect(runLoop({ root, adapter: a }).reason).toBe("wait_human");
+    const parts = readEvents(root).events.filter((e) => e.type === "node_end" && e.node === "N00F").map((e) => (e.type === "node_end" ? `${e.part}:${e.round}` : ""));
+    expect(parts).toEqual(["research:1", "drafts:1", "research:2", "research:2", "drafts:2"]);
+    expect(existsRef(root, `${roundDir(2)}/stale.txt`)).toBe(false);
+    const research = a.calls.slice(before).find((c) => c.web)!;
+    expect(research.prompt).toContain("받은 순서로 2번");
+    expect(research.prompt).toContain("(의견 없이 새 시안 3개)");
+    expect(research.prompt).toContain("레퍼런스와 시안의 느낌이 전부 달랐어");
   });
 });
 

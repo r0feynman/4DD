@@ -20,8 +20,12 @@ export interface DraftPlan {
   kind: "full" | "refine";
   /** 다듬을 시안 (r1/B) */
   from?: string;
-  /** 이 차례를 연 PO의 말 (human ID). 첫 차례는 없음 */
+  /** 이 차례를 연 PO의 말 (human ID, 차례 중에 더한 말이 있으면 그 마지막). 첫 차례는 없음 */
   request?: string;
+  /** 이 차례에 든 PO의 말 모두 (연 말과 차례 중에 더한 말, 받은 순서) */
+  requests?: string[];
+  /** 차례 중에 PO가 말을 더해 이 차례를 처음부터 다시 함 (전에 만든 이 차례의 파일은 버림) */
+  restart?: boolean;
   /** 다음에 돌 부분. null이면 이 차례는 끝남 (PO를 기다림) */
   next: "research" | "drafts" | null;
 }
@@ -40,27 +44,33 @@ export function chosenDraft(events: LedgerEvent[]): string | null {
 export function draftPlan(events: LedgerEvent[]): DraftPlan {
   const ends = partEnds(events);
   const requests = events.filter((e): e is Human => e.type === "human" && e.kind === "drafts");
+  const at = (e: LedgerEvent) => events.indexOf(e);
   const last = ends.at(-1);
   const round = last?.round ?? 0;
   const roundEnds = ends.filter((e) => e.round === round);
   const roundDone = roundEnds.some((e) => e.part === "drafts" && e.result === "pass");
   const lastIdx = last ? events.lastIndexOf(last) : -1;
-  const pending = requests.filter((r) => events.indexOf(r) > lastIdx).at(-1);
-  // 새 차례: 아직 차례가 없거나, 끝난 차례 뒤에 PO가 다시·다듬기를 요청함
-  if (!last || (roundDone && pending)) {
-    const req = !last ? undefined : pending;
-    return { round: round + 1, kind: req?.draft ? "refine" : "full", ...(req?.draft ? { from: req.draft } : {}), ...(req ? { request: req.id } : {}), next: req?.draft ? "drafts" : "research" };
+  const pending = requests.filter((r) => at(r) > lastIdx);
+  const ids = (rs: Human[]) => (rs.length ? { requests: rs.map((r) => r.id) } : {});
+  // 새 차례: 아직 차례가 없거나, 끝난 차례 뒤에 PO가 다시·다듬기를 요청함 (여러 번 보냈으면 마지막 말이 종류를 정하고, 말은 모두 넘김)
+  if (!last || (roundDone && pending.length)) {
+    const req = !last ? undefined : pending.at(-1);
+    return { round: round + 1, kind: req?.draft ? "refine" : "full", ...(req?.draft ? { from: req.draft } : {}), ...(req ? { request: req.id } : {}), ...ids(last ? pending : []), next: req?.draft ? "drafts" : "research" };
   }
-  // 이 차례를 연 요청 (첫 차례는 없음): 이 차례 첫 기록 바로 앞의 요청
-  const firstIdx = events.indexOf(roundEnds[0] ?? last);
-  const opener = requests.filter((r) => events.indexOf(r) < firstIdx).at(-1);
+  // 이 차례의 말: 앞 차례가 끝난 뒤에 받은 말 모두 (차례를 연 말과, 차례 중에 더한 말)
   const prevRoundLast = ends.filter((e) => (e.round ?? 0) < round).at(-1);
-  const openedByRequest = !!opener && (!prevRoundLast || events.indexOf(opener) > events.lastIndexOf(prevRoundLast));
-  const kind: DraftPlan["kind"] = openedByRequest && opener!.draft ? "refine" : "full";
-  const base = { round, kind, ...(kind === "refine" ? { from: opener!.draft! } : {}), ...(openedByRequest ? { request: opener!.id } : {}) };
+  const startIdx = prevRoundLast ? events.lastIndexOf(prevRoundLast) : -1;
+  const roundReqs = round > 1 ? requests.filter((r) => at(r) > startIdx) : [];
+  const latest = roundReqs.at(-1);
+  const kind: DraftPlan["kind"] = latest?.draft ? "refine" : "full";
+  const base = { round, kind, ...(kind === "refine" ? { from: latest!.draft! } : {}), ...(latest ? { request: latest.id } : {}), ...ids(roundReqs) };
   if (roundDone) return { ...base, next: null };
-  const researched = kind === "refine" || roundEnds.some((e) => e.part === "research" && e.result === "pass");
-  return { ...base, next: researched ? "drafts" : "research" };
+  // 차례 중에 PO가 말을 더함: 그 말 뒤의 기록만 이 차례의 진행으로 센다 (레퍼런스부터 다시)
+  const latestIdx = latest ? at(latest) : -1;
+  const since = roundEnds.filter((e) => at(e) > latestIdx);
+  const restart = roundEnds.some((e) => at(e) < latestIdx);
+  const researched = kind === "refine" || since.some((e) => e.part === "research" && e.result === "pass");
+  return { ...base, ...(restart && !since.length ? { restart: true } : {}), next: researched ? "drafts" : "research" };
 }
 
 /** 시안 차례를 돌아야 하나: 화면이 있는 프로젝트이고 아직 시안을 고르지 않았으며, 지금 차례가 끝나지 않았거나 새 요청이 있음 */

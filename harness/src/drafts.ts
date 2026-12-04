@@ -339,10 +339,11 @@ function previousRounds(root: string, round: number): string {
 }
 
 function requestText(root: string, plan: DraftPlan): string {
-  if (!plan.request) return "";
-  const text = readText(root, `${HUMAN_DIR}/${plan.request}.md`);
+  const ids = plan.requests ?? (plan.request ? [plan.request] : []);
+  if (!ids.length) return "";
   const what = plan.kind === "refine" ? `「이 시안 다듬기」 (${plan.from})` : "「새 시안 3개 다시」";
-  return text ? `### PO의 요청 (${plan.request}, ${what})\n${text.trim()}` : "";
+  const lines = ids.map((id) => `- ${id}: ${(readText(root, `${HUMAN_DIR}/${id}.md`) ?? "").trim() || "(의견 없음)"}`);
+  return `### PO의 요청 (${what}${ids.length > 1 ? `, 받은 순서로 ${ids.length}번` : ""})\n${lines.join("\n")}\n먼저 반영합니다. 앞 차례 시안에 대한 말이면 그 시안의 무엇을 바꿀지로 읽습니다.`;
 }
 
 export interface DraftContext {
@@ -412,8 +413,10 @@ export interface DraftOutcome {
   round: number;
 }
 
-function lastGateOf(root: string, events: LedgerEvent[], round: number, part: string): { text: string; bad: string[] } {
-  const end = events.filter((e): e is Extract<LedgerEvent, { type: "node_end" }> => e.type === "node_end" && e.node === DRAFT_NODE && e.part === part && e.round === round).at(-1);
+function lastGateOf(root: string, events: LedgerEvent[], round: number, part: string, request?: string): { text: string; bad: string[] } {
+  // PO가 이 차례에 마지막으로 말한 뒤의 기록만 본다 (그 앞의 관문 결과는 버린 시도의 것)
+  const from = request ? events.findIndex((e) => e.type === "human" && e.id === request) : -1;
+  const end = events.filter((e, i): e is Extract<LedgerEvent, { type: "node_end" }> => i > from && e.type === "node_end" && e.node === DRAFT_NODE && e.part === part && e.round === round).at(-1);
   if (!end || end.result !== "fail") return { text: "", bad: [] };
   const file = join(root, GATE_DIR, `${end.id}.summary.md`);
   const text = existsSync(file) ? readFileSync(file, "utf8").trim() : "";
@@ -450,8 +453,10 @@ export function runDraftPart(o: { root: string; config: Config; nodes: NodeSet; 
   appendEvent(root, H, { type: "node_start", id: runId, node: DRAFT_NODE, task: null, session: null });
   const env = { FOURDD_ROOT: root, FOURDD_NODE: DRAFT_NODE, FOURDD_NODE_RUN: runId };
   const snap = ledgerSnapshot(root);
+  // 차례 중에 PO가 말을 더해 처음부터 다시 하면, 전에 만든 이 차례의 파일을 버린다 (git 기록에는 남음)
+  if (plan.restart) rmSync(join(root, roundDir(round)), { recursive: true, force: true });
   mkdirSync(join(root, roundDir(round)), { recursive: true });
-  const last = lastGateOf(root, events, round, part);
+  const last = lastGateOf(root, events, round, part, plan.request);
   const notes: string[] = [];
   let stop: string | undefined;
   let turn: TurnResult | null = null;
@@ -649,13 +654,15 @@ export function applyChosenDraft(root: string, H: string, ref: string): string[]
 }
 
 /** 검토 페이지가 보일 지금 차례의 시안 (차례 번호와 시안들, 리뷰, 비용) */
-export function draftsForPage(root: string, events: LedgerEvent[]): { round: number; kind: DraftPlan["kind"]; drafts: Draft[]; review: DraftReview | null; cost: number; total: number; files: string[] } | null {
+export function draftsForPage(root: string, events: LedgerEvent[], round?: number): { round: number; kind: DraftPlan["kind"]; drafts: Draft[]; review: DraftReview | null; cost: number; total: number; files: string[] } | null {
   const plan = draftPlan(events);
-  const done = events.some((e) => e.type === "node_end" && e.node === DRAFT_NODE && e.part === "drafts" && e.round === plan.round && e.result === "pass");
+  const n = round ?? plan.round;
+  const done = events.some((e) => e.type === "node_end" && e.node === DRAFT_NODE && e.part === "drafts" && e.round === n && e.result === "pass");
   if (!done) return null;
-  const ids = draftIds(root, plan.round);
-  const drafts = ids.map((id) => readDraft(root, plan.round, id).draft).filter((d): d is Draft => !!d);
-  const files = drafts.flatMap((d) => [`${roundDir(plan.round)}/${d.id}.json`, d.parts, ...d.screens.map((s) => s.image), ...d.references.map((r) => r.image).filter((x): x is string => !!x)]).filter((f) => existsSync(join(root, f)));
-  return { round: plan.round, kind: plan.kind, drafts, review: readDraftReview(root, plan.round), cost: roundCost(events, plan.round), total: draftsCost(events), files: [...new Set(files)] };
+  const ids = draftIds(root, n);
+  const drafts = ids.map((id) => readDraft(root, n, id).draft).filter((d): d is Draft => !!d);
+  const files = drafts.flatMap((d) => [`${roundDir(n)}/${d.id}.json`, d.parts, ...d.screens.map((s) => s.image), ...d.references.map((r) => r.image).filter((x): x is string => !!x)]).filter((f) => existsSync(join(root, f)));
+  const kind = n === plan.round ? plan.kind : draftPlan(events.slice(0, events.findLastIndex((e) => e.type === "node_end" && e.node === DRAFT_NODE && e.round === n) + 1)).kind;
+  return { round: n, kind, drafts, review: readDraftReview(root, n), cost: roundCost(events, n), total: draftsCost(events), files: [...new Set(files)] };
 }
 

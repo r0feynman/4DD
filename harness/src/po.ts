@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { loadConfig } from "./config.ts";
 import { imageExt, MAX_REFS, REFS_DIR, refFiles, type IncomingImage } from "./designref.ts";
 import { applyChosenDraft, draftsForPage } from "./drafts.ts";
-import { chosenDraft } from "./draftplan.ts";
+import { chosenDraft, draftPlan, draftsPending } from "./draftplan.ts";
 import { approvedScreenFeatures } from "./design.ts";
 export { approvedScreenFeatures };
 import { HUMAN_DIR } from "./context.ts";
@@ -125,9 +125,9 @@ function waitingReview(root: string, nodes: NodeSet, state: State): Waiting {
  */
 export function parseButtonText(text: string): { kind: "approve" | "fix" | "feedback" | "again" | "refine"; review: string; hash?: string; draft?: string; body: string } | null {
   const t = text.trim();
-  // 조각 6 시안: 「승인 RV3 · 1a2b3c4d · 시안 B」(고른 시안과 함께 승인)
-  const ok = /^승인\s+(RV\d+)\s*·\s*([0-9a-f]{8})(?:\s*·\s*시안\s+([A-Z]))?\s*$/.exec(t);
-  if (ok) return { kind: "approve", review: ok[1], hash: ok[2], ...(ok[3] ? { draft: ok[3] } : {}), body: "" };
+  // 조각 6 시안: 「승인 RV3 · 1a2b3c4d · 시안 B」(고른 시안과 함께 승인), 뒤에 카드마다 적은 의견이 붙기도 함 「· A: … / 전체: …」
+  const ok = /^승인\s+(RV\d+)\s*·\s*([0-9a-f]{8})(?:\s*·\s*시안\s+([A-Z])(?:\s*·\s*([\s\S]*))?)?\s*$/.exec(t);
+  if (ok) return { kind: "approve", review: ok[1], hash: ok[2], ...(ok[3] ? { draft: ok[3] } : {}), body: (ok[4] ?? "").trim() };
   // 「다시 RV3 · <의견>」(새 시안 3개) · 「다듬기 RV3 · 시안 B · <의견>」
   const again = /^다시\s+(RV\d+)\s*·\s*([\s\S]*)$/.exec(t);
   if (again) return { kind: "again", review: again[1], body: again[2].trim() };
@@ -603,10 +603,24 @@ export function requestDrafts(root: string, reviewId: string, quote: string, who
   refuseInSession(env);
   const nodes = loadNodes();
   const H = nodes.version;
-  const { node } = checkReview(root, nodes, reviewId);
-  if (!isProductNode(nodes, node)) throw new PoError(`${reviewId}는 제품 목표 검토 페이지가 아닙니다. 시안은 제품 목표 검토 페이지에서 고릅니다`);
   const { events } = readEvents(root);
-  const drafts = draftsForPage(root, events);
+  const { state } = loadState(root);
+  // 차례 중에 더하는 말 (2026-12-04): PO가 다시·다듬기를 보낸 뒤 새 시안이 나오기 전에 말을 더하면, 지금 차례를 그 말까지 넣어 처음부터 다시 한다
+  const amend = !(state.status === "waiting_human" && state.waiting?.reason === "review") && draftsPending(events);
+  let node: string;
+  if (amend) {
+    const review = events.find((e): e is ReviewEvent => e.type === "review" && e.action === "built" && e.id === reviewId);
+    if (!review) throw new PoError(`검토 페이지 ${reviewId}가 없습니다`);
+    node = review.node;
+    if (!isProductNode(nodes, node)) throw new PoError(`${reviewId}는 제품 목표 검토 페이지가 아닙니다. 시안은 제품 목표 검토 페이지에서 고릅니다`);
+    const latest = lastBuilt(events, node);
+    if (latest && latest.id !== reviewId) throw new PoError(`${reviewId}보다 새 검토 페이지 ${latest.id}가 있습니다. PO가 본 최신 페이지로 답합니다`);
+  } else {
+    node = checkReview(root, nodes, reviewId).node;
+    if (!isProductNode(nodes, node)) throw new PoError(`${reviewId}는 제품 목표 검토 페이지가 아닙니다. 시안은 제품 목표 검토 페이지에서 고릅니다`);
+  }
+  const plan = draftPlan(events);
+  const drafts = draftsForPage(root, events) ?? (amend && plan.round > 1 ? draftsForPage(root, events, plan.round - 1) : null);
   if (!drafts || chosenDraft(events)) throw new PoError("이 페이지에는 고를 시안이 없습니다");
   if (!checkPageSpeaker(root, who, events)) refuseAsOpinion(root, nodes, node, reviewId, quote, who, { task: null, feature: null });
   let body = quote.trim();
@@ -626,6 +640,7 @@ export function requestDrafts(root: string, reviewId: string, quote: string, who
   const sha = commit(root, node, null, `${node}: 시안 ${ref ? `${ref} 다듬기` : "새 3개"} 요청 (${reviewId})`, [`4DD-Human: ${id}`, `4DD-Review: ${reviewId}`]);
   appendEvent(root, H, { type: "commit", sha, node, task: null });
   loadState(root);
+  if (amend) return `${id} ${ref ? `시안 ${ref} 다듬기` : "새 시안 3개"}를 남겼습니다 (${reviewId}, 차례 중에 더한 말). 4dd run이 지금 차례 r${plan.round}를 앞서 받은 말과 이 말을 함께 넣어 처음부터 다시 하고 검토 페이지를 기다립니다 (돌고 있는 세션이 있으면 원장이 바뀌어 멈추니 4dd run을 다시 부릅니다)`;
   return `${id} ${ref ? `시안 ${ref} 다듬기` : "새 시안 3개"}를 남겼습니다 (${reviewId}). 4dd run이 새 차례 r${drafts.round + 1}을 돌고 다시 검토 페이지를 기다립니다`;
 }
 

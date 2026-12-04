@@ -332,10 +332,16 @@ export function designReferenceWork(root: string, reads: Set<string>, loaded: Lo
       const withImages = reads.has("design_refs");
       const shown = withImages ? pics.map((x) => sessionImage(root, x)) : [];
       for (const img of shown) images.push(img.path);
+      // PO가 고르며 남긴 말 (버튼 글이면 「승인 RV · 해시 · 시안 B」 뒤에 붙은 카드 의견, 채팅이면 그 말)
+      const approve = readEvents(root).events.filter((e): e is Extract<LedgerEvent, { type: "human" }> => e.type === "human" && e.kind === "approve" && e.draft === ref).at(-1);
+      const quote = approve ? readQuote(root, approve.id) : "";
+      const button = /^승인\s+RV\d+\s*·\s*[0-9a-f]{8}\s*·\s*시안\s+[A-Z]\s*(?:·\s*([\s\S]*))?$/.exec(quote);
+      const words = (button ? button[1] ?? "" : quote).trim();
       work.push(
         [
           `### 고른 시안 (${ref}, PO가 제품 목표와 함께 승인)`,
           "디자인 시스템과 화면은 이 시안의 주 색·계산 방식(seed, variant), 느낌, 부품 견본과 화면 구성 예시의 모양을 따릅니다. 레퍼런스의 빌린 점도 이 시안의 것입니다.",
+          ...(words ? [`PO가 고르며 남긴 말 (먼저 반영): ${words}`] : []),
           `\`\`\`json\n${text.trim()}\n\`\`\``,
           ...(shown.length ? [`부품 견본과 화면 예시 (Read 도구로 엶): ${shown.map((x) => `\`${x.path}\``).join(", ")}`] : []),
         ].join("\n"),
