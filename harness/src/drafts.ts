@@ -1,7 +1,7 @@
 // 조각 6 시안 3개 (2026-12-04 오너 결정): 레퍼런스 차례, 시안 차례, 시안 관문과 리뷰, 고른 시안을 제품 목표로.
 //
 //   design/drafts/r<차례>/research.json   레퍼런스 차례가 모은 세 방향 (A, B, C)과 레퍼런스
-//   design/drafts/r<차례>/refs/           내려받은 레퍼런스 이미지 (신뢰하지 않는 데이터: 바이트로 이미지인지만 보고 열어 실행하지 않음)
+//   design/drafts/r<차례>/refs/           내려받은 레퍼런스 이미지 PNG·JPEG (신뢰하지 않는 데이터: 바이트로 형식을 가리고, 상한 안에서 순수 JS로 해독만 함)
 //   design/drafts/r<차례>/<X>.json        시안 X (브랜드 방향, 주 색과 계산 방식, 레퍼런스, 부품 견본, 화면 예시 2장)
 //   design/drafts/r<차례>/review.json     하네스가 남긴 시안 리뷰의 추천과 지적
 //
@@ -18,7 +18,7 @@ import { COLOR_VARIANTS, hueDistance, hueOf, rolePairs, schemeFromSeed, type Col
 import { measureFile, nearestMeasured, type Measured } from "./measure.ts";
 import type { Config } from "./config.ts";
 import { designReferenceWork, HUMAN_DIR, type Loaded } from "./context.ts";
-import { imageExt, refFiles, REFS_DIR, sessionImage, RUBRIC_FILE, RUBRIC_ID, BRAND_SECTION } from "./designref.ts";
+import { imageExt, nameFitsFormat, passImages, refFiles, REFS_DIR, RUBRIC_FILE, RUBRIC_ID, BRAND_SECTION } from "./designref.ts";
 import { DRAFT_LETTERS, draftPlan, type DraftPlan } from "./draftplan.ts";
 import { contrastRatio, parseHex, pngSize, FRAME_SIZE } from "./design.ts";
 
@@ -331,6 +331,8 @@ function checkImage(root: string, rel: string | null, what: string, problems: st
   const ext = imageExt(readFileSync(abs).subarray(0, 16));
   if (!ext) problems.push(`${what}: 이미지가 아닙니다 (${rel}). 레퍼런스 이미지는 PNG, JPEG, WebP만 받습니다`);
   else if (size > MAX_REF_IMAGE_BYTES) problems.push(`${what}: ${Math.round(size / 1e6)}MB로 큽니다 (${rel}, 3MB 아래)`);
+  // 확장자를 바이트 형식과 맞춘다 (세션의 이미지 읽기 도구가 확장자로 형식을 정하면, 이름이 다른 파일을 열지 못함)
+  else if (!nameFitsFormat(rel, ext)) problems.push(`${what}: 파일 이름이 형식과 다릅니다 (${rel}는 ${ext === "jpg" ? "JPEG" : ext.toUpperCase()}). 끝을 .${ext}로 받습니다`);
   if (frame) {
     const s = pngSize(abs);
     if (!s || s.width !== FRAME_SIZE.width || s.height !== FRAME_SIZE.height) problems.push(`${what}: 1080×2400 PNG여야 합니다 (360×800 프레임을 3배로, ${rel})`);
@@ -341,12 +343,14 @@ const normLink = (l: string) => l.trim().toLowerCase().replace(/[?#].*$/, "").re
 
 /**
  * 레퍼런스 차례의 관문 (2026-12-04 오너 결정, 레퍼런스 먼저): 세 방향, 방향마다 같은 종류의 실제 앱 화면 3~5장(주된 방향 하나),
- * 레퍼런스마다 PNG 이미지(세로 휴대폰 화면)와 분석 카드, 방향끼리·앞 차례와 겹치지 않음. 잰 값을 분석 카드의 measured에 써 넣는다.
+ * 레퍼런스마다 PNG나 JPEG 이미지(세로 휴대폰 화면)와 분석 카드, 방향끼리·앞 차례와 겹치지 않음. 잰 값을 분석 카드의 measured에 써 넣는다.
+ * 재지 못한 이미지(WebP, 해독 실패, 너무 큼)는 건너뛰고 까닭을 skipped에 낸다(원장 loaded에 남음). 그 레퍼런스는 바꿔 받아야 한다.
  * 무료 출처로 모자라면(shortage) 다시 시키지 않고 사람에게 알린다
  */
-export function checkResearch(root: string, round: number, publicRemote = false): { ok: boolean; detail: string; shortage?: string } {
+export function checkResearch(root: string, round: number, publicRemote = false): { ok: boolean; detail: string; shortage?: string; skipped: { file: string; reason: string }[] } {
   const { directions, problems, shortage } = readResearch(root, round);
-  if (shortage) return { ok: false, detail: `레퍼런스 (research): 무료 출처로 같은 종류의 화면이 모자랍니다: ${shortage}`, shortage };
+  const skipped: { file: string; reason: string }[] = [];
+  if (shortage) return { ok: false, detail: `레퍼런스 (research): 무료 출처로 같은 종류의 화면이 모자랍니다: ${shortage}`, shortage, skipped };
   if (directions.length !== 3) problems.push(`방향은 셋(A, B, C)이어야 합니다 (${directions.length}개)`);
   const seen = new Map<string, string>();
   const ids = new Set<string>();
@@ -381,7 +385,7 @@ export function checkResearch(root: string, round: number, publicRemote = false)
         continue;
       }
       if (!r.image) {
-        problems.push(`${label}: 이미지가 없습니다. 분석하려면 화면 이미지(PNG)가 있어야 합니다`);
+        problems.push(`${label}: 이미지가 없습니다. 분석하려면 화면 이미지(PNG나 JPEG)가 있어야 합니다`);
         continue;
       }
       const count = problems.length;
@@ -391,7 +395,9 @@ export function checkResearch(root: string, round: number, publicRemote = false)
       try {
         m = measureFile(join(root, r.image));
       } catch (e) {
-        problems.push(`${label}: ${(e as Error).message} (${r.image})`);
+        const reason = (e as Error).message;
+        skipped.push({ file: r.image, reason: `관문이 재지 못함: ${reason}` });
+        problems.push(`${label}: 재지 못해 건너뜀: ${reason} (${r.image}). PNG나 JPEG 화면 스크린샷으로 바꿔 받습니다`);
         continue;
       }
       if (!m.portrait) problems.push(`${label}: 세로 휴대폰 화면이 아닙니다 (${m.size.width}×${m.size.height}). 홍보 배너나 가로 그림은 빼고 화면이 그대로 보이는 스크린샷을 씁니다`);
@@ -407,7 +413,7 @@ export function checkResearch(root: string, round: number, publicRemote = false)
     }
   }
   const refs = directions.reduce((a, d) => a + d.references.length, 0);
-  return problems.length ? { ok: false, detail: `레퍼런스 (research):\n  - ${[...new Set(problems)].join("\n  - ")}` } : { ok: true, detail: `세 방향의 레퍼런스 ${refs}장, 분석 카드 ${measured}장 (잰 값을 써 넣음): ${directions.map((d) => `${d.id} ${d.references.find((r) => r.main)?.app ?? ""}`).join(" / ")}` };
+  return problems.length ? { ok: false, detail: `레퍼런스 (research):\n  - ${[...new Set(problems)].join("\n  - ")}`, skipped } : { ok: true, detail: `세 방향의 레퍼런스 ${refs}장, 분석 카드 ${measured}장 (잰 값을 써 넣음): ${directions.map((d) => `${d.id} ${d.references.find((r) => r.main)?.app ?? ""}`).join(" / ")}`, skipped };
 }
 
 /**
@@ -661,7 +667,7 @@ export function researchContext(root: string, nodes: NodeSet, plan: DraftPlan, p
     ...(productWords(root, readEvents(root).events) ? [`### PO가 말한 만들 서비스\n${productWords(root, readEvents(root).events)}`] : []),
     requestText(root, plan),
     previousRounds(root, plan.round),
-    ["### 잴 수 있는 값 (하네스 명령, 분석 카드의 measured)", `\`${MEASURE_COMMAND} --image <폴더>/refs/<ID>.png\``, "PNG 한 장의 바탕색, 색 코드와 면적 비율, 주 색(면인지 강조점인지), 채도 있는 색 수, 좌우 여백(dp, 화면 폭 360), 내용 띠 수를 JSON으로 냅니다. 관문이 다시 재어 카드에 써 넣습니다."].join("\n"),
+    ["### 잴 수 있는 값 (하네스 명령, 분석 카드의 measured)", `\`${MEASURE_COMMAND} --image <폴더>/refs/<ID>.png\` (JPEG면 \`<ID>.jpg\`)`, "PNG나 JPEG 한 장의 바탕색, 색 코드와 면적 비율, 주 색(면인지 강조점인지), 채도 있는 색 수, 좌우 여백(dp, 화면 폭 360), 내용 띠 수를 JSON으로 냅니다. 관문이 다시 재어 카드에 써 넣습니다."].join("\n"),
     fontsBlock(false),
     lastGate ? `### 지난 관문 결과\n${lastGate}` : "",
   ].filter(Boolean);
@@ -680,7 +686,7 @@ export function draftsContext(root: string, nodes: NodeSet, plan: DraftPlan, ids
   const source = from ? readText(root, `${roundDir(Number(from[1]))}/${from[2]}.json`) : null;
   if (from) {
     const d = readDraft(root, Number(from[1]), from[2]).draft;
-    for (const rel of [d?.parts, ...(d?.screens.map((s) => s.image) ?? [])].filter((x): x is string => !!x && existsSync(join(root, x)))) images.push(sessionImage(root, rel).path);
+    images.push(...passImages(root, [d?.parts, ...(d?.screens.map((s) => s.image) ?? [])].filter((x): x is string => !!x && existsSync(join(root, x))), loaded));
   }
   const fig = readText(root, "design/figma.json");
   const parts = [
@@ -792,7 +798,7 @@ export function runDraftPart(o: { root: string; config: Config; nodes: NodeSet; 
     for (const [i, id] of ids.entries()) {
       // 방향의 레퍼런스 이미지 (Codex는 붙여 넘김, Claude는 경로를 Read로)와 분석 카드
       const dir = readResearch(root, rr).directions.find((d) => d.id === id);
-      const refImages = (dir?.references ?? []).map((r) => r.image).filter((x): x is string => !!x && existsSync(join(root, x)) && !!imageExt(readFileSync(join(root, x)).subarray(0, 16))).map((x) => sessionImage(root, x).path);
+      const refImages = passImages(root, (dir?.references ?? []).map((r) => r.image).filter((x): x is string => !!x && existsSync(join(root, x))), loaded);
       const cards = (dir?.references ?? []).map((r) => (r.id ? readText(root, analysisPath(rr, r.id)) : null)).filter((x): x is string => !!x);
       for (const r of dir?.references ?? []) if (r.id) { const text = readText(root, analysisPath(rr, r.id)); if (text) loaded.push({ kind: "file", id: analysisPath(rr, r.id), hash: shortHash(text) }); }
       const head = i === 0 ? ctx.prompt : "";
@@ -819,6 +825,8 @@ export function runDraftPart(o: { root: string; config: Config; nodes: NodeSet; 
     if (part === "research") {
       const g = checkResearch(root, round, !!o.publicRemote);
       notes.push(g.detail);
+      // 재지 못한 레퍼런스 이미지와 그 까닭을 원장 loaded에 남긴다
+      for (const x of g.skipped) loaded.push({ kind: "file", id: x.file, skipped: x.reason });
       passed = g.ok;
       // 무료 출처로 같은 종류의 화면이 모자라면 다시 시키지 않고 사람에게 알린다 (Mobbin은 오너가 정함, 2026-12-04)
       if (g.shortage) stop = `레퍼런스가 모자랍니다 (무료 출처): ${g.shortage}`;
@@ -875,8 +883,8 @@ function runDraftReview(o: { root: string; config: Config; nodes: NodeSet; adapt
     const text = readText(root, rel) ?? "";
     loaded.push({ kind: "file", id: rel, hash: shortHash(text) });
     const d = readDraft(root, round, id).draft;
-    const pics = [d?.parts, ...(d?.screens.map((s) => s.image) ?? []), ...(d?.references.map((r) => r.image) ?? [])].filter((x): x is string => !!x && existsSync(join(root, x)) && !!imageExt(readFileSync(join(root, x)).subarray(0, 16)));
-    const paths = pics.map((x) => sessionImage(root, x).path);
+    const pics = [d?.parts, ...(d?.screens.map((s) => s.image) ?? []), ...(d?.references.map((r) => r.image) ?? [])].filter((x): x is string => !!x && existsSync(join(root, x)));
+    const paths = passImages(root, pics, loaded);
     images.push(...paths);
     const rr = o.researchRound ?? round;
     const dir = readResearch(root, rr).directions.find((x) => x.id === id);

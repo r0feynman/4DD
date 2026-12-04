@@ -5,13 +5,16 @@
 //   design/references/                  좋은 화면 예 이미지 (PO 창구만 씀, 5장까지)
 //   design/rationale.md                 디자인 근거 기록 (N00F가 그리기 전에 씀)
 //
-// 디자인 세션에 넘길 때 하네스가 이미지를 줄인다(긴 변 720). 원장 loaded에는 경로와 원본 해시를 남긴다.
+// 디자인 세션에 넘길 때 하네스가 이미지를 줄인다(긴 변 720, PNG와 JPEG). 원장 loaded에는 경로와 원본 해시를 남긴다.
+// 열지 못하거나 너무 큰 이미지는 넘기지 않고 loaded에 까닭(skipped)을 남긴다 (내려받은 이미지는 믿지 않는 데이터).
 
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { decode as decodeJpeg } from "jpeg-js";
 import { PNG } from "pngjs";
+import type { Loaded } from "./context.ts";
 
 /** 하네스 공통 디자인 파일이 있는 곳 (harness/design/) */
 export const HARNESS_DESIGN_DIR = fileURLToPath(new URL("../design/", import.meta.url));
@@ -141,34 +144,155 @@ export interface SessionImage {
   /** 세션이 열 파일 (줄였으면 .4dd/shots/refs/의 사본, 아니면 원본). 절대 경로 */
   path: string;
   reduced: boolean;
+  /** 세션에 넘기지 않은 까닭 (이미지가 아님, 해독하지 못함, 너무 큼). 있으면 path를 넘기지 않고 원장 loaded에 남긴다 */
+  skipped?: string;
 }
 
 /**
- * 좋은 화면 예를 세션에 넘길 꼴로: PNG면 긴 변을 720으로 줄인 사본(해시가 같으면 다시 만들지 않음),
- * 다른 형식(JPEG, WebP)은 줄이지 않고 원본을 넘긴다 (하네스에 디코더를 더하지 않음)
+ * 좋은 화면 예를 세션에 넘길 꼴로: PNG와 JPEG는 긴 변을 720으로 줄인 PNG 사본(해시가 같으면 다시 만들지 않음, 작으면 원본),
+ * WebP는 해독기가 없어 줄이지 않고 원본을 넘긴다. 이미지가 아니거나, 해독하지 못하거나, 너무 크면 skipped에 까닭을 적는다
  */
 export function sessionImage(root: string, file: string, edge = SESSION_IMAGE_EDGE): SessionImage {
-  const buf = readFileSync(join(root, file));
+  const abs = join(root, file);
+  const bytes = statSync(abs).size;
+  if (bytes > MAX_IMAGE_BYTES) return { file, hash: fileHash(abs), path: abs, reduced: false, skipped: tooManyBytes(bytes) };
+  const buf = readFileSync(abs);
   const hash = short(buf);
-  const original = { file, hash, path: join(root, file), reduced: false };
-  if (buf.length < 8 || buf.readUInt32BE(0) !== 0x89504e47) return original;
+  const original: SessionImage = { file, hash, path: abs, reduced: false };
+  const ext = imageExt(buf);
+  if (!ext) return { ...original, skipped: "이미지가 아닙니다 (PNG, JPEG, WebP만 넘김)" };
+  if (ext === "webp") return original;
   const out = join(root, REDUCED_DIR, `${hash}-${edge}.png`);
   if (existsSync(out)) return { file, hash, path: out, reduced: true };
-  let png: PNG;
+  let img: Pixels;
   try {
-    png = PNG.sync.read(buf);
-  } catch {
-    return original;
+    img = decodeImage(buf);
+  } catch (e) {
+    return { ...original, skipped: (e as Error).message };
   }
-  if (Math.max(png.width, png.height) <= edge) return original;
-  const small = downscale(png, edge);
+  if (Math.max(img.width, img.height) <= edge) return original;
+  const small = downscale(img, edge);
   mkdirSync(join(root, REDUCED_DIR), { recursive: true });
   writeFileSync(out, PNG.sync.write(small));
   return { file, hash, path: out, reduced: true };
 }
 
-/** 넓이 평균으로 줄인다 (긴 변 = edge) */
-export function downscale(src: PNG, edge: number): PNG {
+/** 원장 loaded의 한 줄 (넘기지 않았으면 까닭과 함께) */
+export function imageLoaded(img: SessionImage): Loaded {
+  return { kind: "file", id: img.file, hash: img.hash, ...(img.skipped ? { skipped: img.skipped } : {}) };
+}
+
+/**
+ * 세션에 넘길 이미지 경로들 (sessionImage를 거친 것). 넘기지 못한 이미지는 빼고 원장 loaded에 까닭을 남긴다
+ */
+export function passImages(root: string, files: string[], loaded: Loaded[], edge = SESSION_IMAGE_EDGE): string[] {
+  const paths: string[] = [];
+  for (const f of files) {
+    const img = sessionImage(root, f, edge);
+    if (img.skipped) loaded.push(imageLoaded(img));
+    else paths.push(img.path);
+  }
+  return paths;
+}
+
+// ---------------------------------------------------------------- 이미지 해독 (PNG, JPEG)
+//
+// 내려받은 레퍼런스 이미지는 믿지 않는 데이터다: 바이트로 형식을 가리고(확장자를 믿지 않음), 해독 전에 머리의 크기를 보고
+// 바이트·화소 상한을 넘으면 열지 않으며, 해독은 순수 JS(pngjs, jpeg-js 0.4.4)로 메모리 상한을 두고 엄격하게(깨진 데이터를 메우지 않음) 한다.
+
+/** 해독하는 이미지의 바이트 상한 (레퍼런스 차례 관문은 따로 3MB) */
+export const MAX_IMAGE_BYTES = 10_000_000;
+/** 해독하는 이미지의 화소 상한 (25MP: 휴대폰 화면 스크린샷의 몇 배) */
+export const MAX_IMAGE_PIXELS = 25_000_000;
+/** JPEG 해독이 쓰는 메모리 상한 (MB) */
+const JPEG_MEMORY_MB = 512;
+
+/** 해독한 화소 (RGBA, 한 점에 4바이트) */
+export interface Pixels {
+  width: number;
+  height: number;
+  data: Uint8Array;
+}
+
+const FORMAT_WORD = { png: "PNG", jpg: "JPEG", webp: "WebP" } as const;
+/** 목적격 조사까지 (PNG를, JPEG을) */
+const FORMAT_OBJ = { png: "PNG를", jpg: "JPEG을", webp: "WebP를" } as const;
+const tooManyBytes = (bytes: number) => `${(bytes / 1e6).toFixed(1)}MB로 커서 열지 않습니다 (${MAX_IMAGE_BYTES / 1e6}MB까지)`;
+
+/** 파일 해시 (큰 파일도 메모리에 다 올리지 않고) */
+function fileHash(abs: string): string {
+  const h = createHash("sha256");
+  const fd = openSync(abs, "r");
+  try {
+    const chunk = Buffer.alloc(1 << 20);
+    for (let n = readSync(fd, chunk); n > 0; n = readSync(fd, chunk)) h.update(chunk.subarray(0, n));
+  } finally {
+    closeSync(fd);
+  }
+  return h.digest("hex").slice(0, 12);
+}
+
+/** 머리만 읽은 크기: PNG는 IHDR, JPEG는 첫 SOF 표지. 읽지 못하면 null */
+export function imageSize(buf: Buffer): { width: number; height: number } | null {
+  const ext = imageExt(buf);
+  if (ext === "png") return buf.length >= 24 && buf.toString("latin1", 12, 16) === "IHDR" ? { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) } : null;
+  if (ext !== "jpg") return null;
+  let i = 2;
+  while (i + 4 <= buf.length) {
+    if (buf[i] !== 0xff) return null;
+    const marker = buf[i + 1];
+    if (marker === 0xff) {
+      i++;
+      continue;
+    }
+    // 길이가 없는 표지 (TEM, RST0~7, SOI)
+    if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd8)) {
+      i += 2;
+      continue;
+    }
+    // 크기를 적기 전에 그림 데이터(SOS)나 끝(EOI)이 오면 깨진 파일
+    if (marker === 0xda || marker === 0xd9) return null;
+    const len = buf.readUInt16BE(i + 2);
+    if (len < 2) return null;
+    // SOF0~SOF15 (DHT C4, JPG C8, DAC CC는 아님)
+    if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
+      if (i + 9 > buf.length) return null;
+      return { height: buf.readUInt16BE(i + 5), width: buf.readUInt16BE(i + 7) };
+    }
+    i += 2 + len;
+  }
+  return null;
+}
+
+/**
+ * PNG나 JPEG 바이트를 RGBA 화소로. 이미지가 아니거나 WebP거나, 바이트·화소 상한을 넘거나, 해독하지 못하면
+ * 까닭을 한국어 한 줄로 담은 오류를 던진다 (부르는 쪽이 건너뛰고 그 까닭을 남김)
+ */
+export function decodeImage(buf: Buffer): Pixels {
+  const ext = imageExt(buf);
+  if (!ext) throw new Error("이미지가 아닙니다 (PNG, JPEG만 엽니다)");
+  if (ext === "webp") throw new Error("WebP는 열지 않습니다 (하네스에 WebP 해독기가 없음). PNG나 JPEG로 받습니다");
+  const word = FORMAT_WORD[ext];
+  if (buf.length > MAX_IMAGE_BYTES) throw new Error(tooManyBytes(buf.length));
+  const size = imageSize(buf);
+  if (!size || size.width < 1 || size.height < 1) throw new Error(`${word} 머리에서 크기를 읽지 못했습니다 (깨진 파일)`);
+  if (size.width * size.height > MAX_IMAGE_PIXELS) throw new Error(`크기 ${size.width}×${size.height}: 너무 커서 열지 않습니다 (${MAX_IMAGE_PIXELS / 1e6}MP까지)`);
+  try {
+    if (ext === "png") {
+      const png = PNG.sync.read(buf);
+      return { width: png.width, height: png.height, data: png.data };
+    }
+    const jpg = decodeJpeg(buf, { useTArray: true, formatAsRGBA: true, tolerantDecoding: false, maxResolutionInMP: MAX_IMAGE_PIXELS / 1e6, maxMemoryUsageInMB: JPEG_MEMORY_MB });
+    if (!jpg.width || !jpg.height || jpg.data.length < jpg.width * jpg.height * 4) throw new Error("화소가 모자랍니다");
+    return { width: jpg.width, height: jpg.height, data: jpg.data };
+  } catch (e) {
+    const why = String((e as Error)?.message ?? e).split("\n")[0].slice(0, 160);
+    throw new Error(`${FORMAT_OBJ[ext]} 해독하지 못했습니다: ${why}`);
+  }
+}
+
+/** 넓이 평균으로 줄인다 (긴 변 = edge). PNG나 해독한 화소를 받아 PNG로 */
+export function downscale(src: Pixels, edge: number): PNG {
   const scale = edge / Math.max(src.width, src.height);
   const w = Math.max(1, Math.round(src.width * scale));
   const h = Math.max(1, Math.round(src.height * scale));
@@ -216,6 +340,17 @@ export function imageExt(buf: Buffer): "png" | "jpg" | "webp" | null {
   if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return "jpg";
   if (buf.length >= 12 && buf.toString("latin1", 0, 4) === "RIFF" && buf.toString("latin1", 8, 12) === "WEBP") return "webp";
   return null;
+}
+
+/** 바이트 형식마다 맞는 파일 이름 끝 */
+const NAME_OF = { png: /\.png$/i, jpg: /\.jpe?g$/i, webp: /\.webp$/i } as const;
+
+/**
+ * 파일 이름 끝이 바이트 형식과 맞나 (PNG는 .png, JPEG는 .jpg·.jpeg, WebP는 .webp).
+ * 세션의 이미지 읽기 도구가 이름 끝으로 형식을 정하면, 이름과 형식이 다른 파일은 열지 못한다
+ */
+export function nameFitsFormat(name: string, ext: "png" | "jpg" | "webp"): boolean {
+  return NAME_OF[ext].test(name);
 }
 
 /**

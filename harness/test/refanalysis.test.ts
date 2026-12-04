@@ -36,7 +36,7 @@ const card = (id: string, over: Record<string, unknown> = {}) => ({
 const DIRS = { A: { bg: "#FFFFFF", primary: "#1B64DA", app: "파랑은행" }, B: { bg: "#FFF8F0", primary: "#B4530B", app: "봄볕" }, C: { bg: "#F2F4F6", primary: "#0B7A55", app: "작업대" } } as const;
 
 describe("잴 수 있는 값 (4dd measure)", () => {
-  it("바탕색, 주 색과 면적(강조점), 좌우 여백(dp), 내용 띠, 세로 화면을 잰다. PNG가 아니면 받지 않는다", () => {
+  it("바탕색, 주 색과 면적(강조점), 좌우 여백(dp), 내용 띠, 세로 화면을 잰다. 깨진 이미지는 까닭과 함께 받지 않는다 (JPEG는 jpeg.test.ts)", () => {
     const m = measurePng(screen("#FFFFFF", "#1B64DA"));
     expect(m.background).toBe("#FFFFFF");
     expect(m.primary).toMatchObject({ hex: "#1B64DA", use: "강조점" });
@@ -52,7 +52,7 @@ describe("잴 수 있는 값 (4dd measure)", () => {
     expect(measurePng(PNG.sync.write(p)).primary).toMatchObject({ use: "면" });
     const dir = mkdtempSync(join(tmpdir(), "4dd-measure-"));
     writeFileSync(join(dir, "x.jpg"), Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0]));
-    expect(() => measureFile(join(dir, "x.jpg"))).toThrow(/PNG만 잽니다/);
+    expect(() => measureFile(join(dir, "x.jpg"))).toThrow(/JPEG 머리에서 크기를 읽지 못했습니다/);
   });
 
   it("레퍼런스 차례(Claude)는 잴 명령을 허용 명령으로 받는다", () => {
@@ -95,7 +95,7 @@ describe("레퍼런스 먼저 (레퍼런스 차례의 관문)", () => {
     expect(a.measured).toMatchObject({ background: "#FFFFFF", primary: { hex: "#1B64DA" } });
   });
 
-  it("같은 종류의 화면 3~5장, 주된 방향 하나, 주된 앱은 시안마다 다름, 세로 화면, PNG, 분석 카드의 빈 항목, 앞 차례와 같은 레퍼런스를 막는다", () => {
+  it("같은 종류의 화면 3~5장, 주된 방향 하나, 주된 앱은 시안마다 다름, 세로 화면, 이름과 형식, 분석 카드의 빈 항목, 앞 차례와 같은 레퍼런스를 막는다", () => {
     research(1);
     expect(checkResearch(root, 1).ok).toBe(true);
     research(2, (d) => {
@@ -118,7 +118,7 @@ describe("레퍼런스 먼저 (레퍼런스 차례의 관문)", () => {
     expect(r.detail).toMatch(/방향 B: 주된 방향\(main: true\) 레퍼런스가 하나여야 합니다 \(0개\)/);
     expect(r.detail).toMatch(/방향 C와 A의 주된 방향 앱이 같습니다 \(파랑은행\)/);
     expect(r.detail).toMatch(/방향 A A2: 세로 휴대폰 화면이 아닙니다/);
-    expect(r.detail).toMatch(/방향 B B2: PNG만 잽니다/);
+    expect(r.detail).toMatch(/방향 B B2: 파일 이름이 형식과 다릅니다 \(design\/drafts\/r2\/refs\/B2\.png는 JPEG\)/);
     expect(r.detail).toMatch(/분석 카드 C2: 비어 있는 항목 색 쓰는 법, 글자 성격/);
     expect(r.detail).toMatch(/분석 카드 C3: estimated\.font_kind는 중립, 각진, 기하학, 둥근, 명조 가운데 하나입니다/);
     expect(r.detail).toMatch(/방향 C C3: 앞 차례에서 쓴 레퍼런스입니다/);
