@@ -14,7 +14,7 @@ import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadConfig } from "./config.ts";
 import { imageExt, MAX_REFS, REFS_DIR, refFiles, type IncomingImage } from "./designref.ts";
-import { applyChosenDraft, draftsForPage } from "./drafts.ts";
+import { applyChosenDraft, draftRoundPages, draftsForPage } from "./drafts.ts";
 import { chosenDraft, draftPlan, draftsPending } from "./draftplan.ts";
 import { approvedScreenFeatures } from "./design.ts";
 export { approvedScreenFeatures };
@@ -404,6 +404,8 @@ export interface ReviewBuilt {
   file: string;
   title: string;
   hash: string;
+  /** 시안 차례 (시안이 있는 제품 목표 검토) */
+  round?: number;
 }
 
 export function buildReview(root: string, env: NodeJS.ProcessEnv = process.env): ReviewBuilt {
@@ -432,8 +434,28 @@ export function buildReview(root: string, env: NodeJS.ProcessEnv = process.env):
   const file = `${REVIEW_DIR}/${id}.html`;
   writeFileSync(join(root, file), html, "utf8");
   appendEvent(root, nodes.version, { type: "review", id, action: "built", node: w.node, task: w.task, ...(w.feature ? { feature: w.feature } : {}), ...(w.sprint ? { sprint: w.sprint, features } : {}), files, hash });
-  const title = node.answer && w.sprint ? `${w.sprint} 스프린트 리뷰` : done ? "서비스 완성 검토" : w.sprint ? `${w.sprint} 스프린트 검토` : w.feature ? `${featureTitle(root, w.feature)} 검토` : "제품 목표 검토";
-  return { id, node: w.node, feature: w.feature, file, title, hash };
+  const round = w.feature === null && !chosenDraft(events) ? draftsForPage(root, events)?.round : undefined;
+  const title = node.answer && w.sprint ? `${w.sprint} 스프린트 리뷰` : done ? "서비스 완성 검토" : w.sprint ? `${w.sprint} 스프린트 검토` : w.feature ? `${featureTitle(root, w.feature)} 검토` : round ? `시안 ${round}차 · 제품 목표 검토` : "제품 목표 검토";
+  return { id, node: w.node, feature: w.feature, file, title, hash, ...(round ? { round } : {}) };
+}
+
+/**
+ * 지난 시안 차례의 페이지를 다시 만든다 (2026-12-04 오너 지시: 차례마다 새 아티팩트, 앞뒤 차례를 서로 이음).
+ * 그 차례의 버튼은 잠그고 「이 차례는 끝났습니다」와 다음 차례 주소를 보인다. 원장은 바꾸지 않는다(이미 게시한 그 차례의 주소에 다시 게시)
+ */
+export function buildDraftRoundPage(root: string, round: number, env: NodeJS.ProcessEnv = process.env): { id: string; file: string; title: string; url?: string } {
+  refuseInSession(env);
+  const nodes = loadNodes();
+  const { events } = readEvents(root);
+  const page = draftRoundPages(events).get(round);
+  if (!page) throw new PoError(`${round}차 시안의 검토 페이지가 없습니다`);
+  const built = events.find((e): e is ReviewEvent => e.type === "review" && e.action === "built" && e.id === page.id)!;
+  if (!draftsForPage(root, events, round)) throw new PoError(`${round}차 시안이 없습니다`);
+  const html = renderReviewPage({ root, node: getNode(nodes, built.node), feature: null, id: built.id, hash: built.hash, files: built.files, events, draftRound: round });
+  mkdirSync(join(root, REVIEW_DIR), { recursive: true });
+  const file = `${REVIEW_DIR}/drafts-r${round}.html`;
+  writeFileSync(join(root, file), html, "utf8");
+  return { id: built.id, file, title: `시안 ${round}차 · 제품 목표 검토`, ...(page.url ? { url: page.url } : {}) };
 }
 
 type ReviewEvent = Extract<LedgerEvent, { type: "review" }>;

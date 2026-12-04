@@ -993,6 +993,23 @@ export function applyChosenDraft(root: string, H: string, ref: string): string[]
   return [PRODUCT_FILE, ...refFiles(root)];
 }
 
+/**
+ * 시안 차례마다의 검토 페이지와 게시 주소 (2026-12-04 오너 지시: 차례마다 새 아티팩트, 앞뒤 차례를 서로 이음).
+ * 제품 목표 검토 페이지(N00)를 만든 때의 시안 차례가 그 페이지의 차례다. 한 차례에 페이지가 여럿이면 마지막 것
+ */
+export function draftRoundPages(events: LedgerEvent[]): Map<number, { id: string; url?: string }> {
+  const out = new Map<number, { id: string; url?: string }>();
+  const urls = new Map<string, string>();
+  for (const e of events) if (e.type === "review" && e.action === "published" && e.url) urls.set(e.id, e.url);
+  events.forEach((e, i) => {
+    if (e.type !== "review" || e.action !== "built" || e.node !== "N00" || e.page) return;
+    const plan = draftPlan(events.slice(0, i + 1));
+    if (plan.round < 1 || plan.next !== null) return;
+    out.set(plan.round, { id: e.id, ...(urls.has(e.id) ? { url: urls.get(e.id)! } : {}) });
+  });
+  return out;
+}
+
 /** 검토 페이지가 보일 지금 차례의 시안 (차례 번호와 시안들, 리뷰, 비용) */
 export function draftsForPage(root: string, events: LedgerEvent[], round?: number): { round: number; kind: DraftPlan["kind"]; drafts: Draft[]; review: DraftReview | null; cost: number; total: number; files: string[] } | null {
   const plan = draftPlan(events);

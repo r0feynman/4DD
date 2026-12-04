@@ -26,7 +26,7 @@ import { bashViolation, canSessionWrite } from "./lock.ts";
 import { CAUSES, getNode, loadNodes, type Cause } from "./nodes.ts";
 import { loadState, type State } from "./state.ts";
 import { checkProject, formatIssues, nextIds } from "./trace.ts";
-import { answerSample, approveReview, buildLearnReview, buildReview, decideLearnings, PoError, recordFeedback, recordOpinion, recordPublished, rejectReview, requestDrafts, tellProduct, tellStory, type Speaker } from "./po.ts";
+import { answerSample, approveReview, buildDraftRoundPage, buildLearnReview, buildReview, decideLearnings, PoError, recordFeedback, recordOpinion, recordPublished, rejectReview, requestDrafts, tellProduct, tellStory, type Speaker } from "./po.ts";
 import { checkProductLinks, readProduct } from "./product.ts";
 import { chatImages, chatTranscript, MAX_REFS, pathImages, type IncomingImage } from "./designref.ts";
 import { writeProgress } from "./progress.ts";
@@ -54,6 +54,7 @@ const USAGE = `사용법: 4dd <명령>
     [--chat-photos <n>] [--photos <파일|폴더>] [--replace-photos]      PO가 함께 준 사진(좋은 화면 예)을 design/references/에 넣음: 이 채팅 세션에 붙인 사진 끝 n장, 또는 공유 폴더의 이미지. 5장까지, 다시 고르면 --replace-photos (조각 6)
   story --feature <이름> [--type mobile|web|backend] [--profile lite|spike] "<PO의 말>" [--by po|dev|script] [--channel chat|terminal]   N01: 스토리를 받아 줄에 세운다. 차례가 오면 그 기능의 Stage 0을 돌고, N04 승인을 받은 기능은 한 스프린트로 묶인다 (PO 창구). --type은 「기능 단위」 프로젝트에서 기능의 작업 유형. --profile lite는 화면 Figma 노드를 건너뜀(디자인 시스템 부품만), spike는 다음 4dd run이 임시 폴더에서 N21~N25만 돌리고 결과 보고(specs/spikes/)만 남김 (조각 5)
   review [--url <주소> [--id RV…]] [--root 폴더]   기다리는 승인(N00, N04, N15)의 검토 페이지나 스프린트 리뷰 페이지(N33)를 만든다. --url은 게시한 주소를 남긴다 (PO 창구)
+  review --round <n> [--root 폴더]              지난 시안 차례(n차)의 페이지를 다시 만듦: 버튼을 잠그고 「이 차례는 끝났습니다」와 다음 차례 주소를 보임. 그 차례의 주소에 다시 게시 (PO 창구, 조각 6)
   review --learn [--root 폴더]                  사람이 정할 학습 항목 제안(퇴역, 다시 시험, 공통 층)을 한 장에 모은 승격 검토 페이지를 만든다. 실행은 기다리지 않음. 승인은 4dd human approve --review (PO 창구, 조각 5)
   feedback --review <RV…> --quote "<말>" [--by po|stakeholder|script] [--who <이름>] [--on <카드 ID>] [--fill P3]   N33: 스프린트 리뷰에서 PO와 이해관계자의 말을 그대로 남긴다. PO의 답(「의견 없음」도 답)이 오면 4dd run이 분류해 다음 스프린트의 스토리로 만든다. --fill은 PO가 「채움」이라고 한 완성 조건 (PO 창구, 조각 4)
   feedback --review <RV…> --sample <SM…> --answer keep|fix --quote "<그대로 | 고칠 점>" [--channel page --who <보낸 사람> --comment <댓글 ID>]   표본 카드(N15의 N12 표본, N33의 작업 완료 표본)의 답. 고칠 점은 하네스가 버그로 분류해 다음 스프린트에서 그 기능을 다시 엶. 버튼 글 「표본 SM3 RV7 · <글>」은 --sample 없이 그대로 (PO 창구, 조각 5)
@@ -449,6 +450,12 @@ function main(argv: string[]): number {
         out(recordPublished(root, url, str(opt.id)));
         return 0;
       }
+      if (str(opt.round)) {
+        // 지난 시안 차례 페이지 (2026-12-04 오너 지시: 차례마다 새 아티팩트): 버튼을 잠그고 다음 차례 주소를 보임. 그 차례의 주소에 다시 게시
+        const r = buildDraftRoundPage(root, Number(str(opt.round)));
+        out(`${r.id} ${r.title} 페이지를 다시 만들었습니다 (지난 차례, 버튼 잠금): ${r.file}\n${r.url ? `그 차례의 주소 ${r.url}에 다시 게시합니다 (새 주소를 만들지 않음)` : "그 차례의 주소가 원장에 없습니다. 게시한 주소를 4dd review --url <주소> --id " + r.id + "로 먼저 남깁니다"}`);
+        return 0;
+      }
       if (opt.learn) {
         const r = buildLearnReview(root);
         out(`${r.id} 승격 검토 페이지를 만들었습니다: ${r.file}\n제목: ${r.title} · 해시 ${r.hash.slice(0, 12)}\n아티팩트로 게시한 뒤 4dd review --url <주소> --id ${r.id}로 주소를 남기고, PO가 승인하면 4dd human approve --review ${r.id} --quote "<PO의 말>"로 옮깁니다. 일부만 따르면 4dd learn retire|keep <L…> --review ${r.id} --reason "<PO의 말>"`);
@@ -459,7 +466,7 @@ function main(argv: string[]): number {
       const how = answer
         ? `PO의 답은 4dd feedback --review ${r.id} --quote "<PO의 말>"로 하나씩 옮깁니다 (「의견 없음」도 답, PO가 확인 조건을 채웠다고 하면 --fill P3). 이해관계자의 말은 --by stakeholder --who <이름>`
         : `PO의 답은 4dd human approve|reject --review ${r.id} --quote "<PO의 말>"로 옮깁니다`;
-      out(`${r.id} ${answer ? "스프린트 리뷰" : "검토"} 페이지를 만들었습니다: ${r.file}\n제목: ${r.title} · ${r.node} · 해시 ${r.hash.slice(0, 12)}\n아티팩트로 게시한 뒤 4dd review --url <주소>로 주소를 남기고, ${how}`);
+      out(`${r.id} ${answer ? "스프린트 리뷰" : "검토"} 페이지를 만들었습니다: ${r.file}\n제목: ${r.title} · ${r.node} · 해시 ${r.hash.slice(0, 12)}\n${r.round ? `시안 ${r.round}차는 새 아티팩트로 게시합니다(앞 차례 주소에 덮어쓰지 않음). 게시한 뒤 4dd review --url <주소>로 주소를 남기고${r.round > 1 ? `, 4dd review --round ${r.round - 1}로 앞 차례 페이지를 다시 만들어 그 주소에 다시 게시합니다(버튼 잠금, 이 차례 주소로 이음)` : ""}. ` : "아티팩트로 게시한 뒤 4dd review --url <주소>로 주소를 남기고, "}${how}`);
       return 0;
     }
     if (cmd === "feedback") {

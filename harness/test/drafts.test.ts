@@ -9,14 +9,14 @@ import { claudeArgs, codexArgs, type Adapter, type TurnRequest, type TurnResult 
 import { loadConfig } from "../src/config.ts";
 import { buildContext } from "../src/context.ts";
 import { draftPlan, draftsPending, chosenDraft } from "../src/draftplan.ts";
-import { checkDrafts, checkResearch, roundDir } from "../src/drafts.ts";
+import { checkDrafts, checkResearch, draftRoundPages, roundDir } from "../src/drafts.ts";
 import { DRAFT_MESSAGE_JS } from "../src/review.ts";
 import { refFiles } from "../src/designref.ts";
 import { git } from "../src/git.ts";
 import { fixtureDir, initProject } from "../src/init.ts";
 import { appendEvent, nextId, readEvents, type LedgerEvent } from "../src/ledger.ts";
 import { loadNodes, onceDone } from "../src/nodes.ts";
-import { approveReview, buildReview, parseButtonText, requestDrafts, tellProduct } from "../src/po.ts";
+import { approveReview, buildDraftRoundPage, buildReview, parseButtonText, recordPublished, requestDrafts, tellProduct } from "../src/po.ts";
 import { readProduct } from "../src/product.ts";
 import { runLoop } from "../src/run.ts";
 import { loadState } from "../src/state.ts";
@@ -291,6 +291,35 @@ describe("시안 3개: 각본 PO로 만들고 다시·다듬기 뒤 고름", () 
     const html = readFileSync(join(root, rv.file), "utf8");
     expect(html.match(/<article class="card draft/g)).toHaveLength(1);
     expect(html).toContain("세 번째 차례 (다듬기)");
+  });
+
+  it("차례마다 새 아티팩트: 제목에 차례, 앞뒤 차례 주소를 잇고, 지난 차례 페이지는 버튼을 잠근다 (2026-12-04 오너 지시)", () => {
+    const rv = buildReview(root, ENV);
+    expect(rv).toMatchObject({ title: "시안 3차 · 제품 목표 검토", round: 3 });
+    const pages = draftRoundPages(readEvents(root).events);
+    expect([...pages.keys()]).toEqual([1, 2, 3]);
+    recordPublished(root, "https://claude.ai/artifact/r1page", pages.get(1)!.id, ENV);
+    recordPublished(root, "https://claude.ai/artifact/r2page", pages.get(2)!.id, ENV);
+    const now = buildReview(root, ENV);
+    const html = readFileSync(join(root, now.file), "utf8");
+    expect(html).toContain("<title>시안 3차 · 제품 목표 검토</title>");
+    expect(html).toContain('<span>← <a href="https://claude.ai/artifact/r1page">1차 시안 페이지</a></span><span>← <a href="https://claude.ai/artifact/r2page">2차 시안 페이지</a></span><b>3차 (이 페이지)</b>');
+    expect(html).toContain('data-draft-send="refine"');
+    recordPublished(root, "https://claude.ai/artifact/r3page", now.id, ENV);
+    // 지난 차례(2차) 페이지: 버튼과 의견 칸을 잠그고 다음 차례로 잇는다. 원장은 그대로
+    const before = readEvents(root).events.length;
+    const r2 = buildDraftRoundPage(root, 2, ENV);
+    expect(readEvents(root).events.length).toBe(before);
+    expect(r2).toMatchObject({ title: "시안 2차 · 제품 목표 검토", url: "https://claude.ai/artifact/r2page" });
+    const old = readFileSync(join(root, r2.file), "utf8");
+    expect(old).toContain("<title>시안 2차 · 제품 목표 검토</title>");
+    expect(old).not.toContain("data-draft-send");
+    expect(old).toContain('data-draft-closed="again"');
+    expect(old).not.toContain("data-note=");
+    expect(old).toContain('<p class="closed">이 차례(2차)는 끝났습니다. 오너의 답을 받아 다음 차례를 그렸습니다. <a href="https://claude.ai/artifact/r3page">3차 시안 페이지</a>에서 고릅니다.</p>');
+    expect(old).toContain("이 차례는 끝났습니다. 다음 차례 시안 페이지에서 답해 주세요.");
+    expect(old.match(/<article class="card draft/g)).toHaveLength(3);
+    expect(() => buildDraftRoundPage(root, 9, ENV)).toThrow(/9차 시안의 검토 페이지가 없습니다/);
   });
 
   it("고르면 그 시안이 브랜드 방향·레퍼런스가 되고, 디자인 시스템 노드가 고른 시안을 받는다", () => {
