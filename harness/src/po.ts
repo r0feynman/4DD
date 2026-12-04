@@ -1,6 +1,7 @@
 // PO 창구가 부르는 사람 명령 (조각 2 명세 「PO 창구」, 「승인과 되돌림」, 「승인을 지키는 겹」)
 //
 //   4dd product N00: PO가 말한 만들 서비스를 그대로 남긴다. 스토리의 Stage 0보다 먼저 N00이 제품 목표와 완성 조건을 쓴다 (조각 4)
+//               PO가 준 사진(좋은 화면 예)은 design/references/에 넣고 목록을 원장에 남긴다 (조각 6)
 //   4dd story   N01: PO의 말을 그대로 story.md로 남기고 그 기능의 Stage 0을 시작한다
 //   4dd review  기다리는 승인(N04, N15)의 검토 페이지를 만들고 무엇을 보여 줬는지 해시로 남긴다
 //   4dd human approve|reject --review RV…  PO의 답을 그대로 남긴다. 승인은 검토 해시가 지금 파일과 같을 때만
@@ -8,9 +9,11 @@
 //
 // 하네스가 띄운 작업 세션(FOURDD_NODE가 있음)에서는 아무것도 하지 않는다. 승인을 에이전트가 남길 수 없게 하기 위해서다.
 
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadConfig } from "./config.ts";
+import { imageExt, MAX_REFS, REFS_DIR, refFiles, type IncomingImage } from "./designref.ts";
 import { HUMAN_DIR } from "./context.ts";
 import { git } from "./git.ts";
 import { addLearningCandidate } from "./human.ts";
@@ -20,7 +23,7 @@ import { allowedCauses, approvalNode, getNode, isProductNode, loadNodes, type Ca
 import { hasDesignSystem } from "./profile.ts";
 import { spikeReport } from "./spike.ts";
 import { noteReviewOnIssues } from "./intake.ts";
-import { combinedHash, featureIds, featureOfTask, featurePath, hashFiles, openQuestions, readText, reviewFilesFor, sha256, SPRINT_FILE, type StoryType } from "./plan.ts";
+import { combinedHash, featureIds, featureOfTask, featurePath, hashFiles, openQuestions, readText, reviewFilesFor, sha256, SPRINT_FILE, type FileHash, type StoryType } from "./plan.ts";
 import { featureTitle, renderReviewPage } from "./review.ts";
 import { PRODUCT_FILE, hasProduct, readProduct } from "./product.ts";
 import { demoFile, openBugs, serviceComplete, sideFile, sprintProgress, verifyFile } from "./sprintreview.ts";
@@ -213,25 +216,88 @@ export function recordOpinion(root: string, reviewId: string, quote: string, who
 
 // ---------------------------------------------------------------- 4dd product (N00, 조각 4)
 
-/** 제품 목표가 아직 없으면 스토리를 받기 전에 먼저 받는다 (조각 4 명세: N00은 첫 스토리의 N01보다 먼저) */
-export function tellProduct(root: string, text: string, who: Speaker = {}, env: NodeJS.ProcessEnv = process.env): string {
+/** PO가 제품 목표의 말과 함께 준 좋은 화면 예 (조각 6 2단계) */
+export interface ProductPhotos {
+  images: IncomingImage[];
+  /** 이미 있는 좋은 화면 예를 지우고 새로 넣음 (PO가 사진을 다시 고름) */
+  replace?: boolean;
+}
+
+/** 프로젝트 git 원격이 공개인가 (조각 6: 남의 앱 화면 이미지를 공개 저장소에 올리지 않음). 원격이 없으면 none */
+export function remoteVisibility(root: string, env: NodeJS.ProcessEnv = process.env): { visibility: "none" | "private" | "public" | "unknown"; remote?: string } {
+  const remotes = git(root, ["remote"]).split("\n").map((r) => r.trim()).filter(Boolean);
+  if (!remotes.length) return { visibility: "none" };
+  let worst: { visibility: "private" | "public" | "unknown"; remote?: string } = { visibility: "private" };
+  for (const name of remotes) {
+    const url = git(root, ["remote", "get-url", name]).trim();
+    const gh = /github\.com[:/]([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/.exec(url);
+    let v: "private" | "public" | "unknown";
+    if (gh) {
+      const r = spawnSync(env.FOURDD_GH || "gh", ["repo", "view", gh[1], "--json", "visibility", "-q", ".visibility"], { cwd: root, encoding: "utf8", timeout: 60_000, env: { ...env, GH_PROMPT_DISABLED: "1" } });
+      const out = r.status === 0 ? String(r.stdout).trim().toUpperCase() : "";
+      v = out === "PUBLIC" ? "public" : out === "PRIVATE" || out === "INTERNAL" ? "private" : "unknown";
+    } else v = /^(\/|\.|file:)/.test(url) ? "private" : "unknown"; // 이 컴퓨터의 폴더는 공개가 아님. 다른 호스팅은 알 수 없음
+    if (v === "public" || (v === "unknown" && worst.visibility === "private")) worst = { visibility: v, remote: url };
+  }
+  return worst;
+}
+
+/**
+ * 좋은 화면 예를 design/references/에 넣고 커밋한다 (PO 창구만 씀, 5장까지, ref<번호>.<형식>).
+ * design/는 잠긴 경로라 기준 해시를 새로 적고 잠금을 풀어(FOURDD_ALLOW_LOCKED) 하네스 이름으로 커밋한다
+ */
+function saveReferences(root: string, H: string, node: string, photos: ProductPhotos, env: NodeJS.ProcessEnv): FileHash[] {
+  if (!photos.images.length) throw new PoError("넣을 사진이 없습니다. 채팅에 붙인 사진 수(--chat-photos)나 공유 폴더(--photos)를 확인합니다");
+  const vis = remoteVisibility(root, env);
+  if (vis.visibility === "public") throw new PoError(`프로젝트 원격(${vis.remote})이 공개라 남의 앱 화면 이미지를 저장소에 둘 수 없습니다. 사진 대신 링크와 따라 할 점을 PO의 말로 넘깁니다`);
+  if (vis.visibility === "unknown") throw new PoError(`프로젝트 원격(${vis.remote})이 공개인지 확인하지 못했습니다(gh auth login 확인). 공개 저장소에는 남의 앱 화면 이미지를 둘 수 없어 넣지 않았습니다`);
+  const bad = photos.images.filter((i) => !imageExt(i.data));
+  if (bad.length) throw new PoError(`이미지가 아닙니다 (PNG, JPEG, WebP만 받음): ${bad.map((b) => b.from).join(", ")}`);
+  const existing = refFiles(root);
+  const keep = photos.replace ? [] : existing;
+  if (keep.length + photos.images.length > MAX_REFS) {
+    throw new PoError(`좋은 화면 예는 ${MAX_REFS}장까지입니다 (이미 ${keep.length}장, 새로 ${photos.images.length}장). PO가 다시 고른 것이면 --replace-photos로 바꿉니다`);
+  }
+  if (photos.replace) for (const f of existing) rmSync(join(root, f));
+  let k = Math.max(0, ...keep.map((f) => Number(/ref(\d+)\.\w+$/.exec(f)?.[1] ?? 0)));
+  mkdirSync(join(root, REFS_DIR), { recursive: true });
+  const saved: FileHash[] = [];
+  for (const img of photos.images) {
+    const path = `${REFS_DIR}/ref${++k}.${imageExt(img.data)}`;
+    writeFileSync(join(root, path), img.data);
+    saved.push({ path, hash: sha256(img.data).slice(0, 12) });
+  }
+  writeBaseline(root, computeBaseline(root, loadConfig(root)));
+  git(root, ["add", "-A", "--", REFS_DIR, ".4dd/baseline.json"]);
+  git(root, ["commit", "-q", "-m", [`${node}: 좋은 화면 예 ${saved.length}장 (PO 창구${photos.replace ? ", 바꿈" : ""})`, "", `4DD-Node: ${node}`].join("\n")], { FOURDD_ALLOW_LOCKED: "1" });
+  appendEvent(root, H, { type: "commit", sha: git(root, ["rev-parse", "HEAD"]).trim(), node, task: null });
+  return saved;
+}
+
+/**
+ * 제품 목표가 아직 없으면 스토리를 받기 전에 먼저 받는다 (조각 4 명세: N00은 첫 스토리의 N01보다 먼저).
+ * 조각 6: PO가 브랜드 방향과 함께 사진(좋은 화면 예)을 주면 design/references/에 넣고, 그 목록을 PO의 말과 함께 N00에 넘긴다
+ */
+export function tellProduct(root: string, text: string, who: Speaker = {}, env: NodeJS.ProcessEnv = process.env, photos?: ProductPhotos): string {
   refuseInSession(env);
   if (!text.trim()) throw new PoError("만들 서비스를 적은 PO의 말이 필요합니다");
   const nodes = loadNodes();
   const H = nodes.version;
   const node = approvalNode(nodes, "product");
   if (!node) throw new PoError("노드 정의에 제품 목표 노드(approve.packet: product)가 없습니다");
+  const saved = photos ? saveReferences(root, H, node, photos, env) : [];
   // 다른 승인을 기다리는 중이어도 받는다. 그 답을 받고 하던 일이 끝나면 N00을 돈다
   const { events } = readEvents(root);
   const id = nextId(events, "HU");
   const hash = saveText(root, id, text);
-  appendEvent(root, H, { type: "human", id, node, task: null, kind: "product", text_hash: hash, by: who.by ?? "po", channel: who.channel ?? "chat" });
+  appendEvent(root, H, { type: "human", id, node, task: null, kind: "product", text_hash: hash, by: who.by ?? "po", channel: who.channel ?? "chat", ...(saved.length ? { photos: saved } : {}) });
   const sha = commit(root, node, null, `${node}: 제품 목표 (${id})`, [`4DD-Human: ${id}`]);
   appendEvent(root, H, { type: "commit", sha, node, task: null });
   const after = loadState(root).state;
   const change = hasProduct(root) ? "제품 목표를 바꾸는 말로 받았습니다" : "만들 서비스를 받았습니다";
   const when = after.task ? `지금 작업 ${after.task}이 끝난 뒤` : after.sprint ? `${after.sprint} 스프린트가 끝난 뒤` : "4dd run으로 바로";
-  return `${id} ${change}. ${when} 제품 목표와 완성 조건(N00)을 쓰고 PO 승인을 받습니다. 스토리는 그 뒤에 스펙(N02)부터 진행합니다`;
+  const pics = saved.length ? ` 좋은 화면 예 ${saved.length}장을 넣었습니다: ${saved.map((f) => f.path).join(", ")}.` : "";
+  return `${id} ${change}.${pics} ${when} 제품 목표와 완성 조건(N00)을 쓰고 PO 승인을 받습니다. 스토리는 그 뒤에 스펙(N02)부터 진행합니다`;
 }
 
 // ---------------------------------------------------------------- 4dd story (N01)

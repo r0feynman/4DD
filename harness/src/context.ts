@@ -429,6 +429,9 @@ function productWork(root: string, node: NodeDef, loaded: Loaded[], images: stri
     const asked = since >= 0 ? events[since] : undefined;
     const file = asked ? join(root, HUMAN_DIR, `${(asked as { id: string }).id}.md`) : "";
     work.push(file && existsSync(file) ? `### PO가 말한 만들 서비스 (${(asked as { id: string }).id})\n${readFileSync(file, "utf8").trim()}` : "### PO가 말한 만들 서비스\n(없음)");
+    // 조각 6: PO가 이 말과 함께 준 사진. 「첫 번째 사진」 같은 말을 파일에 잇게 받은 순서대로
+    const photos = asked?.type === "human" ? (asked.photos ?? []) : [];
+    if (photos.length) work.push(`### PO가 이 말과 함께 준 사진 (받은 순서)\n${photos.map((p, i) => `${i + 1}. ${p.path}`).join("\n")}`);
     const now = readText(root, PRODUCT_FILE);
     if (now) work.push(`### 지금 제품 목표 (${PRODUCT_FILE})\n이번 차례는 제품 목표를 바꾸는 차례입니다. 이미 있는 조건 ID는 그대로 둡니다.\n${now.trim()}`);
     // 조각 6: 브랜드 방향은 화면이 있는 프로젝트만 쓴다

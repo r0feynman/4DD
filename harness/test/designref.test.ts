@@ -1,19 +1,21 @@
 // 조각 6 1단계: 디자인 레퍼런스의 자리 (디자인 원칙, 제품 목표의 브랜드 방향, design/references/, 4dd context, 원장 loaded)
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { PNG } from "pngjs";
 import { beforeAll, describe, expect, it } from "vitest";
 import { codexArgs, type Adapter, type TurnRequest, type TurnResult } from "../src/adapters.ts";
 import { loadConfig } from "../src/config.ts";
 import { buildContext } from "../src/context.ts";
-import { BRAND_ID, parseBrand, PRINCIPLES_ID, RATIONALE_FILE, sessionImage } from "../src/designref.ts";
+import { BRAND_ID, chatImages, chatTranscript, imageExt, parseBrand, pathImages, PRINCIPLES_ID, RATIONALE_FILE, refFiles, sessionImage } from "../src/designref.ts";
 import { git } from "../src/git.ts";
 import { fixtureDir, initProject } from "../src/init.ts";
 import { appendEvent, nextId, readEvents } from "../src/ledger.ts";
 import { computeBaseline, writeBaseline } from "../src/lock.ts";
 import { loadNodes } from "../src/nodes.ts";
-import { tellProduct } from "../src/po.ts";
+import { remoteVisibility, tellProduct } from "../src/po.ts";
 import { checkProductSections } from "../src/product.ts";
 import { runLoop } from "../src/run.ts";
 import { loadState } from "../src/state.ts";
@@ -232,5 +234,103 @@ describe("레퍼런스 자리와 맥락 (조각 6 1단계, 각본 PO)", () => {
     expect(args.at(-1)).toBe("-");
     const resumed = codexArgs({ root, prompt: "x", sessionId: "s1", env: {}, timeoutMs: 1000, images: ["/a/ref1.png"] }, null);
     expect(resumed.slice(0, 4)).toEqual(["exec", "resume", "s1", "--image=/a/ref1.png"]);
+  });
+});
+
+describe("오너 입력 길: PO 창구가 채팅 사진을 좋은 화면 예로 넣음 (조각 6 2단계)", () => {
+  let root = "";
+  let dir = "";
+  const CLI = join(dirname(fileURLToPath(import.meta.url)), "..", "src", "cli.ts");
+  const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0x10, 0x4a, 0x46, 0x49, 0x46, 0, 1]);
+  const userImage = (data: Buffer, media = "image/png") => ({ type: "image", source: { type: "base64", media_type: media, data: data.toString("base64") } });
+  /** Claude Code 대화 기록 꼴: 사람이 붙인 사진 셋(두 메시지), 도구 결과 안의 이미지, 하위 에이전트의 사진 */
+  const transcript = () =>
+    [
+      { type: "user", message: { role: "user", content: [{ type: "text", text: "예전 사진" }, userImage(png(10, 10, [0, 0, 0]))] } },
+      { type: "assistant", message: { role: "assistant", content: [{ type: "text", text: "네" }] } },
+      { type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "t1", content: [userImage(png(5, 5, [9, 9, 9]))] }] } },
+      { type: "user", isSidechain: true, message: { role: "user", content: [userImage(png(6, 6, [8, 8, 8]))] } },
+      { type: "user", message: { role: "user", content: [{ type: "text", text: "차분하게, 초록. 이 두 앱처럼" }, userImage(png(900, 2000, [20, 120, 90])), userImage(JPEG, "image/jpeg")] } },
+      "깨진 줄 {",
+    ]
+      .map((x) => (typeof x === "string" ? x : JSON.stringify(x)))
+      .join("\n");
+
+  beforeAll(() => {
+    dir = mkdtempSync(join(tmpdir(), "4dd-photos-"));
+    root = join(dir, "proj");
+    initProject(root, { from: fixtureDir("login-app"), install: false });
+    writeFileSync(join(dir, "chat.jsonl"), transcript());
+  });
+
+  it("대화 기록에서 사람이 붙인 사진만 끝에서 n장, 받은 순서대로 꺼내고 형식을 바이트로 가린다", () => {
+    const two = chatImages(join(dir, "chat.jsonl"), 2);
+    expect(two.map((i) => [i.from, imageExt(i.data)])).toEqual([
+      ["채팅 사진 2", "png"],
+      ["채팅 사진 3", "jpg"],
+    ]);
+    expect(chatImages(join(dir, "chat.jsonl"), 9)).toHaveLength(3);
+    expect(imageExt(Buffer.from("RIFF0000WEBPVP8 "))).toBe("webp");
+    expect(imageExt(Buffer.from("GIF89a"))).toBeNull();
+    // 세션 ID로 대화 기록 파일을 찾는다 (~/.claude/projects/<폴더>/<ID>.jsonl)
+    mkdirSync(join(dir, "home", ".claude", "projects", "-x-proj"), { recursive: true });
+    writeFileSync(join(dir, "home", ".claude", "projects", "-x-proj", "abc-123.jsonl"), "");
+    expect(chatTranscript({ HOME: join(dir, "home"), CLAUDE_CODE_SESSION_ID: "abc-123" })).toBe(join(dir, "home", ".claude", "projects", "-x-proj", "abc-123.jsonl"));
+    expect(chatTranscript({ HOME: join(dir, "home") })).toBeNull();
+  });
+
+  it("4dd product --chat-photos: 사진을 design/references/에 넣어 커밋하고, 원장에 목록, N00 맥락에 받은 순서", () => {
+    const r = spawnSync("node", [CLI, "product", WORDS, "--chat-photos", "2", "--transcript", join(dir, "chat.jsonl"), "--root", root, "--by", "script", "--channel", "terminal"], { encoding: "utf8", env: { ...process.env, FOURDD_NODE: "" } });
+    expect(r.stderr).toBe("");
+    expect(r.stdout).toMatch(/HU1 만들 서비스를 받았습니다. 좋은 화면 예 2장을 넣었습니다: design\/references\/ref1.png, design\/references\/ref2.jpg/);
+    expect(existsSync(join(root, "design/references/ref1.png"))).toBe(true);
+    // 잠긴 design/를 하네스가 커밋했고 기준 해시도 새로 적어, 아무것도 남지 않음
+    expect(git(root, ["status", "--porcelain", "--", ":!.4dd/events.jsonl"]).trim()).toBe("");
+    expect(git(root, ["log", "--format=%s", "-2"]).trim().split("\n")).toEqual(["N00: 제품 목표 (HU1)", "N00: 좋은 화면 예 2장 (PO 창구)"]);
+    const hu = readEvents(root).events.find((e) => e.type === "human" && e.id === "HU1");
+    expect(hu && hu.type === "human" ? hu.photos : []).toEqual([
+      { path: "design/references/ref1.png", hash: sessionImage(root, "design/references/ref1.png").hash },
+      { path: "design/references/ref2.jpg", hash: expect.stringMatching(/^[0-9a-f]{12}$/) },
+    ]);
+    const ctx = buildContext({ root, nodes, nodeId: "N00", task: null });
+    expect(ctx.prompt).toContain("### PO가 이 말과 함께 준 사진 (받은 순서)\n1. design/references/ref1.png\n2. design/references/ref2.jpg");
+    // JPEG는 줄이지 않고 원본을 넘긴다
+    expect(ctx.images).toEqual([expect.stringMatching(/-720\.png$/), join(root, "design/references/ref2.jpg")]);
+  });
+
+  it("5장을 넘기면 받지 않고, --replace-photos면 바꾼다. 이미지가 아니면 받지 않는다", () => {
+    const four = [1, 2, 3, 4].map((n) => ({ data: png(20, 40, [n, n, n]), from: `f${n}` }));
+    expect(() => tellProduct(root, "사진 더", SCRIPT, ENV, { images: four })).toThrow(/5장까지입니다 \(이미 2장, 새로 4장\)/);
+    expect(() => tellProduct(root, "사진", SCRIPT, ENV, { images: [{ data: Buffer.from("hello"), from: "note.txt" }] })).toThrow(/이미지가 아닙니다.*note.txt/);
+    expect(tellProduct(root, "사진을 다시 골랐어요", SCRIPT, ENV, { images: four.slice(0, 3), replace: true })).toMatch(/좋은 화면 예 3장을 넣었습니다: design\/references\/ref1.png, design\/references\/ref2.png, design\/references\/ref3.png/);
+    expect(refFiles(root)).toEqual(["design/references/ref1.png", "design/references/ref2.png", "design/references/ref3.png"]);
+    expect(git(root, ["status", "--porcelain", "--", ":!.4dd/events.jsonl"]).trim()).toBe("");
+  });
+
+  it("프로젝트 원격이 공개(GitHub)면 사진을 넣지 않는다. 이 컴퓨터의 폴더 원격은 비공개로 본다", () => {
+    const fakeGh = join(dir, "gh");
+    writeFileSync(fakeGh, `#!/bin/sh\necho "$FAKE_VIS"\n`, { mode: 0o755 });
+    git(root, ["remote", "add", "origin", "https://github.com/someone/app.git"]);
+    const env = (vis: string) => ({ ...process.env, FOURDD_NODE: "", FOURDD_GH: fakeGh, FAKE_VIS: vis }) as NodeJS.ProcessEnv;
+    expect(remoteVisibility(root, env("PRIVATE"))).toEqual({ visibility: "private" });
+    expect(remoteVisibility(root, env("PUBLIC"))).toMatchObject({ visibility: "public", remote: "https://github.com/someone/app.git" });
+    const one = [{ data: png(20, 40, [1, 2, 3]), from: "f" }];
+    expect(() => tellProduct(root, "사진", SCRIPT, env("PUBLIC"), { images: one })).toThrow(/공개라 남의 앱 화면 이미지를 저장소에 둘 수 없습니다/);
+    expect(() => tellProduct(root, "사진", SCRIPT, env(""), { images: one })).toThrow(/공개인지 확인하지 못했습니다/);
+    git(root, ["remote", "set-url", "origin", join(dir, "bare.git")]);
+    expect(remoteVisibility(root, env(""))).toEqual({ visibility: "private" });
+    git(root, ["remote", "remove", "origin"]);
+    expect(remoteVisibility(root, env(""))).toEqual({ visibility: "none" });
+  });
+
+  it("공유 폴더(--photos)는 폴더 안의 이미지를 이름 순으로", () => {
+    const shared = join(dir, "shared");
+    mkdirSync(shared);
+    writeFileSync(join(shared, "b.png"), png(10, 20, [1, 1, 1]));
+    writeFileSync(join(shared, "a.jpg"), JPEG);
+    writeFileSync(join(shared, "memo.txt"), "x");
+    expect(pathImages(shared).map((i) => i.from)).toEqual([join(shared, "a.jpg"), join(shared, "b.png")]);
+    expect(pathImages(join(shared, "b.png"))).toHaveLength(1);
+    expect(pathImages(join(shared, "없음"))).toEqual([]);
   });
 });

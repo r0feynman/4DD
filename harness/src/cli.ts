@@ -23,8 +23,9 @@ import { bashViolation, canSessionWrite } from "./lock.ts";
 import { CAUSES, getNode, loadNodes, type Cause } from "./nodes.ts";
 import { loadState, type State } from "./state.ts";
 import { checkProject, formatIssues, nextIds } from "./trace.ts";
-import { answerSample, approveReview, buildLearnReview, buildReview, decideLearnings, recordFeedback, recordOpinion, recordPublished, rejectReview, tellProduct, tellStory, type Speaker } from "./po.ts";
+import { answerSample, approveReview, buildLearnReview, buildReview, decideLearnings, PoError, recordFeedback, recordOpinion, recordPublished, rejectReview, tellProduct, tellStory, type Speaker } from "./po.ts";
 import { checkProductLinks, readProduct } from "./product.ts";
+import { chatImages, chatTranscript, MAX_REFS, pathImages, type IncomingImage } from "./designref.ts";
 import { writeProgress } from "./progress.ts";
 import { featureOfTask, STORY_TYPES, type StoryType } from "./plan.ts";
 import { bootedSerial, DeviceError, deviceDown, deviceSettings, deviceUp } from "./device.ts";
@@ -42,6 +43,7 @@ const USAGE = `사용법: 4dd <명령>
   run [--agent claude|codex] [--max-tasks N] [--root 폴더]   지휘 루프. 끝나거나 사람이 필요할 때까지 돈다 (0 끝 · 3 사람 대기 · 1 오류)
   human <approve|hint|reclassify|hold> [글|원인] [--minutes N] [--by po|dev] [--to <노드>] [--root 폴더]   사람 개입을 남기고 다시 시작할 수 있게 한다. approve --to는 같은 노드를 다시 하지 않고 그 노드부터 이어 감
   product "<PO의 말>" [--by po|dev|script] [--channel chat|terminal]   N00: PO가 말한 만들 서비스를 받는다. 스토리보다 먼저 제품 목표와 완성 조건을 쓰고 PO 승인을 받는다. 완성 조건을 바꿀 때도 같은 명령 (PO 창구, 조각 4)
+    [--chat-photos <n>] [--photos <파일|폴더>] [--replace-photos]      PO가 함께 준 사진(좋은 화면 예)을 design/references/에 넣음: 이 채팅 세션에 붙인 사진 끝 n장, 또는 공유 폴더의 이미지. 5장까지, 다시 고르면 --replace-photos (조각 6)
   story --feature <이름> [--type mobile|web|backend] [--profile lite|spike] "<PO의 말>" [--by po|dev|script] [--channel chat|terminal]   N01: 스토리를 받아 줄에 세운다. 차례가 오면 그 기능의 Stage 0을 돌고, N04 승인을 받은 기능은 한 스프린트로 묶인다 (PO 창구). --type은 「기능 단위」 프로젝트에서 기능의 작업 유형. --profile lite는 화면 Figma 노드를 건너뜀(디자인 시스템 부품만), spike는 다음 4dd run이 임시 폴더에서 N21~N25만 돌리고 결과 보고(specs/spikes/)만 남김 (조각 5)
   review [--url <주소> [--id RV…]] [--root 폴더]   기다리는 승인(N00, N04, N15)의 검토 페이지나 스프린트 리뷰 페이지(N33)를 만든다. --url은 게시한 주소를 남긴다 (PO 창구)
   review --learn [--root 폴더]                  사람이 정할 학습 항목 제안(퇴역, 다시 시험, 공통 층)을 한 장에 모은 승격 검토 페이지를 만든다. 실행은 기다리지 않음. 승인은 4dd human approve --review (PO 창구, 조각 5)
@@ -385,10 +387,29 @@ function main(argv: string[]): number {
     if (cmd === "product") {
       const { pos, opt } = parseArgs(rest);
       if (!pos.length) {
-        err('사용법: 4dd product "<PO의 말>" [--by po|dev|script] [--channel chat|terminal]');
+        err('사용법: 4dd product "<PO의 말>" [--chat-photos <n>] [--photos <파일|폴더>] [--replace-photos] [--by po|dev|script] [--channel chat|terminal]');
         return 1;
       }
-      out(tellProduct(resolve(str(opt.root) ?? "."), pos.join(" "), speaker(opt)));
+      // 조각 6: 좋은 화면 예. 채팅 사진은 이 명령을 부른 Claude Code 세션(PO 창구)의 대화 기록에서 꺼낸다
+      const images: IncomingImage[] = [];
+      const chatN = str(opt["chat-photos"]);
+      if (chatN !== undefined) {
+        const n = Number(chatN);
+        if (!Number.isInteger(n) || n < 1 || n > MAX_REFS) throw new PoError(`--chat-photos는 1~${MAX_REFS}입니다`);
+        const file = str(opt.transcript) ?? chatTranscript(process.env);
+        if (!file || !existsSync(file)) throw new PoError("이 채팅 세션의 대화 기록을 찾지 못했습니다 (CLAUDE_CODE_SESSION_ID). 사진을 공유 폴더에 넣고 --photos <폴더>로 넘깁니다");
+        const found = chatImages(file, n);
+        if (found.length < n) throw new PoError(`채팅에 붙인 사진이 ${found.length}장뿐입니다 (${n}장을 찾음). 사진이 파일로 남지 않았으면 공유 폴더에 넣고 --photos <폴더>로 넘깁니다`);
+        images.push(...found);
+      }
+      const path = str(opt.photos);
+      if (path) {
+        const found = pathImages(resolve(path));
+        if (!found.length) throw new PoError(`사진을 찾지 못했습니다: ${path} (PNG, JPEG, WebP 파일이나 그 파일이 든 폴더)`);
+        images.push(...found);
+      }
+      const photos = images.length || opt["replace-photos"] ? { images, replace: !!opt["replace-photos"] } : undefined;
+      out(tellProduct(resolve(str(opt.root) ?? "."), pos.join(" "), speaker(opt), process.env, photos));
       return 0;
     }
     if (cmd === "story") {

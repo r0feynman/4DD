@@ -204,6 +204,8 @@ export const EventSchema = z.discriminatedUnion("type", [
     sprint: Sprint.optional(),
     /** 스토리의 프로필 (조각 5 7단계): full(기본) · lite(화면 Figma 노드를 건너뜀) · spike(임시 폴더에서 N21~N25만 돌고 결과 보고만 남김) */
     profile: z.enum(["full", "lite", "spike"]).optional(),
+    /** PO가 제품 목표의 말과 함께 준 좋은 화면 예 (조각 6 2단계, 4dd product): PO 창구가 design/references/에 넣은 파일과 해시, 받은 순서 */
+    photos: z.array(FileHash).min(1).max(5).optional(),
   }),
   /** 사람 승인이나 스토리를 기다리기 시작함 (조각 2). 기다리는 동안 지휘 프로그램은 돌지 않는다 */
   z.strictObject({ type: z.literal("await_human"), ...Common, node: Node, task: Task.nullable(), feature: Feature.optional(), sprint: Sprint.optional(), reason: z.enum(["review", "story", "not_ready"]) }),

@@ -192,3 +192,71 @@ export function downscale(src: PNG, edge: number): PNG {
   }
   return dst;
 }
+
+// ---------------------------------------------------------------- PO 창구가 넣는 좋은 화면 예 (조각 6 2단계)
+
+/** PO 창구가 받은 이미지 한 장: 바이트와 어디서 왔는지 (채팅 사진 몇 번째, 또는 파일 경로) */
+export interface IncomingImage {
+  data: Buffer;
+  from: string;
+}
+
+/** 이미지 형식을 바이트로 가린다 (확장자를 믿지 않음). PNG·JPEG·WebP만 받는다 */
+export function imageExt(buf: Buffer): "png" | "jpg" | "webp" | null {
+  if (buf.length >= 8 && buf.readUInt32BE(0) === 0x89504e47) return "png";
+  if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return "jpg";
+  if (buf.length >= 12 && buf.toString("latin1", 0, 4) === "RIFF" && buf.toString("latin1", 8, 12) === "WEBP") return "webp";
+  return null;
+}
+
+/**
+ * PO 창구 세션(Claude Code)의 대화 기록 파일. 채팅에 붙인 사진은 이 파일의 사용자 메시지에 이미지 블록으로 남는다
+ * (2026-12-04 확인: 데스크톱 앱에서 붙인 사진이 base64 PNG로 남음). 세션 ID는 CLAUDE_CODE_SESSION_ID,
+ * 파일은 ~/.claude/projects/<작업 폴더>/<세션 ID>.jsonl (CLAUDE_CONFIG_DIR가 있으면 그 아래). 못 찾으면 null
+ */
+export function chatTranscript(env: NodeJS.ProcessEnv = process.env): string | null {
+  const id = env.CLAUDE_CODE_SESSION_ID;
+  if (!id || !/^[\w-]+$/.test(id)) return null;
+  const base = join(env.CLAUDE_CONFIG_DIR || join(env.HOME || "", ".claude"), "projects");
+  if (!existsSync(base)) return null;
+  for (const dir of readdirSync(base)) {
+    const file = join(base, dir, `${id}.jsonl`);
+    if (existsSync(file)) return file;
+  }
+  return null;
+}
+
+/**
+ * 대화 기록에서 사람이 붙인 사진(사용자 메시지 맨 위의 image 블록. 도구 결과 안의 이미지는 빼고), 끝에서 n장을 받은 순서대로.
+ * 하위 에이전트의 기록(isSidechain)은 보지 않는다
+ */
+export function chatImages(file: string, n: number): IncomingImage[] {
+  const found: IncomingImage[] = [];
+  for (const line of readFileSync(file, "utf8").split("\n")) {
+    if (!line.includes('"image"')) continue;
+    let o: { type?: string; isSidechain?: boolean; message?: { role?: string; content?: unknown } };
+    try {
+      o = JSON.parse(line) as typeof o;
+    } catch {
+      continue;
+    }
+    if (o.type !== "user" || o.isSidechain || !Array.isArray(o.message?.content)) continue;
+    for (const b of o.message.content as { type?: string; source?: { type?: string; data?: string } }[]) {
+      if (b?.type !== "image" || b.source?.type !== "base64" || typeof b.source.data !== "string") continue;
+      found.push({ data: Buffer.from(b.source.data, "base64"), from: `채팅 사진 ${found.length + 1}` });
+    }
+  }
+  return n > 0 ? found.slice(-n) : [];
+}
+
+/** 파일이면 그 파일, 폴더면 그 안의 이미지 파일 전부(이름 순): 채팅 사진이 파일로 남지 않을 때 쓰는 공유 폴더 */
+export function pathImages(path: string): IncomingImage[] {
+  if (!existsSync(path)) return [];
+  const files = statSync(path).isDirectory()
+    ? readdirSync(path)
+        .filter((f) => IMAGE_EXT.test(f) && statSync(join(path, f)).isFile())
+        .sort()
+        .map((f) => join(path, f))
+    : [path];
+  return files.map((f) => ({ data: readFileSync(f), from: f }));
+}

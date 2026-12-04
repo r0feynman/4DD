@@ -89,7 +89,7 @@
 | 단계 | 내용 | 상태 |
 |---|---|---|
 | 1 | 레퍼런스 자리와 맥락 | 끝 (`design/principles.md`, 제품 목표의 `## 브랜드 방향`과 관문 `product_sections`, `design/references/`, 맥락 항목 `design_principles`·`brand`·`design_refs`·`rationale`, PNG를 긴 변 720으로 줄여 `.4dd/shots/refs/`에, Codex `--image`, 원장 `loaded`의 `file`, 버전 0.16.0) |
-| 2 | 오너 입력 길 (PO 창구가 말·링크·사진을 받음) | 전 |
+| 2 | 오너 입력 길 (PO 창구가 말·링크·사진을 받음) | 코드 끝, 실제 확인 기다림 (`4dd product --chat-photos <n>`이 PO 창구 세션의 대화 기록에서 사람이 붙인 사진을 꺼내 `design/references/`에, 공유 폴더 `--photos`, `--replace-photos`, 공개 원격이면 거부, 원장 `human`의 `photos`, 버전 0.17.0) |
 | 3 | 디자인 노드와 리뷰의 등급·점수, 관문 셋 | 전 |
 | 4 | 검토 페이지의 레퍼런스 칸, 가린 전후 비교 페이지 | 전 |
 | 5 | 실제 실행 Claude: 「로그인 화면」 전후와 오너 평가 | 전 |

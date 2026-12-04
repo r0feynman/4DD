@@ -2383,13 +2383,16 @@ def page_slice6(ctx):
     done_steps = steps_done(sd)
     next_step = next((r["단계"] for r in steps if r["단계"] not in done_steps), None)
 
-    def step_tag(n):
+    def step_tag(r):
+        n, st = r["단계"], r.get("상태", "").strip()
         if n in done_steps:
             return '<span class="st st-done">끝</span>'
+        if st and st != "전":  # 코드 끝, 실제 확인 기다림 같은 중간 상태
+            return f'<span class="st st-spec">{esc(re.sub(r" [(]20[0-9-]+[)]", "", st))}</span>'
         return '<span class="st st-spec">다음</span>' if n == next_step else ""
 
     step_html = '<div class="lsteps">' + "".join(
-        f'<div class="lstep {"c-tdd" if int(r["단계"]) <= 5 else "c-plain"}"><span class="n">{esc(r["단계"])}단계{" · MVP" if int(r["단계"]) <= 5 else ""}</span>{step_tag(r["단계"])}<span class="do">{chipify(ctx, r["만드는 것"])}</span><span class="when">확인 · {chipify(ctx, r["확인"])}</span></div>'
+        f'<div class="lstep {"c-tdd" if int(r["단계"]) <= 5 else "c-plain"}"><span class="n">{esc(r["단계"])}단계{" · MVP" if int(r["단계"]) <= 5 else ""}</span>{step_tag(r)}<span class="do">{chipify(ctx, r["만드는 것"])}</span><span class="when">확인 · {chipify(ctx, r["확인"])}</span></div>'
         for r in steps
     ) + "</div>"
     step_dots = "".join("●" if r["단계"] in done_steps else "○" for r in steps)
