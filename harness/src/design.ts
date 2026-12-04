@@ -14,8 +14,11 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { git } from "./git.ts";
+import { loadConfig } from "./config.ts";
 import { RATIONALE_FILE } from "./designref.ts";
-import { featureFiles, readText } from "./plan.ts";
+import type { LedgerEvent } from "./ledger.ts";
+import type { WorkType } from "./nodes.ts";
+import { featureFiles, featureWorkType, readText } from "./plan.ts";
 import { parseFeature } from "./trace.ts";
 
 export const TOKENS_FILE = "design/tokens.json";
@@ -357,4 +360,19 @@ export function checkRationale(root: string): CheckResult {
   return problems.length
     ? { ok: false, detail: `디자인 근거 기록 (rationale_complete):\n  - ${problems.join("\n  - ")}` }
     : { ok: true, detail: `디자인 근거 기록에 다섯 칸과 묶음 ${TOKEN_GROUPS.length}개·부품 ${BASE_COMPONENTS.length}개의 근거가 있습니다 (${n}줄)` };
+}
+
+/**
+ * N04를 통과한(패킷 0-1이 있는) 화면 기능 (조각 6). 하나라도 있으면 디자인 시스템을 다시 그리지 않는다:
+ * 승인된 프레임과 구현을 모두 다시 해야 하기 때문이다 (명세 「나쁠 때 되돌리는 길」)
+ */
+export function approvedScreenFeatures(root: string, events: LedgerEvent[]): string[] {
+  let projectType: WorkType = "backend";
+  try {
+    projectType = loadConfig(root).work_type;
+  } catch {
+    return [];
+  }
+  const approved = [...new Set(events.flatMap((e) => (e.type === "packet" && e.boundary === "0-1" ? [...(e.features ?? []), ...(e.feature ? [e.feature] : [])] : [])))];
+  return approved.filter((f) => featureWorkType(root, f, projectType) !== "backend");
 }

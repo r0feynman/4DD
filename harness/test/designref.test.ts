@@ -15,7 +15,7 @@ import { fixtureDir, initProject } from "../src/init.ts";
 import { appendEvent, nextId, readEvents } from "../src/ledger.ts";
 import { computeBaseline, writeBaseline } from "../src/lock.ts";
 import { loadNodes } from "../src/nodes.ts";
-import { remoteVisibility, tellProduct } from "../src/po.ts";
+import { buildReview, remoteVisibility, tellProduct } from "../src/po.ts";
 import { checkProductSections } from "../src/product.ts";
 import { runLoop } from "../src/run.ts";
 import { loadState } from "../src/state.ts";
@@ -173,6 +173,19 @@ describe("레퍼런스 자리와 맥락 (조각 6 1단계, 각본 PO)", () => {
     expect(loaded.filter((l) => l.kind === "file").map((l) => l.id)).toEqual(["design/references/ref1.png", "design/references/ref2.png"]);
     // 줄인 사본은 git이 보지 않는 곳에
     expect(git(root, ["status", "--porcelain", "--untracked-files=all"])).not.toContain("shots");
+  });
+
+  it("제품 목표 검토 페이지에 브랜드 방향 카드와 좋은 화면 예가 보이고, 사진도 승인 해시에 든다 (4단계)", () => {
+    const rv = buildReview(root, ENV);
+    const html = readFileSync(join(root, rv.file), "utf8");
+    expect(html).toContain('<section class="brand"><h2>브랜드 방향</h2>');
+    expect(html).toContain('<span class="feel">차분한</span><span class="feel">믿음직한</span><span class="feel">군더더기 없는</span>');
+    expect(html).toContain("<b>주 색</b><span>초록 계열</span>");
+    expect(html).toMatch(/<figure class="ref main" data-card="REF1"[^>]*><span class="mainbadge">주된 방향<\/span><img src="data:image\/png;base64,/);
+    expect(html).toContain("<b>따라 할 점</b> 카드로 묶은 목록");
+    expect(html).toContain("사진은 앱을 그대로 베끼지 않고");
+    const review = readEvents(root).events.find((e) => e.type === "review" && e.id === rv.id);
+    expect(review && review.type === "review" ? review.files.map((f) => f.path) : []).toEqual(["design/references/ref1.png", "design/references/ref2.png", "specs/product.md"]);
   });
 
   it("N00F 맥락: 디자인 원칙, 브랜드 방향, 좋은 화면 예(주된 방향 먼저 표시), 근거 기록이 들어가고 loaded에 경로와 해시가 남는다", () => {

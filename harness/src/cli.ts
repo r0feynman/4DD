@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // 4dd 명령의 입구. 첫 구현 조각 명세의 「4dd 명령」을 단계마다 하나씩 채운다.
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { adapterFor, type Agent } from "./adapters.ts";
 import { loadConfig } from "./config.ts";
@@ -15,6 +15,7 @@ import { sprintProgress } from "./sprintreview.ts";
 import { runLoop } from "./run.ts";
 import { setupCodexHooks } from "./setup.ts";
 import { runCritique, runSessionNode } from "./turn.ts";
+import { buildBlind, decodeBlind, parsePairs, type BlindKey } from "./blind.ts";
 import { checkCommit, checkDiff } from "./guard.ts";
 import { runHook, type Tool } from "./hooks.ts";
 import { initProject } from "./init.ts";
@@ -42,6 +43,7 @@ const USAGE = `사용법: 4dd <명령>
 
   run [--agent claude|codex] [--max-tasks N] [--root 폴더]   지휘 루프. 끝나거나 사람이 필요할 때까지 돈다 (0 끝 · 3 사람 대기 · 1 오류)
   human <approve|hint|reclassify|hold> [글|원인] [--minutes N] [--by po|dev] [--to <노드>] [--root 폴더]   사람 개입을 남기고 다시 시작할 수 있게 한다. approve --to는 같은 노드를 다시 하지 않고 그 노드부터 이어 감
+  blind --old <프로젝트> --new <프로젝트> --feature <기능> --pairs <짝.json> --out <폴더>   가린 전후 비교 페이지(화면마다 A·B, 좌우 섞음)와 열쇠 파일. --decode <열쇠.json> "<답>"으로 새 하네스 쪽 비율 (개발자, 조각 6)
   critique --feature <기능> [--node N03F|N00F|N03W] [--agent claude|codex] [--figma]   디자인 노드의 리뷰 세션만 지금 파일에 돌려 등급(P0~P3)과 점수를 .4dd/gates/에 남김. 원장과 흐름은 그대로 (개발자, 조각 6)
   product "<PO의 말>" [--by po|dev|script] [--channel chat|terminal]   N00: PO가 말한 만들 서비스를 받는다. 스토리보다 먼저 제품 목표와 완성 조건을 쓰고 PO 승인을 받는다. 완성 조건을 바꿀 때도 같은 명령 (PO 창구, 조각 4)
     [--chat-photos <n>] [--photos <파일|폴더>] [--replace-photos]      PO가 함께 준 사진(좋은 화면 예)을 design/references/에 넣음: 이 채팅 세션에 붙인 사진 끝 n장, 또는 공유 폴더의 이미지. 5장까지, 다시 고르면 --replace-photos (조각 6)
@@ -733,6 +735,45 @@ function main(argv: string[]): number {
     }
     if (cmd === "check") return check(rest[0], rest.slice(1));
     if (cmd === "gate") return gate(rest);
+    if (cmd === "blind") {
+      // 조각 6: 가린 전후 비교 페이지. 열쇠 파일(어느 쪽이 새것인가)은 페이지와 따로 둔다
+      const { pos, opt } = parseArgs(rest);
+      const decode = str(opt.decode);
+      if (decode) {
+        const key = JSON.parse(readFileSync(resolve(decode), "utf8")) as BlindKey;
+        const r = decodeBlind(key, pos.join(" "));
+        const pct = r.newShare === null ? "-" : `${Math.round(r.newShare * 100)}%`;
+        out([`비교 ${key.id}: 새 하네스 쪽을 고른 화면 ${r.picks.filter((p) => p.picked === "new").length}/${r.picks.filter((p) => p.picked).length} (${pct}) · 전체: ${r.overall === "ready" ? "완성 선언해도 됨" : r.overall === "not_yet" ? "아직" : "답 없음"}`, ...r.picks.map((p) => `- ${p.n} ${p.title}: ${p.picked === "new" ? "새 하네스" : p.picked === "old" ? "지금 하네스" : "고르지 않음"}`), ...(r.comment ? [`한마디: ${r.comment}`] : [])].join("\n"));
+        return 0;
+      }
+      const oldRoot = str(opt.old);
+      const newRoot = str(opt.new);
+      const pairsFile = str(opt.pairs);
+      const id = str(opt.id) ?? "CMP1";
+      const outDir = str(opt.out);
+      const feature = str(opt.feature);
+      if (!oldRoot || !newRoot || !pairsFile || !outDir || !(feature || (str(opt["feature-old"]) && str(opt["feature-new"])))) {
+        err('사용법: 4dd blind --old <지금 하네스 프로젝트> --new <새 하네스 프로젝트> --feature <기능> --pairs <짝.json> --out <폴더> [--id CMP1] [--story "<스토리 이름>"]\n       4dd blind --decode <열쇠.json> "<오너의 답>"');
+        return 1;
+      }
+      const harnessOf = (root: string) => readEvents(resolve(root)).events.filter((e) => e.type === "node_end" && e.node === "N03F").at(-1)?.harness ?? "-";
+      const side = (root: string, f: string) => ({ root: resolve(root), feature: f, harness: harnessOf(root) });
+      const built = buildBlind({
+        id,
+        old: side(oldRoot, str(opt["feature-old"]) ?? feature!),
+        new: side(newRoot, str(opt["feature-new"]) ?? feature!),
+        pairs: parsePairs(readFileSync(resolve(pairsFile), "utf8")),
+        ...(str(opt.seed) ? { seed: str(opt.seed) } : {}),
+        ...(str(opt.story) ? { story: str(opt.story) } : {}),
+      });
+      mkdirSync(resolve(outDir), { recursive: true });
+      const page = join(resolve(outDir), `${id}.html`);
+      const keyFile = join(resolve(outDir), `${id}.key.json`);
+      writeFileSync(page, built.html, "utf8");
+      writeFileSync(keyFile, JSON.stringify(built.key, null, 2) + "\n", "utf8");
+      out(`가린 비교 페이지: ${page}\n열쇠 (게시하지 않음): ${keyFile}\n화면 ${built.key.pairs.length}개 · 지금 하네스 ${built.key.old.harness} · 새 하네스 ${built.key.new.harness}`);
+      return 0;
+    }
     if (cmd === "critique") {
       // 조각 6: 디자인 노드의 리뷰만 지금 파일에 돌린다 (전후 프레임을 같은 루브릭으로 잼). 원장과 흐름은 그대로
       const { opt } = parseArgs(rest);

@@ -91,7 +91,7 @@
 | 1 | 레퍼런스 자리와 맥락 | 끝 (`design/principles.md`, 제품 목표의 `## 브랜드 방향`과 관문 `product_sections`, `design/references/`, 맥락 항목 `design_principles`·`brand`·`design_refs`·`rationale`, PNG를 긴 변 720으로 줄여 `.4dd/shots/refs/`에, Codex `--image`, 원장 `loaded`의 `file`, 버전 0.16.0) |
 | 2 | 오너 입력 길 (PO 창구가 말·링크·사진을 받음) | 코드 끝, 실제 확인 기다림 (`4dd product --chat-photos <n>`이 PO 창구 세션의 대화 기록에서 사람이 붙인 사진을 꺼내 `design/references/`에, 공유 폴더 `--photos`, `--replace-photos`, 공개 원격이면 거부, 원장 `human`의 `photos`, 버전 0.17.0) |
 | 3 | 디자인 노드와 리뷰의 등급·점수, 관문 셋 | 끝 (N00F 근거 기록·Material 3 토큰·부품 여덟·견본 `design/sample.png`, 관문 `design_contrast`·`design_scale`·`rationale_complete`, `design/critique-rubric.md`, 디자인 리뷰 출력 `severity`·`heuristics`·`generic`과 P0·P1이면 실패, 원장 `review_scores`, 보고서 「디자인 리뷰 점수」, N04 `alt: N00F`(「디자인 시스템부터」), `4dd critique`, 버전 0.18.0) |
-| 4 | 검토 페이지의 레퍼런스 칸, 가린 전후 비교 페이지 | 전 |
+| 4 | 검토 페이지의 레퍼런스 칸, 가린 전후 비교 페이지 | 끝 (N00 페이지의 브랜드 방향 카드와 좋은 화면 예·사진도 승인 해시에, N04 페이지의 화면 리뷰 등급·점수·프레임마다 등급 칩·견본·근거 기록·「디자인 시스템부터 다시」 안내, `4dd blind`(가린 A·B 페이지와 열쇠, `--decode`), 버전 0.19.0) |
 | 5 | 실제 실행 Claude: 「로그인 화면」 전후와 오너 평가 | 전 |
 
 #### 하네스 버전 올리는 법 (조각 5)
@@ -149,7 +149,8 @@ src/sample.ts               사람 표본: 표본 자리(N12, N29)의 뽑기와 
 src/profile.ts              프로필: 기능의 프로필, 프로필로 건너뛰는 노드, 보고서 칸 (조각 5)
 src/spike.ts                스파이크: 임시 폴더에서 N21~N25만 돌리고 결과 보고 (조각 5)
 src/intake.ts               이슈 입력 통로: 라벨 이슈를 gh로 읽어 스토리·의견, 답글과 닫기 (4dd intake, 조각 5)
-src/designref.ts            디자인 레퍼런스: 브랜드 방향 칸 읽기, 좋은 화면 예 목록, 세션에 넘길 이미지 줄이기 (조각 6)
+src/designref.ts            디자인 레퍼런스: 브랜드 방향 칸 읽기, 좋은 화면 예 목록, 세션에 넘길 이미지 줄이기, 채팅 사진 꺼내기 (조각 6)
+src/blind.ts                가린 전후 비교 페이지와 열쇠, 오너의 답 풀기 (4dd blind, 조각 6)
 design/principles.md        디자인 원칙과 Material 3 규칙 (하네스 공통, 디자인 노드와 리뷰가 받음, 조각 6)
 design/critique-rubric.md   디자인 리뷰 루브릭: 등급 P0~P3, 닐슨 휴리스틱 0~4점, 4DD의 P1 목록 (Impeccable 옮김, 조각 6)
 nodes/nodes.yaml            노드 정의의 원본 (Stage 2)

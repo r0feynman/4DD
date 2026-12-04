@@ -14,6 +14,8 @@ import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadConfig } from "./config.ts";
 import { imageExt, MAX_REFS, REFS_DIR, refFiles, type IncomingImage } from "./designref.ts";
+import { approvedScreenFeatures } from "./design.ts";
+export { approvedScreenFeatures };
 import { HUMAN_DIR } from "./context.ts";
 import { git } from "./git.ts";
 import { addLearningCandidate } from "./human.ts";
@@ -216,21 +218,6 @@ export function recordOpinion(root: string, reviewId: string, quote: string, who
 
 // ---------------------------------------------------------------- 4dd product (N00, 조각 4)
 
-/**
- * N04를 통과한(패킷 0-1이 있는) 화면 기능 (조각 6). 하나라도 있으면 디자인 시스템을 다시 그리지 않는다:
- * 승인된 프레임과 구현을 모두 다시 해야 하기 때문이다 (명세 「나쁠 때 되돌리는 길」)
- */
-export function approvedScreenFeatures(root: string, events: LedgerEvent[]): string[] {
-  let projectType: WorkType = "backend";
-  try {
-    projectType = loadConfig(root).work_type;
-  } catch {
-    return [];
-  }
-  const approved = [...new Set(events.flatMap((e) => (e.type === "packet" && e.boundary === "0-1" ? [...(e.features ?? []), ...(e.feature ? [e.feature] : [])] : [])))];
-  return approved.filter((f) => featureWorkType(root, f, projectType) !== "backend");
-}
-
 /** PO가 제품 목표의 말과 함께 준 좋은 화면 예 (조각 6 2단계) */
 export interface ProductPhotos {
   images: IncomingImage[];
@@ -425,7 +412,8 @@ export function buildReview(root: string, env: NodeJS.ProcessEnv = process.env):
     : done
       ? [PRODUCT_FILE, retroFile(w.sprint!)]
       : null;
-  const files = hashFiles(root, review ?? (w.feature === null ? [PRODUCT_FILE] : features.flatMap((f) => reviewFilesFor(root, f, node.review ?? []))));
+  // 조각 6: 제품 목표의 검토는 좋은 화면 예 이미지도 함께 보여 주고 고정한다 (PO가 승인한 사진만 디자인 노드가 받음)
+  const files = hashFiles(root, review ?? (w.feature === null ? [PRODUCT_FILE, ...refFiles(root)] : features.flatMap((f) => reviewFilesFor(root, f, node.review ?? []))));
   const hash = combinedHash(files);
   const html = renderReviewPage({ root, node, feature: w.feature, features, sprint: w.sprint, id, hash, files, events });
   mkdirSync(join(root, REVIEW_DIR), { recursive: true });

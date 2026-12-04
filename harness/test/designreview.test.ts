@@ -2,7 +2,10 @@
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { PNG } from "pngjs";
 import { beforeAll, describe, expect, it } from "vitest";
+import { buildBlind, decodeBlind, parsePairs } from "../src/blind.ts";
+import { renderReviewPage } from "../src/review.ts";
 import type { Adapter, TurnRequest } from "../src/adapters.ts";
 import { loadConfig } from "../src/config.ts";
 import { buildContext } from "../src/context.ts";
@@ -302,5 +305,82 @@ describe("보고서의 디자인 점수 추이와 「디자인 시스템부터�
     const packet = (feature: string) => ({ ...base("0.18.0"), type: "packet", id: `PK${++k}`, boundary: "0-1", feature, files: [{ path: "x", hash: "y" }], refs: ["R1"], review: "RV1" }) as LedgerEvent;
     expect(approvedScreenFeatures(root, [packet("login")])).toEqual([]); // 백엔드 기능
     expect(approvedScreenFeatures(root, [packet("login"), packet("login-screen")])).toEqual(["login-screen"]);
+  });
+});
+
+describe("검토 페이지와 가린 비교 (조각 6 4단계)", () => {
+  const tinyPng = (rgb: [number, number, number]) => {
+    const p = new PNG({ width: 4, height: 8 });
+    for (let i = 0; i < 32; i++) p.data.set([...rgb, 255], i * 4);
+    return PNG.sync.write(p);
+  };
+  const base = { ts: "2026-12-04T00:00:00.000Z", schema_version: 1 as const, harness: "0.19.0" };
+  const ran = (id: string, node: string, scores: { p0: number; p1: number; p2: number; p3: number; heuristics?: number; applicable?: number; generic?: boolean }): LedgerEvent[] => [
+    { ...base, type: "node_start", id, node, task: null, feature: "login-screen", session: null } as LedgerEvent,
+    { ...base, type: "node_end", id, node, task: null, feature: "login-screen", result: "pass", loaded: [], minutes: 0, review_scores: scores } as LedgerEvent,
+  ];
+
+  it("N04 페이지: 브랜드 방향(접어서), 화면 리뷰의 등급·점수, 프레임마다 등급 칩, 견본과 근거 기록, 「디자인 시스템부터」 안내", () => {
+    root = join(mkdtempSync(join(tmpdir(), "4dd-n04page-")), "proj");
+    initProject(root, { from: fixtureDir("login-app"), install: false });
+    put("specs/product.md", `# 제품 목표\n\n## 목표\n로그인한다.\n\n## 완성 조건\n- P1 [요구사항] 로그인한다\n\n## 이미 있는 요구사항\n- P1: R1\n\n## 브랜드 방향\n- 느낌: 차분한, 믿음직한\n- 주 색: 초록 계열\n- 글꼴 성격: 「알아서」\n- 피할 것: 없음\n\n## 범위 밖\n- 없음\n\n## 물을 것\n- 없음\n`);
+    put("specs/login-screen/story.md", "# 스토리: login-screen (HU1)\n\n작업 유형: mobile\n\n로그인 화면\n");
+    put("specs/login-screen/spec.md", "# 요구사항 스펙: 로그인 화면 (N02)\n\n## 목적\n로그인.\n\n## 요구사항\n- R10 로그인하면 환영 화면이 나온다. (P1)\n\n## 범위 밖\n- 없음\n\n## 제약\n- 없음\n\n## 물을 것\n- 없음\n");
+    put("specs/login-screen/login-screen.feature", "# language: ko\n기능: 로그인 화면\n\n  # figma: 1:2\n  @S15 @R10\n  시나리오: 로그인\n    만일 로그인하면\n    그러면 환영 화면이 보인다\n");
+    put("specs/login-screen/states.md", "## S15\n- 성공: 환영\n- 실패: 해당 없음: x\n- 빈 상태: 해당 없음: x\n- 로딩: 비활성\n- 오류: 띠\n");
+    put("design/frames/S15.png", tinyPng([20, 120, 90]));
+    put("design/sample.png", tinyPng([200, 230, 210]));
+    put("design/tokens.json", JSON.stringify(GOOD));
+    put("design/rationale.md", RATIONALE);
+    put("design/code-connect.json", "[]");
+    put(".4dd/gates/NR901.summary.md", "N00F 리뷰 세션 통과\n- [P3] design/tokens.json 이름 취향\n");
+    put(".4dd/gates/NR902.summary.md", "N03F 리뷰 세션 통과\n리뷰 세션의 참고 지적:\n- [P2] design/frames/S15.png 환영 문구가 작습니다\n- [P3] design 전체 간격 리듬\n등급과 점수: …\n");
+    const events = [...ran("NR901", "N00F", { p0: 0, p1: 0, p2: 0, p3: 1, generic: false }), ...ran("NR902", "N03F", { p0: 0, p1: 0, p2: 1, p3: 1, heuristics: 22, applicable: 8, generic: false })];
+    const page = (ev: LedgerEvent[]) => renderReviewPage({ root, node: nodes.nodes.N04, feature: "login-screen", id: "RV1", hash: "abcdef0123456789", files: [], events: ev });
+    const html = page(events);
+    expect(html).toMatch(/<details class="brand"><summary><span class="k">브랜드 방향 \(제품 목표에서 승인\)<\/span> <span class="feel">차분한<\/span>/);
+    expect(html).toContain('<section class="dreview"><h2>화면 리뷰 (리뷰 세션)</h2>');
+    expect(html).toContain('사용성 점수 <b>22</b>/32');
+    expect(html).toContain('<span class="score good">이 제품만의 디자인</span>');
+    // 프레임마다의 지적은 그 시나리오 카드에, 어느 프레임도 아닌 지적은 위에
+    expect(html).toMatch(/data-card="S15"[\s\S]*<span class="sev sev-p2" title="작은 문제">P2<\/span> 환영 문구가 작습니다/);
+    expect(html).toMatch(/class="dreview"[\s\S]*P3<\/span> 전체 간격 리듬/);
+    // 디자인 시스템: 견본, 근거 기록, 리뷰 등급
+    expect(html).toContain('<figure class="frame sample"><img src="data:image/png;base64,');
+    expect(html).toContain("<b>흔한 기본값 점검</b><span>강조색: 처음 떠올린 파랑(#2563EB)은 흔한 기본값 → 브랜드 방향의 초록 계열로</span>");
+    expect(html).toContain("이 프로젝트의 모든 화면이 이 색·간격·글꼴과 부품만 씁니다");
+    expect(html).toContain("「디자인 시스템부터 다시」");
+    // 이미 N04를 통과한 화면 기능이 있으면 그 안내가 없다
+    const approved = { ...base, type: "packet", id: "PK9", boundary: "0-1", feature: "login-screen", files: [{ path: "x", hash: "y" }], refs: ["R10"], review: "RV0" } as LedgerEvent;
+    expect(page([...events, approved])).not.toContain("「디자인 시스템부터 다시」");
+  });
+
+  it("가린 비교: 화면마다 A·B로 가리고 좌우를 섞으며, 열쇠로 답을 풀어 새 하네스 쪽 비율을 낸다", () => {
+    const side = (name: string, rgb: [number, number, number]) => {
+      const r = join(mkdtempSync(join(tmpdir(), `4dd-blind-${name}-`)), "proj");
+      for (const s of ["S15", "S16", "S17"]) {
+        mkdirSync(join(r, "design/frames"), { recursive: true });
+        writeFileSync(join(r, "design/frames", `${s}.png`), tinyPng(rgb));
+      }
+      return { root: r, feature: "login-screen", harness: name === "old" ? "0.15.0" : "0.19.0" };
+    };
+    expect(() => parsePairs('[{"title": "x", "old": "15"}]')).toThrow(/꼴이어야/);
+    const pairs = parsePairs(JSON.stringify([{ title: "처음 화면", old: "S15", new: "S16" }, { title: "비밀번호 틀림", old: "S16", new: "S17" }, { title: "환영", old: "S17", new: "S15" }]));
+    const b = buildBlind({ id: "CMP1", old: side("old", [0, 0, 255]), new: side("new", [0, 128, 0]), pairs, seed: "fixed", story: "로그인 화면" });
+    expect(b.html).toContain("같은 스토리 「로그인 화면」의 화면을 두 방식으로 그렸습니다");
+    expect(b.html.match(/<article class="pair"/g)).toHaveLength(3);
+    // 어느 쪽이 새것인지는 페이지에 없다
+    expect(b.html).not.toMatch(/0\.15\.0|0\.19\.0|새 하네스|지금 하네스|"old"|"new"/);
+    expect(b.key.pairs.map((p) => p.a)).toEqual(buildBlind({ id: "CMP1", old: side("old", [0, 0, 255]), new: side("new", [0, 128, 0]), pairs, seed: "fixed" }).key.pairs.map((p) => p.a));
+    // 답: 모두 새 하네스 쪽을 고른 답을 열쇠로 만들어 푼다
+    const allNew = b.key.pairs.map((p) => `${p.n}${p.a === "new" ? "A" : "B"}`).join(" ");
+    const r = decodeBlind(b.key, `비교 CMP1 · ${allNew} · 전체: 완성 선언해도 됨 · 한마디: 새 쪽이 차분해요`);
+    expect(r.newShare).toBe(1);
+    expect(r.overall).toBe("ready");
+    expect(r.comment).toBe("새 쪽이 차분해요");
+    const chat = decodeBlind(b.key, `${b.key.pairs[0].n}${b.key.pairs[0].a === "old" ? "A" : "B"}, 전체 아직`);
+    expect(chat.picks.map((p) => p.picked)).toEqual(["old", null, null]);
+    expect(chat.newShare).toBe(0);
+    expect(chat.overall).toBe("not_yet");
   });
 });

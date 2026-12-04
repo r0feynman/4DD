@@ -6,7 +6,11 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { marked } from "marked";
-import { FRAMES_DIR, parseStates } from "./design.ts";
+import { PNG } from "pngjs";
+import { FRAMES_DIR, parseStates, RATIONALE_FILE, SAMPLE_FILE } from "./design.ts";
+import { downscale, imageExt, type Brand } from "./designref.ts";
+import { approvedScreenFeatures } from "./design.ts";
+import type { ReviewScores, Severity } from "./turn.ts";
 import { GATE_DIR, SPEC_CONFLICT } from "./gate.ts";
 import { DIR, type LedgerEvent } from "./ledger.ts";
 import type { NodeDef } from "./nodes.ts";
@@ -111,6 +115,8 @@ interface ScreenView {
   frame?: string;
   states?: { name: string; value: string }[];
   noScreen?: string;
+  /** 이 프레임에 리뷰가 남긴 지적 (조각 6: 등급 칩) */
+  notes?: ReviewNote[];
 }
 
 function screenBlock(v: ScreenView | undefined): string {
@@ -120,7 +126,90 @@ function screenBlock(v: ScreenView | undefined): string {
   const st = v.states?.length
     ? `<div class="states">${v.states.map((x) => `<span class="st ${/^해당 없음/.test(x.value) ? "na" : ""}" title="${esc(x.value)}">${esc(x.name)}</span>`).join("")}</div>`
     : "";
-  return img + st;
+  return img + st + notesBlock(v.notes ?? []);
+}
+
+// ---------------------------------------------------------------- 조각 6: 디자인 레퍼런스와 리뷰 등급 (검토 페이지)
+
+/** 리뷰가 남긴 지적 한 줄 (관문 요약의 「- [P2] design/frames/S15.png …」) */
+export interface ReviewNote {
+  severity: Severity;
+  file: string;
+  why: string;
+}
+
+const SEV_WORD: Record<Severity, string> = { P0: "막힘", P1: "큰 문제", P2: "작은 문제", P3: "다듬기" };
+const sevChip = (s: Severity) => `<span class="sev sev-${s.toLowerCase()}" title="${SEV_WORD[s]}">${s}</span>`;
+
+function notesBlock(notes: ReviewNote[]): string {
+  if (!notes.length) return "";
+  return `<ul class="notes">${notes.map((n) => `<li>${sevChip(n.severity)} ${esc(n.why)}</li>`).join("")}</ul>`;
+}
+
+/**
+ * 디자인 노드(N00F, N03F)의 마지막 리뷰: 원장의 등급과 점수, 관문 요약의 지적. 통과한 차례가 있으면 그 차례를, 없으면 마지막 차례를 본다
+ */
+export function designReviewOf(root: string, events: LedgerEvent[], node: string, feature: string | null): { scores?: ReviewScores; notes: ReviewNote[]; result?: string } {
+  const ends = events.filter((e): e is Extract<LedgerEvent, { type: "node_end" }> => e.type === "node_end" && e.node === node && (feature === null || e.feature === feature));
+  const end = ends.filter((e) => e.result === "pass").at(-1) ?? ends.at(-1);
+  if (!end) return { notes: [] };
+  const file = join(root, GATE_DIR, `${end.id}.summary.md`);
+  const notes = existsSync(file)
+    ? readFileSync(file, "utf8")
+        .split("\n")
+        .map((l) => /^- \[(P[0-3])\] (\S+?)(?::\d+)? (.+)$/.exec(l.trim()))
+        .filter((m): m is RegExpExecArray => !!m)
+        .map((m) => ({ severity: m[1] as Severity, file: m[2], why: m[3] }))
+    : [];
+  return { ...(end.review_scores ? { scores: end.review_scores } : {}), notes, result: end.result };
+}
+
+/** 등급과 점수 칩 한 줄 */
+function scoreChips(s: ReviewScores): string {
+  const sev = (["P0", "P1", "P2", "P3"] as const).map((k) => `<span class="sevn">${sevChip(k)} ${s[k.toLowerCase() as "p0" | "p1" | "p2" | "p3"]}</span>`).join("");
+  const heur = s.applicable ? `<span class="score" title="닐슨 휴리스틱 ${s.applicable}개, 4점이 정말 뛰어남">사용성 점수 <b>${s.heuristics ?? 0}</b>/${s.applicable * 4}</span>` : "";
+  const gen = s.generic === undefined ? "" : `<span class="score ${s.generic ? "bad" : "good"}">${s.generic ? "다른 앱이 그대로 써도 될 디자인" : "이 제품만의 디자인"}</span>`;
+  return `<div class="scorebar">${sev}${heur}${gen}</div>`;
+}
+
+/** 페이지에 넣을 이미지. PNG는 긴 변 edge로 줄여 페이지를 가볍게, JPEG·WebP는 그대로 */
+export function imageUri(root: string, rel: string, edge = 1080): string | null {
+  const abs = join(root, rel);
+  if (!existsSync(abs)) return null;
+  const buf = readFileSync(abs);
+  const ext = imageExt(buf);
+  if (!ext) return null;
+  if (ext !== "png") return `data:image/${ext === "jpg" ? "jpeg" : "webp"};base64,${buf.toString("base64")}`;
+  try {
+    const png = PNG.sync.read(buf);
+    const out = Math.max(png.width, png.height) > edge ? PNG.sync.write(downscale(png, edge)) : buf;
+    return `data:image/png;base64,${out.toString("base64")}`;
+  } catch {
+    return `data:image/png;base64,${buf.toString("base64")}`;
+  }
+}
+
+/**
+ * 브랜드 방향 카드와 좋은 화면 예 (조각 6). N00 검토 페이지는 크게, N04는 접어서.
+ * 좋은 화면 예 이미지는 PO가 고른 남의 앱 화면이라 비공개 검토 페이지에만 넣는다 (공개 저장소·공유 페이지에는 두지 않음)
+ */
+function brandBlock(root: string, brand: Brand | null, compact: boolean): string {
+  if (!brand) return "";
+  if (brand.none) return `<section class="brand"><span class="k">브랜드 방향</span><p class="muted">화면이 없는 서비스라 브랜드 방향이 없습니다.</p></section>`;
+  const feel = brand.feel.map((f) => `<span class="feel">${esc(f)}</span>`).join("");
+  const row = (k: string, v: string | null) => (v ? `<div class="brow"><b>${esc(k)}</b><span>${esc(v)}</span></div>` : "");
+  const refs = brand.refs
+    .map((r, i) => {
+      const img = r.link ? null : imageUri(root, r.target, 900);
+      const media = img ? `<img src="${img}" alt="좋은 화면 예 ${i + 1}">` : r.link ? `<a href="${esc(r.target)}">${esc(r.target)}</a>` : `<p class="warn">파일이 없습니다: ${esc(r.target)}</p>`;
+      return `<figure class="ref${r.main ? " main" : ""}" data-card="REF${i + 1}">${r.main ? '<span class="mainbadge">주된 방향</span>' : `<span class="refno">예 ${i + 1}</span>`}${media}<figcaption><b>따라 할 점</b> ${esc(r.note)}</figcaption></figure>`;
+    })
+    .join("");
+  const body = `<div class="feels">${feel}</div>${row("주 색", brand.color)}${row("글꼴 성격", brand.font)}${row("피할 것", brand.avoid)}
+${refs ? `<div class="refs">${refs}</div><p class="muted">사진은 앱을 그대로 베끼지 않고 배치와 느낌(따라 할 점)만 참고합니다. 로고, 문구, 색 조합은 옮기지 않습니다.</p>` : '<p class="muted">좋은 화면 예가 없습니다. 디자인 원칙과 브랜드 방향으로만 그립니다.</p>'}`;
+  return compact
+    ? `<details class="brand"><summary><span class="k">브랜드 방향 (제품 목표에서 승인)</span> ${feel}</summary>${body}</details>`
+    : `<section class="brand"><h2>브랜드 방향</h2><p class="muted">디자인이 따라 그릴 이 제품의 느낌입니다. 승인하면 디자인 시스템과 화면이 이것을 따릅니다. 바꿀 점이 있으면 그대로 적어 주세요.</p>${body}</section>`;
 }
 
 function scenarioCard(s: ScenarioView, screen?: ScreenView): string {
@@ -132,7 +221,7 @@ function scenarioCard(s: ScenarioView, screen?: ScreenView): string {
 }
 
 /** 이 기능에서 디자인 시스템을 처음 만들었으면 보여 줄 칸 (조각 3: 오너는 첫 N04에서 화면과 함께 봄) */
-function designSystemBlock(root: string): string {
+function designSystemBlock(root: string, events: LedgerEvent[] = []): string {
   const tokens = (() => {
     try {
       return JSON.parse(readText(root, "design/tokens.json") ?? "null") as Record<string, Record<string, unknown>> | null;
@@ -150,8 +239,18 @@ function designSystemBlock(root: string): string {
   } catch {
     comps = "";
   }
-  return `<section class="ds"><h2>디자인 시스템 (처음 한 번)</h2><p class="muted">이 프로젝트의 모든 화면이 이 색·간격·글꼴과 부품 넷만 씁니다. 리뷰 세션이 Figma와 같은지 확인했습니다.</p>
-<div class="swatches">${colors}</div><h3>간격</h3><div class="chips">${kv("space")}</div><h3>글꼴</h3><div class="chips">${kv("font")}</div><h3>모서리</h3><div class="chips">${kv("radius")}</div><h3>부품 (Code Connect)</h3><div class="chips">${comps}</div></section>`;
+  // 조각 6: 견본 프레임, 디자인 근거 기록(주된 방향과 흔한 기본값 점검), 디자인 시스템 리뷰의 등급
+  const sample = imageUri(root, SAMPLE_FILE, 1080);
+  const rsec = sections(readText(root, RATIONALE_FILE) ?? "");
+  const why = (["주된 방향", "흔한 기본값 점검", "하지 않을 것"] as const)
+    .filter((k) => listItems(rsec.get(k)).length)
+    .map((k) => `<div class="brow"><b>${k}</b><span>${listItems(rsec.get(k)).map(esc).join(" · ")}</span></div>`)
+    .join("");
+  const review = designReviewOf(root, events, "N00F", null);
+  return `<section class="ds"><h2>디자인 시스템 (처음 한 번)</h2><p class="muted">이 프로젝트의 모든 화면이 이 색·간격·글꼴과 부품만 씁니다. 리뷰 세션이 Figma와 같은지, 브랜드 방향대로 이 제품만을 위해 만들었는지 확인했습니다.</p>
+${review.scores ? scoreChips(review.scores) : ""}${why ? `<div class="why"><span class="k">디자인 근거 기록</span>${why}</div>` : ""}
+${sample ? `<figure class="frame sample"><img src="${sample}" alt="디자인 시스템 견본"><figcaption>견본 화면: 부품을 모아 그린 예시입니다 (시나리오 화면이 아님)</figcaption></figure>` : ""}
+<div class="swatches">${colors}</div><h3>간격</h3><div class="chips">${kv("space")}</div><h3>글꼴</h3><div class="chips">${kv("font")}</div><h3>모서리</h3><div class="chips">${kv("radius")}</div><h3>부품 (Code Connect)</h3><div class="chips">${comps}</div>${notesBlock(review.notes)}</section>`;
 }
 
 /**
@@ -178,15 +277,22 @@ function n04Body(root: string, feature: string, events: LedgerEvent[] = []): str
   const story = (readText(root, featurePath(feature, "story.md")) ?? "").replace(/^#.*\n+/, "").replace(/^작업 유형:.*\n+/m, "").replace(/^프로필:.*\n+/m, "").trim();
   const lite = featureProfile(events, feature) === "lite";
   const statesMap = parseStates(readText(root, featurePath(feature, "states.md")) ?? "");
+  // 조각 6: 완성 화면 리뷰(N03F)의 등급과 점수. 지적은 프레임(시나리오 ID)마다 카드에 붙이고, 어느 프레임도 아닌 지적은 위에 모은다
+  const frameReview = designReviewOf(root, events, "N03F", feature);
+  const ofScenario = (id: string) => frameReview.notes.filter((n) => new RegExp(`\\b${id}\\b`).test(n.file));
   const screens = (id: string): ScreenView | undefined => {
     const st = statesMap.get(id);
     const png = join(root, FRAMES_DIR, `${id}.png`);
     const frame = existsSync(png) ? `data:image/png;base64,${readFileSync(png).toString("base64")}` : undefined;
     if (!st && !frame) return undefined;
     if (st?.noScreen !== undefined) return { noScreen: st.noScreen };
-    return { ...(frame ? { frame } : {}), states: st ? [...st.states].map(([name, value]) => ({ name, value })) : [] };
+    return { ...(frame ? { frame } : {}), states: st ? [...st.states].map(([name, value]) => ({ name, value })) : [], notes: ofScenario(id) };
   };
   const firstDesign = events.some((e) => e.type === "node_end" && e.node === "N00F" && e.result === "pass" && e.feature === feature);
+  // 조각 6: 화면 기능이면 브랜드 방향(접어서)과 「디자인 시스템부터」 안내 (아직 N04를 통과한 화면 기능이 없을 때만)
+  const isScreen = statesMap.size > 0 || events.some((e) => e.type === "node_end" && (e.node === "N03W" || e.node === "N03F") && e.feature === feature);
+  const brandOf = isScreen ? (readProduct(root)?.brand ?? null) : null;
+  const redo = isScreen && firstDesign && !approvedScreenFeatures(root, events).length;
   const specText = readText(root, featurePath(feature, "spec.md")) ?? "";
   const sec = sections(specText);
   const reqs = parseSpec(specText, "spec.md").requirements;
@@ -215,13 +321,23 @@ ${questions.length ? `<section class="ask"><h2>답이 필요한 것 ${questions.
 <section><h2>목적</h2><p class="lead">${esc(sec.get("목적") ?? "")}</p></section>
 <section><h2>요구사항 ${reqs.length}개</h2>${product ? '<p class="muted">요구사항 옆의 보라색 칩은 이 요구사항이 채우는 제품의 완성 조건입니다.</p>' : ""}<div class="grid">${reqCards}</div></section>
 ${looseBlock}
+${frameReview.scores || brandOf ? designHead(root, brandOf, frameReview, all.map((x) => x.id)) : ""}
 <section><h2>시나리오 ${all.length}개</h2>
 ${background.length ? `<div class="bg"><span class="k">모든 시나리오의 시작</span><ol class="steps">${background.map((x) => `<li><b class="kw ${KW_CLASS[x.kw] ?? "and"}">${esc(x.kw)}</b> ${esc(x.text)}</li>`).join("")}</ol></div>` : ""}
 <div class="grid">${all.map((s) => scenarioCard(s, screens(s.id))).join("")}</div></section>
-${firstDesign ? designSystemBlock(root) : ""}
+${firstDesign ? designSystemBlock(root, events) : ""}
 <section class="two"><div><h2>하지 않는 것</h2><ul>${listItems(sec.get("범위 밖")).map((x) => `<li>${chips(x)}</li>`).join("") || "<li>없음</li>"}</ul></div>
 <div><h2>지켜야 할 것</h2><ul>${listItems(sec.get("제약")).map((x) => `<li>${chips(x)}</li>`).join("") || "<li>없음</li>"}</ul></div></section>
-<section class="how"><h2>답하는 법</h2><p>채팅에 <b>「승인」</b>이라고 적어 주세요. 고칠 점이나 물을 것의 답이 있으면 그대로 적어 주세요. 에이전트가 스펙과 시나리오를 고쳐 새 검토 페이지를 보여 드립니다.</p></section>`;
+<section class="how"><h2>답하는 법</h2><p>채팅에 <b>「승인」</b>이라고 적어 주세요. 고칠 점이나 물을 것의 답이 있으면 그대로 적어 주세요. 에이전트가 스펙과 시나리오를 고쳐 새 검토 페이지를 보여 드립니다.</p>${isScreen ? "<p>화면이 마음에 들지 않으면 어느 화면의 무엇인지 적어 주세요. 화면만 다시 그립니다.</p>" : ""}${redo ? "<p>색·글꼴·부품 같은 <b>디자인 시스템부터</b> 바꾸고 싶으면 「디자인 시스템부터 다시」와 바꿀 점을 적어 주세요. 아직 승인한 화면이 없어 지금만 고를 수 있습니다.</p>" : ""}</section>`;
+}
+
+/** N04의 디자인 머리: 브랜드 방향(접어서), 완성 화면 리뷰의 등급과 점수, 어느 프레임도 아닌 지적 (조각 6) */
+function designHead(root: string, brand: Brand | null, review: ReturnType<typeof designReviewOf>, ids: string[]): string {
+  const general = review.notes.filter((n) => !ids.some((id) => new RegExp(`\\b${id}\\b`).test(n.file)));
+  const scores = review.scores
+    ? `<section class="dreview"><h2>화면 리뷰 (리뷰 세션)</h2><p class="muted">P0·P1(막힘, 큰 문제)이 없어야 통과합니다. P2·P3는 참고로 남긴 작은 문제와 다듬기입니다. 화면마다의 지적은 시나리오 카드에 있습니다.</p>${scoreChips(review.scores)}${notesBlock(general)}</section>`
+    : "";
+  return `${brandBlock(root, brand, true)}${scores}`;
 }
 
 /** 제품 목표의 검토 페이지 (N00, 조각 4): 목표, 완성 조건 카드, 이미 있는 기능의 요구사항이 어느 조건에 이어졌는지 */
@@ -260,6 +376,7 @@ ${p.questions.length ? `<section class="ask"><h2>답이 필요한 것 ${p.questi
 <section class="goal"><span class="k">제품 목표</span><p>${esc(p.goal)}</p></section>
 <section class="stats"><div><b>${p.conditions.length}</b><span>완성 조건</span></div><div><b>${byReq}</b><span>요구사항으로 확인</span></div><div><b>${p.conditions.length - byReq}</b><span>PO가 확인</span></div><div><b>${linkedCount}</b><span>이미 채울 요구사항</span></div></section>
 <section><h2>완성 조건 ${p.conditions.length}개</h2><p class="muted">이 조건을 모두 채우면 하네스가 개발을 멈추고 서비스 완성 승인을 받습니다. 「요구사항으로 확인」은 이어진 요구사항이 모두 검증되면 채운 것이고, 「PO가 확인」은 스프린트 리뷰에서 직접 정합니다.</p><div class="grid">${condCards}</div></section>
+${brandBlock(root, p.brand, false)}
 ${features.length ? `<section><h2>이미 있는 기능</h2><p class="muted">이미 만든 기능의 요구사항이 어느 완성 조건을 채우는지입니다. ${idChip(NO_CONDITION)}는 어느 조건에도 들지 않는 요구사항입니다.</p><div class="grid">${existing}</div></section>` : ""}
 <section class="two"><div><h2>하지 않는 것</h2><ul>${p.outOfScope.map((x) => `<li>${chips(x)}</li>`).join("") || "<li>없음</li>"}</ul></div></section>
 <section class="how"><h2>답하는 법</h2><p>채팅에 <b>「승인」</b>이라고 적어 주세요. 조건을 더하거나 빼거나 고칠 점이 있으면 그대로 적어 주세요. 에이전트가 제품 목표를 고쳐 새 검토 페이지를 보여 드립니다. 승인하면 이 조건이 개발을 멈추는 기준이 됩니다.</p></section>`;
@@ -617,6 +734,15 @@ footer.stamp { margin-top:28px; color:var(--muted); font-size:12px; }
 .sample-ans { display:flex; flex-direction:column; gap:6px; border-top:1px dashed var(--line); padding-top:8px; } .sample-ans button { font:inherit; border-radius:10px; border:1.5px solid var(--human); background:var(--surface); color:var(--human); padding:8px 14px; min-height:44px; cursor:pointer; } .sample-ans button:disabled { opacity:.45; cursor:default; }
 .sample-ans textarea { font:inherit; width:100%; border:1px solid var(--line); border-radius:10px; padding:6px 8px; background:var(--bg); color:var(--fg); resize:vertical; } .sample-done { font-weight:700; color:var(--human); }
 details.code pre { max-height:320px; overflow:auto; font-size:12px; }
+.brand { background:var(--surface); border:1px solid var(--line); border-left:4px solid var(--P); border-radius:10px; padding:12px 16px; margin-top:16px; } .brand h2 { margin-top:0; } details.brand summary { cursor:pointer; display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
+.feels { display:flex; flex-wrap:wrap; gap:6px; margin:6px 0; } .feel { font-weight:700; color:var(--P); border:1.5px solid var(--P); border-radius:999px; padding:2px 12px; }
+.brow { display:grid; grid-template-columns: minmax(0, 6.5em) minmax(0, 1fr); gap:8px; font-size:14px; margin:3px 0; } .brow b { color:var(--muted); font-size:13px; }
+.refs { display:grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr)); gap:10px; margin-top:10px; } .ref { margin:0; position:relative; display:flex; flex-direction:column; gap:4px; } .ref img { width:100%; border:1px solid var(--line); border-radius:10px; display:block; } .ref.main img { border:3px solid var(--P); } .ref figcaption { font-size:12.5px; } .ref figcaption b { color:var(--P); }
+.mainbadge, .refno { align-self:flex-start; font-size:12px; font-weight:700; border-radius:999px; padding:1px 9px; } .mainbadge { background:var(--P); color:var(--surface); } .refno { color:var(--muted); border:1px solid var(--line); }
+.sev { display:inline-block; font: 700 11.5px/1.4 ui-monospace, Menlo, monospace; border-radius:4px; padding:0 6px; white-space:nowrap; } .sev-p0 { background:var(--warn); color:var(--surface); } .sev-p1 { color:var(--warn); border:1px solid var(--warn); } .sev-p2 { color:var(--human); background:var(--human-bg); } .sev-p3 { color:var(--muted); border:1px solid var(--line); }
+.scorebar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:8px 0; } .sevn { font-size:13px; } .score { font-size:13px; border:1px solid var(--line); border-radius:999px; padding:2px 10px; } .score b { font-size:16px; } .score.good { color:var(--ok); border-color:var(--ok); } .score.bad { color:var(--warn); border-color:var(--warn); }
+.notes { margin:4px 0 0; padding-left:0; list-style:none; display:flex; flex-direction:column; gap:4px; font-size:13px; } .dreview { background:var(--surface); border:1px solid var(--line); border-radius:10px; padding:2px 16px 12px; margin-top:16px; }
+.why { background:var(--bg); border-radius:8px; padding:8px 10px; margin:8px 0; } .frame.sample { max-width:280px; }
 @media (max-width: 560px) { .lane { flex-direction:column; } .lane .card { flex-basis:auto; } .arrow { transform: rotate(90deg); } }
 `;
 
@@ -742,7 +868,7 @@ export function renderReviewPage(input: ReviewPageInput): string {
         : n04Body(root, feature!, events);
   // 원문 칸에는 글 파일만 (프레임 이미지는 시나리오 카드에 그림으로 들어감. 스프린트 리뷰의 시연·판정 JSON은 카드로 보임)
   const sources = files
-    .filter((f) => !f.path.endsWith(".png") && !f.path.endsWith(".json"))
+    .filter((f) => !/\.(png|jpe?g|webp|json)$/.test(f.path))
     .map((f) => `<details class="src"><summary>원문 · <code>${esc(f.path)}</code></summary><pre>${esc(readText(root, f.path) ?? "(없음)")}</pre></details>`)
     .join("");
   return `<!doctype html>
