@@ -1,10 +1,10 @@
 // 조각 6 레퍼런스 분석 카드 (2026-12-04 오너 결정): 레퍼런스 화면 이미지에서 잴 수 있는 값을 코드로 잰다.
 // 색 코드와 면적 비율, 바탕색, 주 색(면인지 강조점인지), 채도 있는 색 수, 좌우 여백, 내용 띠 수.
 // 세션은 이 값을 `4dd measure --image <파일>`로 보고 말로 적는 부분만 쓴다. 관문이 다시 재어 분석 카드의 `measured`에 써 넣는다.
-// PNG만 잽니다 (하네스에 JPEG 해독 의존성이 없음). 화면 폭을 360dp로 맞춘 값입니다.
+// PNG와 JPEG를 잽니다 (JPEG는 jpeg-js 0.4.4, 2026-12-04 오너 승인 「JPEG만 허용」). WebP는 재지 않습니다. 화면 폭을 360dp로 맞춘 값입니다.
 
-import { readFileSync } from "node:fs";
-import { PNG } from "pngjs";
+import { readFileSync, statSync } from "node:fs";
+import { decodeImage, imageExt, MAX_IMAGE_BYTES, type Pixels } from "./designref.ts";
 
 export const MEASURE_WIDTH_DP = 360;
 /** 비슷한 색으로 묶는 색차 (CIE76) */
@@ -65,9 +65,19 @@ interface Cluster {
 
 /** PNG 바이트에서 잰 값. PNG가 아니면 오류 */
 export function measurePng(data: Buffer): Measured {
-  const png = PNG.sync.read(data);
-  const { width, height } = png;
-  const px = png.data;
+  if (imageExt(data) !== "png") throw new Error("PNG가 아닙니다");
+  return measurePixels(decodeImage(data));
+}
+
+/** PNG나 JPEG 바이트에서 잰 값 (형식은 바이트로 가림). 열지 못하면 까닭을 담은 오류 */
+export function measureImage(data: Buffer): Measured {
+  return measurePixels(decodeImage(data));
+}
+
+/** 해독한 화소(RGBA)에서 잰 값 */
+export function measurePixels(img: Pixels): Measured {
+  const { width, height } = img;
+  const px = img.data;
   const step = Math.max(1, Math.floor(width / 240));
   const top = Math.floor(height * 0.05); // 상태 표시줄은 뺀다
   const bottom = Math.floor(height * 0.98);
@@ -183,10 +193,11 @@ export function measurePng(data: Buffer): Measured {
   };
 }
 
+/** 레퍼런스 이미지 파일 하나를 잰다 (PNG, JPEG). 이미지가 아니거나 WebP거나, 너무 크거나, 해독하지 못하면 까닭을 담은 오류 */
 export function measureFile(abs: string): Measured {
-  const data = readFileSync(abs);
-  if (data.subarray(0, 8).toString("hex") !== "89504e470d0a1a0a") throw new Error("PNG만 잽니다. 레퍼런스 이미지를 PNG로 받습니다 (앱 마켓 이미지는 주소 끝을 .png로)");
-  return measurePng(data);
+  const bytes = statSync(abs).size;
+  if (bytes > MAX_IMAGE_BYTES) throw new Error(`${(bytes / 1e6).toFixed(1)}MB로 커서 열지 않습니다 (${MAX_IMAGE_BYTES / 1e6}MB까지)`);
+  return measureImage(readFileSync(abs));
 }
 
 /** 색 하나가 잰 팔레트의 어느 색과 가장 가까운가 (색차와 색상 차이) */

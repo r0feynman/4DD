@@ -20,7 +20,7 @@ import { getNode, instructionPath, resolveWrites, type NodeDef, type NodeSet } f
 import { e2eFile, featureFiles, featureIds, featurePath, readSprint, readText, sections, SPRINT_FILE } from "./plan.ts";
 import { checkProject, featureNames, nextIds, parseSpec, parseTasks, scenariosForTask, type FeatureTrace } from "./trace.ts";
 import { PRODUCT_FILE, projectHasScreens, readProduct } from "./product.ts";
-import { BRAND_ID, BRAND_SECTION, matchPatterns, parseBrand, PRINCIPLES_FILE, PRINCIPLES_ID, RATIONALE_FILE, REFS_DIR, refFiles, RUBRIC_FILE, RUBRIC_ID, sessionImage } from "./designref.ts";
+import { BRAND_ID, BRAND_SECTION, matchPatterns, parseBrand, PRINCIPLES_FILE, PRINCIPLES_ID, RATIONALE_FILE, REFS_DIR, refFiles, RUBRIC_FILE, RUBRIC_ID, imageLoaded, passImages, sessionImage } from "./designref.ts";
 import { verifyBrief } from "./sprintreview.ts";
 import { feedbackBrief, KIND_WORD, readQuote, reopening, reopenIndex } from "./feedback.ts";
 import { loadState } from "./state.ts";
@@ -32,6 +32,8 @@ export interface Loaded {
   kind: "instruction" | "skill" | "learning" | "file";
   id: string;
   hash?: string;
+  /** 넣으려다 넣지 않은 이미지의 까닭 (조각 6: 이미지가 아님, 해독하지 못함, 너무 큼) */
+  skipped?: string;
 }
 
 export interface BuiltContext {
@@ -284,9 +286,14 @@ export function designReferenceWork(root: string, reads: Set<string>, loaded: Lo
     const lines: string[] = [];
     for (const file of files) {
       const img = sessionImage(root, file);
-      images.push(img.path);
-      loaded.push({ kind: "file", id: file, hash: img.hash });
+      loaded.push(imageLoaded(img));
       const ref = listed.find((r) => r.target === file);
+      // 열지 못한 이미지는 넘기지 않고 까닭을 적는다 (원장 loaded에도 남음)
+      if (img.skipped) {
+        lines.push(`- ${ref?.main ? "주된 방향: " : ""}${file}: 하네스가 넘기지 않음 (${img.skipped})${ref ? ` · 따라 할 점: ${ref.note}` : ""}`);
+        continue;
+      }
+      images.push(img.path);
       lines.push(`- ${ref?.main ? "주된 방향: " : ""}\`${img.path}\`${img.reduced ? ` (원본 ${file}을 줄인 사본)` : ` (${file})`}${ref ? ` · 따라 할 점: ${ref.note}` : " · 브랜드 방향에 아직 없음"}`);
     }
     for (const ref of listed.filter((r) => r.link)) {
@@ -330,8 +337,8 @@ export function designReferenceWork(root: string, reads: Set<string>, loaded: Lo
         pics = [];
       }
       const withImages = reads.has("design_refs");
-      const shown = withImages ? pics.map((x) => sessionImage(root, x)) : [];
-      for (const img of shown) images.push(img.path);
+      const shown = withImages ? passImages(root, pics, loaded) : [];
+      images.push(...shown);
       // PO가 고르며 남긴 말 (버튼 글이면 「승인 RV · 해시 · 시안 B」 뒤에 붙은 카드 의견, 채팅이면 그 말)
       const approve = readEvents(root).events.filter((e): e is Extract<LedgerEvent, { type: "human" }> => e.type === "human" && e.kind === "approve" && e.draft === ref).at(-1);
       const quote = approve ? readQuote(root, approve.id) : "";
@@ -343,7 +350,7 @@ export function designReferenceWork(root: string, reads: Set<string>, loaded: Lo
           "디자인 시스템과 화면은 이 시안의 주 색·계산 방식(seed, variant), 느낌, 부품 견본과 화면 구성 예시의 모양을 따릅니다. 레퍼런스의 빌린 점도 이 시안의 것입니다.",
           ...(words ? [`PO가 고르며 남긴 말 (먼저 반영): ${words}`] : []),
           `\`\`\`json\n${text.trim()}\n\`\`\``,
-          ...(shown.length ? [`부품 견본과 화면 예시 (Read 도구로 엶): ${shown.map((x) => `\`${x.path}\``).join(", ")}`] : []),
+          ...(shown.length ? [`부품 견본과 화면 예시 (Read 도구로 엶): ${shown.map((x) => `\`${x}\``).join(", ")}`] : []),
         ].join("\n"),
       );
     }
@@ -366,8 +373,12 @@ function frameImages(root: string, feature: string, loaded: Loaded[], images: st
       continue;
     }
     byHash.set(img.hash, id);
+    loaded.push(imageLoaded(img));
+    if (img.skipped) {
+      lines.push(`- ${id}: 하네스가 넘기지 않음 (${img.skipped})`);
+      continue;
+    }
     images.push(img.path);
-    loaded.push({ kind: "file", id: file, hash: img.hash });
     lines.push(`- ${id}: \`${img.path}\`${img.reduced ? ` (${file}을 줄인 사본)` : ""}`);
   }
   return lines.length

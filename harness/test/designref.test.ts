@@ -4,6 +4,7 @@ import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { encode as encodeJpeg } from "jpeg-js";
 import { PNG } from "pngjs";
 import { beforeAll, describe, expect, it } from "vitest";
 import { codexArgs, type Adapter, type TurnRequest, type TurnResult } from "../src/adapters.ts";
@@ -255,7 +256,8 @@ describe("오너 입력 길: PO 창구가 채팅 사진을 좋은 화면 예로 
   let root = "";
   let dir = "";
   const CLI = join(dirname(fileURLToPath(import.meta.url)), "..", "src", "cli.ts");
-  const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0x10, 0x4a, 0x46, 0x49, 0x46, 0, 1]);
+  /** 작은 JPEG (직접 칠한 단색 20×40, jpeg-js로 만듦) */
+  const JPEG = encodeJpeg({ width: 20, height: 40, data: Buffer.alloc(20 * 40 * 4, 120) }, 90).data;
   const userImage = (data: Buffer, media = "image/png") => ({ type: "image", source: { type: "base64", media_type: media, data: data.toString("base64") } });
   /** Claude Code 대화 기록 꼴: 사람이 붙인 사진 셋(두 메시지), 도구 결과 안의 이미지, 하위 에이전트의 사진 */
   const transcript = () =>
@@ -308,7 +310,7 @@ describe("오너 입력 길: PO 창구가 채팅 사진을 좋은 화면 예로 
     ]);
     const ctx = buildContext({ root, nodes, nodeId: "N00", task: null });
     expect(ctx.prompt).toContain("### PO가 이 말과 함께 준 사진 (받은 순서)\n1. design/references/ref1.png\n2. design/references/ref2.jpg");
-    // JPEG는 줄이지 않고 원본을 넘긴다
+    // 긴 변 720 아래인 JPEG는 줄이지 않고 원본을 넘긴다 (큰 JPEG는 PNG처럼 줄임, jpeg.test.ts)
     expect(ctx.images).toEqual([expect.stringMatching(/-720\.png$/), join(root, "design/references/ref2.jpg")]);
   });
 

@@ -224,7 +224,8 @@ describe("디자인 리뷰의 등급과 점수 (조각 6)", () => {
     });
 
     it("N03F 리뷰는 받아 둔 프레임 이미지를 받는다 (같은 그림은 한 번)", () => {
-      put("design/frames/S15.png", Buffer.from("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489", "hex"));
+      // 1×1 PNG (하네스가 해독하지 못하는 이미지는 세션에 넘기지 않으므로 끝까지 온전한 PNG)
+      put("design/frames/S15.png", Buffer.from("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154780163f8f0e1c37f00097403d0ae0b435e0000000049454e44ae426082", "hex"));
       const ctx = buildContext({ root, nodes, nodeId: "N03F", task: null, feature: "login-screen", instruction: "instructions/N03F.review.md", readOnly: true });
       expect(ctx.prompt).toContain("### 프레임 이미지 (N03F가 받아 둔 끝 화면)");
       expect(ctx.prompt).toContain(`- S15: \`${join(root, "design/frames/S15.png")}\``);

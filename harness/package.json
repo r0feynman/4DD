@@ -22,6 +22,7 @@
   },
   "dependencies": {
     "@material/material-color-utilities": "0.3.0",
+    "jpeg-js": "0.4.4",
     "marked": "^15.0.12",
     "pixelmatch": "^8.0.0",
     "pngjs": "^7.0.0",

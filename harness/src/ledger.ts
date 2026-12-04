@@ -54,6 +54,8 @@ const Loaded = z.strictObject({
   kind: z.enum(["instruction", "skill", "learning", "file"]),
   id: z.string().min(1),
   hash: z.string().min(1).optional(),
+  /** 넣으려다 넣지 않은 이미지의 까닭 (조각 6: 이미지가 아님, 해독하지 못함, 너무 큼, 관문이 재지 못함) */
+  skipped: z.string().min(1).optional(),
 });
 
 export const EventSchema = z.discriminatedUnion("type", [
