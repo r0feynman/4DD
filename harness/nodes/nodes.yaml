@@ -28,7 +28,7 @@
 
 # version: 하네스 버전 (조각 5). 하네스 파일(nodes/, src/, skills/, design/, learnings.yaml)을 바꾸면 올려야 하고 pre-commit과 CI가 막는다.
 #   끝자리: 지시문이나 주의점(공통 층)만 바뀜 · 가운데 자리: 관문·노드·검사·코드·원장 이벤트를 더함 · 앞자리: 원장 형식(schema_version)이 바뀜
-version: 0.27.0
+version: 0.27.1
 defaults:
   budget: 3            # 판단 노드별 연속 실패 한도
   task_budget: 10      # 작업 하나(Stage 0·1에서는 기능 하나)의 되돌림 총합 한도
