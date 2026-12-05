@@ -38,7 +38,8 @@ export function sections(md: string): Map<string, string> {
 export function listItems(body: string | undefined): string[] {
   return (body ?? "")
     .split(/\r?\n/)
-    .map((l) => /^\s*[-*]\s+(.+?)\s*$/.exec(l)?.[1])
+    // 「- 」·「* 」 목록과 「1. 」·「1) 」 번호 목록 (2026-12-04 7단계에서 찾음: 세션이 물을 것을 번호 목록으로 적으면 놓쳐 디자인이 먼저 돎)
+    .map((l) => /^\s*(?:[-*]|\d{1,3}[.)])\s+(.+?)\s*$/.exec(l)?.[1])
     .filter((x): x is string => !!x);
 }
 

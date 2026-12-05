@@ -180,6 +180,12 @@ describe("파일 읽기 도우미", () => {
     expect(openQuestions(SPEC.replace("- 없음", "- 링크를 두 번 누르면?\n- 메일을 실제로 보내나요?"))).toEqual(["링크를 두 번 누르면?", "메일을 실제로 보내나요?"]);
   });
 
+  it("물을 것: 번호 목록(「1. 」·「2) 」)도 질문이다 (조각 6 7단계에서 찾음: 놓치면 디자인이 먼저 돎)", () => {
+    expect(openQuestions(SPEC.replace("- 없음", "1. 환영 화면에는 무엇이 보이나요?\n2) 남은 시간은 분으로 보이나요?\n10. 실패 횟수도 보이나요?"))).toEqual(["환영 화면에는 무엇이 보이나요?", "남은 시간은 분으로 보이나요?", "실패 횟수도 보이나요?"]);
+    expect(openQuestions(SPEC.replace("- 없음", "1. 없음"))).toEqual([]);
+    expect(openQuestions(SPEC.replace("- 없음", "2026년에 정함"))).toEqual([]);
+  });
+
   it("검토 해시는 파일 순서와 상관없이 같고, 내용이 바뀌면 달라진다", () => {
     const a = hashFiles(root, [`specs/${F}/spec.md`, `specs/${F}/story.md`]);
     const b = hashFiles(root, [`specs/${F}/story.md`, `specs/${F}/spec.md`]);
