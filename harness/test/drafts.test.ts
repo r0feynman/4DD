@@ -557,3 +557,36 @@ describe("Figma 하루 상한 (조각 6 8단계, 오너 결정 2026-12-05)", () 
     expect(drafts?.type === "node_end" ? drafts.figma_calls : null).toEqual({ read: 6, write: 9 });
   });
 });
+
+describe("오너 선택에서 배우기 (조각 6 10단계, 각본)", () => {
+  it("PO가 시안 리뷰의 추천과 다른 시안을 고르면 원장에 추천과 고름을 남기고 시안 노드의 학습 후보로 더한다", async () => {
+    const { readLearnings, candidateSource, retroLearningSection } = await import("../src/retro.ts");
+    const root = join(mkdtempSync(join(tmpdir(), "4dd-drafts-pick-")), "proj");
+    initProject(root, { from: fixtureDir("login-app"), install: false });
+    tellProduct(root, "회원 가입하고 로그인하는 앱을 만들고 싶어요", SCRIPT, ENV);
+    expect(runLoop({ root, adapter: agent() }).reason).toBe("wait_human");
+    const rv = buildReview(root, ENV);
+    // 각본 리뷰는 B를 추천한다. PO는 A를 고름
+    const msg = approveReview(root, rv.id, "A가 우리 서비스에 더 맞아요. 차분한 쪽이 좋아요", { by: "po", channel: "chat", draft: "A" }, ENV);
+    expect(msg).toMatch(/시안 리뷰의 추천\(r1\/B\)과 달라 학습 후보 L1로 더했습니다/);
+    const hu = readEvents(root).events.filter((e) => e.type === "human" && e.kind === "approve").at(-1);
+    expect(hu).toMatchObject({ draft: "r1/A", draft_pick: "r1/B", by: "po" });
+    const [l] = readLearnings(root);
+    expect(l).toMatchObject({ id: "L1", kind: "instruction", status: "candidate", source: "draft_pick", evidence: [rv.id, hu?.type === "human" ? hu.id : ""] });
+    expect(l.change).toMatch(/^N00F 지시문: 시안 리뷰는 B를 추천했지만\(가입 앱에 밝고 친근한 느낌이 맞습니다\) PO는 A를 골랐습니다. PO의 말: 「A가 우리 서비스에 더 맞아요/);
+    expect(candidateSource(l)).toBe("PO가 시안 리뷰의 추천과 다른 시안을 고름");
+    expect(retroLearningSection(root).join("\n")).toContain("출처: PO가 시안 리뷰의 추천과 다른 시안을 고름");
+  });
+
+  it("각본 PO의 고름이나 추천과 같은 고름은 후보로 더하지 않고 추천만 남긴다", async () => {
+    const { readLearnings } = await import("../src/retro.ts");
+    const root = join(mkdtempSync(join(tmpdir(), "4dd-drafts-pick-same-")), "proj");
+    initProject(root, { from: fixtureDir("login-app"), install: false });
+    tellProduct(root, "회원 가입하고 로그인하는 앱을 만들고 싶어요", SCRIPT, ENV);
+    expect(runLoop({ root, adapter: agent() }).reason).toBe("wait_human");
+    const rv = buildReview(root, ENV);
+    expect(approveReview(root, rv.id, "C로 할게요", { ...SCRIPT, draft: "C" }, ENV)).not.toMatch(/학습 후보/);
+    expect(readEvents(root).events.filter((e) => e.type === "human" && e.kind === "approve").at(-1)).toMatchObject({ draft: "r1/C", draft_pick: "r1/B" });
+    expect(readLearnings(root)).toEqual([]);
+  });
+});

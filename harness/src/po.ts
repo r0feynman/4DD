@@ -14,7 +14,7 @@ import { existsSync, mkdirSync, readdirSync, rmSync, statSync, truncateSync, wri
 import { join } from "node:path";
 import { loadConfig } from "./config.ts";
 import { imageExt, MAX_REFS, REFS_DIR, refFiles, type IncomingImage } from "./designref.ts";
-import { applyChosenDraft, draftRoundPages, draftsForPage } from "./drafts.ts";
+import { applyChosenDraft, DRAFT_NODE, draftRoundPages, draftsForPage } from "./drafts.ts";
 import { decodeBlind, type BlindKey } from "./blind.ts";
 import { chosenDraft, draftPlan, draftsPending } from "./draftplan.ts";
 import { approvedScreenFeatures } from "./design.ts";
@@ -727,6 +727,19 @@ export function requestDrafts(root: string, reviewId: string, quote: string, who
   return `${id} ${ref ? `시안 ${ref} 다듬기` : "새 시안 3개"}를 남겼습니다 (${reviewId}). 4dd run이 새 차례 r${drafts.round + 1}을 돌고 다시 검토 페이지를 기다립니다`;
 }
 
+/** 시안 리뷰의 추천과 PO의 고름이 다를 때 학습 후보의 글 (조각 6 10단계). 한 줄로 */
+function draftPickText(pick: string, chosen: string, quote: string, why: string): string {
+  const one = (t: string, n: number) => t.replace(/\s+/g, " ").trim().slice(0, n);
+  return `시안 리뷰는 ${pick.split("/")[1]}를 추천했지만(${one(why, 60) || "까닭 없음"}) PO는 ${chosen.split("/")[1]}를 골랐습니다. PO의 말: 「${one(quote, 80)}」`;
+}
+
+/** N04 되돌림이 디자인을 「아직」으로 본 것이면 그 디자인 노드 (조각 6 10단계): 디자인 노드로 되돌리거나 디자인 원인이면 */
+export function designRejectNode(nodes: NodeSet, to: string | undefined, cause: Cause | undefined): string | null {
+  if (to && getNode(nodes, to).figma) return to;
+  if (cause === "design_wrong" || cause === "design_missing_state") return "N03F";
+  return null;
+}
+
 export function approveReview(root: string, reviewId: string, quote: string, who: Speaker = {}, env: NodeJS.ProcessEnv = process.env): string {
   refuseInSession(env);
   beginOp(root);
@@ -791,15 +804,17 @@ export function approveReview(root: string, reviewId: string, quote: string, who
       chosen = `r${drafts.round}/${letter}`;
       files = hashFiles(root, applyChosenDraft(root, H, chosen));
     }
-    // 제품 목표 (조각 4): 패킷 product 하나가 product.md와 완성 조건 ID를 고정한다
-    appendEvent(root, H, { type: "human", id, node, task: null, kind: "approve", review: reviewId, by: who.by ?? "po", channel: who.channel ?? "chat", text_hash: hash, ...page, ...(chosen ? { draft: chosen } : {}) });
+    // 조각 6 10단계: 그 차례 시안 리뷰의 추천을 함께 남긴다. PO가 다른 시안을 고르면 회고의 학습 후보 (각본 PO는 빼고, 되돌림과 같음)
+    const pick = chosen && drafts?.review?.pick ? `r${drafts.round}/${drafts.review.pick}` : null;
+    appendEvent(root, H, { type: "human", id, node, task: null, kind: "approve", review: reviewId, by: who.by ?? "po", channel: who.channel ?? "chat", text_hash: hash, ...page, ...(chosen ? { draft: chosen } : {}), ...(pick ? { draft_pick: pick } : {}) });
+    const lid = chosen && pick && pick !== chosen && who.by !== "script" ? addLearningCandidate(root, H, draftPickText(pick, chosen, quote, drafts?.review?.pick_why ?? ""), [reviewId, id], DRAFT_NODE, "draft_pick") : null;
     const pk = nextId(readEvents(root).events, "PK");
     appendEvent(root, H, { type: "packet", id: pk, boundary: "product", files, refs: (readProduct(root)?.conditions ?? []).map((c) => c.id), review: reviewId });
     writeBaseline(root, computeBaseline(root, loadConfig(root)));
     const sha = commit(root, node, null, `${node}: 승인 (제품 목표, ${reviewId})`, [`4DD-Human: ${id}`, `4DD-Review: ${reviewId}`, `4DD-Packet: ${pk}`]);
     appendEvent(root, H, { type: "commit", sha, node, task: null });
     loadState(root);
-    return `${id} 승인을 남겼습니다 (${reviewId}, 패킷 product ${pk}${chosen ? `, 고른 시안 ${chosen}을 브랜드 방향과 레퍼런스로` : ""}). 4dd run으로 이어 갑니다`;
+    return `${id} 승인을 남겼습니다 (${reviewId}, 패킷 product ${pk}${chosen ? `, 고른 시안 ${chosen}을 브랜드 방향과 레퍼런스로` : ""}${lid ? `. 시안 리뷰의 추천(${pick})과 달라 학습 후보 ${lid}로 더했습니다` : ""}). 4dd run으로 이어 갑니다`;
   }
   appendEvent(root, H, { type: "human", id, node, task, kind: "approve", ...(sprint ? { sprint } : { feature }), review: reviewId, by: who.by ?? "po", channel: who.channel ?? "chat", text_hash: hash, ...page });
   // 스프린트의 패킷 1 → 2는 기능마다 하나씩, 그 기능의 파일과 스프린트 파일을 고정한다 (조각 4)
@@ -895,8 +910,10 @@ export function rejectReview(root: string, reviewId: string, quote: string, opts
     ...(opts.to ? { to: opts.to } : {}),
     ...page,
   });
-  // PO의 말도 학습 후보 (조각 2 정한 것): 같은 종류의 되돌림이 반복되면 지시문 「주의점」 후보가 된다
-  const lid = opts.by === "script" ? null : addLearningCandidate(root, H, quote, [reviewId, id], node);
+  // PO의 말도 학습 후보 (조각 2 정한 것): 같은 종류의 되돌림이 반복되면 지시문 「주의점」 후보가 된다.
+  // 디자인을 「아직」으로 되돌리면(디자인 노드로, 또는 디자인 원인) 그 디자인 노드의 후보로 (조각 6 10단계)
+  const design = designRejectNode(nodes, opts.to, opts.cause);
+  const lid = opts.by === "script" ? null : design ? addLearningCandidate(root, H, quote, [reviewId, id], design, "design_reject") : addLearningCandidate(root, H, quote, [reviewId, id], node);
   const sha = commit(root, node, target ?? feature, `${node}: 되돌림 (${sprint ?? feature ?? "제품 목표"}, ${reviewId})`, [...(task ? [`4DD-Task: ${task}`] : []), `4DD-Human: ${id}`, `4DD-Review: ${reviewId}`]);
   appendEvent(root, H, { type: "commit", sha, node, task });
   loadState(root);

@@ -337,6 +337,8 @@ export interface Learning {
   verified_at: string;
   /** 어느 스프린트의 회고(N44)가 더했나 (조각 4) */
   sprint?: string;
+  /** 사람의 고름에서 온 후보 (조각 6 10단계): draft_pick · design_reject */
+  source?: string;
   // ---- 조각 5 (학습 승격). 하네스만 쓴다
   /** 거르기 (N44): rule 규칙 · spec 스펙에 둘 것 · once 한 번뿐 */
   triage?: "rule" | "spec" | "once";
@@ -388,6 +390,8 @@ export function pendingCandidates(list: Learning[]): Learning[] {
 /** 후보가 어디서 왔나 (회고 패킷에 보임) */
 export function candidateSource(l: Learning): string {
   if (l.sprint) return `${l.sprint} 회고의 개선 항목`;
+  if (l.source === "draft_pick") return "PO가 시안 리뷰의 추천과 다른 시안을 고름";
+  if (l.source === "design_reject") return "PO가 N04에서 디자인을 「아직」으로 되돌림";
   if (l.evidence.some((x) => /^RV\d+$/.test(x))) return "PO가 검토 페이지에서 되돌린 말";
   return "횟수 초과 때 사람이 준 힌트";
 }
@@ -559,6 +563,28 @@ const fmt = (x: number | null, unit = "") => (x === null ? "-" : `${x}${unit}`);
 const idList = (ids: string[], max = 6) => (ids.length ? ids.slice(0, max).join(", ") + (ids.length > max ? ` 외 ${ids.length - max}개` : "") : "");
 
 /** 회고 패킷 (하네스가 원장으로 만듦). 회고 노드가 처음 시작하기 전까지의 기록만 본다 */
+/**
+ * 시안 고르기 (조각 6 10단계): 지난 회고 뒤로 이번 스프린트 끝까지, PO가 고른 시안과 그 차례 시안 리뷰의 추천, 시안을 다시 요청한 횟수.
+ * 시안은 제품 목표 차례(스프린트 전)에 돌아, 그 뒤 첫 스프린트의 회고가 본다
+ */
+export function draftChoiceLines(events: LedgerEvent[], nodes: NodeSet, sprint: string, prevId: string | null): string[] {
+  const end = sprintScope(events, nodes, sprint, { beforeRetro: true })?.events.at(-1);
+  const prevEnd = prevId ? sprintScope(events, nodes, prevId)?.events.at(-1) : undefined;
+  const from = prevEnd ? events.indexOf(prevEnd) + 1 : 0;
+  const to = end ? events.indexOf(end) + 1 : events.length;
+  const span = events.slice(from, to).filter((e): e is Human => e.type === "human");
+  const picks = span.filter((h) => h.kind === "approve" && h.draft);
+  const again = span.filter((h) => h.kind === "drafts");
+  if (!picks.length && !again.length) return [];
+  const L = picks.map((h) => {
+    const differs = h.draft_pick && h.draft_pick !== h.draft;
+    const who = h.by === "script" ? "각본 PO" : "PO";
+    return `- 시안 고르기: ${h.draft_pick ? `리뷰 추천 ${h.draft_pick} → ` : ""}${who}가 ${h.draft}${differs ? " (리뷰의 추천과 다름)" : h.draft_pick ? " (리뷰의 추천과 같음)" : ""} (${[h.review, h.id].filter(Boolean).join(", ")})`;
+  });
+  if (again.length) L.push(`- 시안을 다시 요청: ${again.length}번 (${idList(again.map((h) => h.id))})`);
+  return L;
+}
+
 export function buildRetroPacket(root: string, events: LedgerEvent[], nodes: NodeSet, sprint: string): string {
   const m = sprintMetrics(events, nodes, sprint, { beforeRetro: true });
   if (!m) throw new Error(`${sprint} 스프린트가 원장에 없습니다`);
@@ -670,6 +696,7 @@ export function buildRetroPacket(root: string, events: LedgerEvent[], nodes: Nod
   L.push("", "## 스펙과 화면 품질 (N42가 봄)");
   L.push(`- 스펙·화면·설계로 돌아간 실패: ${back.filter((c) => m.causes[c]?.length).map((c) => `${c} ${m.causes[c].length}번 (${idList(m.causes[c])})`).join(", ") || "없음"}`);
   L.push(`- 검토 페이지에서 PO가 되돌림: ${rejects.length ? rejects.map((h) => `${h.node}${h.cause ? ` ${h.cause}` : h.to ? ` → ${h.to}` : ""} (${h.id})`).join(", ") : "없음"}`);
+  L.push(...draftChoiceLines(events, nodes, sprint, prevId));
   const newOrScreen = m.feedback.filter((f) => f.kinds.some((k) => k.kind === "new" || k.kind === "screen"));
   L.push(`- 피드백의 새 요구·화면 수정: ${newOrScreen.length ? newOrScreen.map((f) => `${f.id} (${f.kinds.filter((k) => k.kind === "new" || k.kind === "screen").map((k) => `${KIND_WORD[k.kind]} ${k.feature ?? ""}`.trim()).join(", ")})`).join(", ") : "없음"}`);
   const n03f = ends.filter((e) => (e.node === "N26F" || e.node === "N31F") && e.result === "fail");

@@ -28,8 +28,11 @@ export class HumanError extends Error {
   }
 }
 
+/** 후보가 어디서 왔나를 따로 적는 것 (조각 6 10단계): draft_pick PO가 시안 리뷰의 추천과 다른 시안을 고름 · design_reject PO가 N04에서 디자인을 「아직」으로 되돌림 */
+export type LearningSource = "draft_pick" | "design_reject";
+
 /** 힌트를 학습 후보로 더한다 (설계 ⑥: 횟수 초과 때 사람이 준 힌트는 바로 후보로). */
-export function addLearningCandidate(root: string, harness: string, text: string, evidence: string[], node: string): string {
+export function addLearningCandidate(root: string, harness: string, text: string, evidence: string[], node: string, source?: LearningSource): string {
   const file = join(root, LEARNINGS_FILE);
   const list = existsSync(file) ? ((parse(readFileSync(file, "utf8")) as Record<string, unknown>[] | null) ?? []) : [];
   const id = `L${list.length + 1}`;
@@ -43,6 +46,7 @@ export function addLearningCandidate(root: string, harness: string, text: string
     status: "candidate",
     harness,
     verified_at: new Date().toISOString().slice(0, 10),
+    ...(source ? { source } : {}),
   });
   writeFileSync(file, stringify(list));
   return id;

@@ -227,6 +227,8 @@ export const EventSchema = z.discriminatedUnion("type", [
      * 시안 (조각 6, 2026-12-04 오너 결정). approve: PO가 고른 시안 (r2/B) · drafts: 「이 시안 다듬기」면 다듬을 시안, 없으면 「새 시안 3개 다시」
      */
     draft: z.string().regex(/^r\d+\/[A-Z]$/).optional(),
+    /** approve에서 그 차례 시안 리뷰가 추천한 시안 (조각 6 10단계, r5/C). draft와 다르면 PO가 리뷰의 고름을 바꾼 것 (회고의 학습 후보) */
+    draft_pick: z.string().regex(/^r\d+\/[A-Z]$/).optional(),
     /** PO가 제품 목표의 말과 함께 준 좋은 화면 예 (조각 6 2단계, 4dd product): PO 창구가 design/references/에 넣은 파일과 해시, 받은 순서 */
     photos: z.array(FileHash).min(1).max(5).optional(),
     /** 가린 전후 비교의 오너 답 (조각 6, kind blind): 비교 ID, 새 하네스 쪽을 고른 화면 수, 고른 화면 수, 전체 평가 */
