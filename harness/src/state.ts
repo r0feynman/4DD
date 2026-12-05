@@ -8,8 +8,8 @@ import { join } from "node:path";
 import { DIR, readEvents, type LedgerEvent } from "./ledger.ts";
 
 export const STATE_FILE = "state.json";
-/** 접는 규칙이 바뀌면 올린다. 그러면 저장된 state.json을 버리고 원장에서 다시 만든다 (3: 리뷰 세션을 작업 세션으로 쓰지 않음, 4: 스프린트, 5: 제품 목표, 6: 스프린트 리뷰 피드백, 8: 표본 카드의 고칠 점은 기다림을 풀지 않음, 9: 스파이크) */
-export const STATE_SCHEMA_VERSION = 9;
+/** 접는 규칙이 바뀌면 올린다. 그러면 저장된 state.json을 버리고 원장에서 다시 만든다 (3: 리뷰 세션을 작업 세션으로 쓰지 않음, 4: 스프린트, 5: 제품 목표, 6: 스프린트 리뷰 피드백, 8: 표본 카드의 고칠 점은 기다림을 풀지 않음, 9: 스파이크, 10: 가린 비교의 답은 기다림을 풀지 않음) */
+export const STATE_SCHEMA_VERSION = 10;
 export const statePath = (root: string) => join(root, DIR, STATE_FILE);
 
 export type Status = "idle" | "running" | "waiting_human" | "done" | "stopped";
@@ -269,8 +269,9 @@ export function reduce(prev: State, e: LedgerEvent): State {
     case "review":
       break;
     case "human":
-      // PO가 아닌 사람의 의견 (조각 4 7단계): 남기기만 하고 기다림이나 횟수를 바꾸지 않는다
-      if (e.kind === "opinion") break;
+      // PO가 아닌 사람의 의견 (조각 4 7단계)과 가린 비교의 답 (조각 6): 남기기만 하고 기다림이나 횟수를 바꾸지 않는다
+      // (조각 6 9단계에서 찾음: 가린 비교 답이 N04 대기를 풀어 「도는 중」으로 보였음)
+      if (e.kind === "opinion" || e.kind === "blind") break;
       if (e.kind === "product") {
         // 제품 목표를 받음 (조각 4): 지금 하던 작업·스프린트가 끝나면 스토리의 Stage 0보다 먼저 N00을 돈다.
         // N00이 검토를 기다리던 중에 새로 말하면 그 대기를 풀고 새 말로 다시 쓴다
