@@ -18,6 +18,7 @@ import { runCritique, runSessionNode } from "./turn.ts";
 import { buildBlind, decodeBlind, parsePairs, type BlindKey } from "./blind.ts";
 import { COLOR_VARIANTS, colorReport, type ColorVariant } from "./color.ts";
 import { measureFile, measureReport } from "./measure.ts";
+import { FONT_DIR, fetchFont, fontCatalog, fontReport } from "./fonts.ts";
 import { checkCommit, checkDiff } from "./guard.ts";
 import { runHook, type Tool } from "./hooks.ts";
 import { initProject } from "./init.ts";
@@ -46,6 +47,7 @@ const USAGE = `사용법: 4dd <명령>
   run [--agent claude|codex] [--max-tasks N] [--root 폴더]   지휘 루프. 끝나거나 사람이 필요할 때까지 돈다 (0 끝 · 3 사람 대기 · 1 오류)
   human <approve|hint|reclassify|hold> [글|원인] [--minutes N] [--by po|dev] [--to <노드>] [--root 폴더]   사람 개입을 남기고 다시 시작할 수 있게 한다. approve --to는 같은 노드를 다시 하지 않고 그 노드부터 이어 감
   drafts again|refine --review RV… [--draft A|B|C] --quote "<PO의 말>"   시안 (제품 목표 검토 페이지): 새 시안 3개 다시, 고른 시안 다듬기. 승인은 4dd human approve --review RV… --draft B (PO 창구, 조각 6)
+  font fetch --id <글꼴> [--out mobile/assets/fonts] | font list   하네스 글꼴 목록의 굵기별 파일을 받아 sha256을 확인하고 앱 폴더에 둠 (디자인 시스템 세션이 부름, 조각 6)
   measure --image <PNG·JPEG>   레퍼런스 화면 이미지에서 잴 수 있는 값: 바탕색, 색 코드와 면적 비율, 주 색(면·강조점), 좌우 여백, 내용 띠. 레퍼런스 차례 세션이 부름 (조각 6)
   color --seed <#RRGGBB> [--variant tonal_spot|content|fidelity|vibrant|expressive|neutral]   주 색 하나에서 Material 3 색 역할(tokens.json의 color)과 대비. 디자인 세션이 부름 (조각 6)
   blind --old <프로젝트> --new <프로젝트> --feature <기능> --pairs <짝.json> --out <폴더>   가린 전후 비교 페이지(화면마다 A·B, 좌우 섞음)와 열쇠 파일. --decode <열쇠.json> "<답>"으로 새 하네스 쪽 비율 (개발자, 조각 6)
@@ -766,10 +768,30 @@ function main(argv: string[]): number {
       const { opt } = parseArgs(rest);
       const seed = str(opt.seed);
       if (!seed) {
-        err(`사용법: 4dd color --seed <#RRGGBB> [--variant ${COLOR_VARIANTS.join("|")}]`);
+        err(`사용법: 4dd color --seed <#RRGGBB> [--variant ${COLOR_VARIANTS.join("|")}] [--primary <#RRGGBB>] [--surface <#RRGGBB>]`);
         return 1;
       }
-      out(colorReport(seed, (str(opt.variant) ?? "tonal_spot") as ColorVariant));
+      out(colorReport(seed, (str(opt.variant) ?? "tonal_spot") as ColorVariant, { ...(str(opt.primary) ? { primary: str(opt.primary)! } : {}), ...(str(opt.surface) ? { surface: str(opt.surface)! } : {}) }));
+      return 0;
+    }
+    if (cmd === "font") {
+      // 조각 6 글꼴: 하네스 글꼴 목록의 글꼴 파일을 받아 해시를 확인하고 앱 폴더에 둔다 (디자인 시스템 세션이 부름)
+      const { pos, opt } = parseArgs(rest);
+      if (pos[0] === "list") {
+        out(fontCatalog().fonts.map((f) => `${f.id}  ${f.family} (${f.kind}, ${f.license}) 굵기 ${f.app.map((a) => a.weight).join("·")}`).join("\n"));
+        return 0;
+      }
+      const id = str(opt.id);
+      if (pos[0] !== "fetch" || !id) {
+        err("사용법: 4dd font fetch --id <글꼴 id> [--out mobile/assets/fonts] [--root 폴더]   |   4dd font list");
+        return 1;
+      }
+      try {
+        out(fontReport(fetchFont(resolve(str(opt.root) ?? "."), id, str(opt.out) ?? FONT_DIR)));
+      } catch (e) {
+        err((e as Error).message);
+        return 1;
+      }
       return 0;
     }
     if (cmd === "measure") {

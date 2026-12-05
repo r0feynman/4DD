@@ -10,6 +10,7 @@ import { PNG } from "pngjs";
 import { FRAMES_DIR, parseStates, RATIONALE_FILE, SAMPLE_FILE } from "./design.ts";
 import { downscale, imageExt, type Brand } from "./designref.ts";
 import { approvedScreenFeatures } from "./design.ts";
+import { chosenDraft } from "./draftplan.ts";
 import { draftPalette, draftRoundPages, draftsForPage, FEEL_WORD, loadFonts, type Analysis, type Draft, type DraftReference, type DraftReview } from "./drafts.ts";
 import type { ReviewScores, Severity } from "./turn.ts";
 import { GATE_DIR, SPEC_CONFLICT } from "./gate.ts";
@@ -269,7 +270,10 @@ function draftsSection(root: string, events: LedgerEvent[], round?: number): str
   const page = draftsForPage(root, events, round);
   // 지난 차례 페이지: 이미 답이 온 차례라 버튼을 잠그고 다음 차례 주소를 보인다 (2026-12-04 오너 지시)
   const current = draftsForPage(root, events);
-  const closed = !!page && round !== undefined && (!current || round < current.round);
+  // 이 차례에서 시안을 골라 승인했으면 그 차례 페이지도 잠근다 (「승인됨: 시안 A」)
+  const chosen = chosenDraft(events);
+  const chosenHere = !!page && !!chosen && chosen.startsWith(`r${page.round}/`) ? chosen.split("/")[1] : null;
+  const closed = !!page && round !== undefined && (!current || round < current.round || !!chosenHere);
   const pages = draftRoundPages(events);
   const order = (n: number) => `${n}차`;
   if (!page) return `<section class="brand"><span class="k">브랜드 방향</span><p class="muted">시안을 만드는 중입니다. 시안 3개가 나오면 이 페이지에서 고릅니다.</p></section>`;
@@ -277,7 +281,7 @@ function draftsSection(root: string, events: LedgerEvent[], round?: number): str
   const fonts = loadFonts();
   // 지난 차례의 버튼은 스크립트가 켜지 않게 다른 속성 이름으로 둔다 (자리는 같게: 그 버튼에 달린 댓글이 제자리에 남음)
   const send = closed ? "data-draft-closed" : "data-draft-send";
-  const closedWhy = closed ? `이 차례(${order(round!)})는 끝났습니다. 오너의 답을 받아 다음 차례를 그렸습니다.` : "";
+  const closedWhy = !closed ? "" : chosenHere ? `승인됨: 시안 ${chosenHere}. 이 차례(${order(round!)})에서 시안 ${chosenHere}를 골라 제품 목표와 함께 승인했습니다. 이 시안으로 디자인 시스템과 화면을 만듭니다.` : `이 차례(${order(round!)})는 끝났습니다. 오너의 답을 받아 다음 차례를 그렸습니다.`;
   const families = [...new Set(page.drafts.map((d) => fonts.find((f) => f.id === d.values?.font)).filter((f): f is NonNullable<typeof f> => !!f).map((f) => `family=${f.family.replace(/ /g, "+")}${f.weights.length > 1 ? `:wght@${f.weights.join(";")}` : ""}`))];
   const fontLink = families.length ? `<link rel="stylesheet" href="https://fonts.googleapis.com/css2?${families.join("&")}&display=swap">` : "";
   const cards = page.drafts
@@ -305,7 +309,7 @@ function draftsSection(root: string, events: LedgerEvent[], round?: number): str
         .join("");
       const recommended = pick === d.id;
       return `<article class="card draft${recommended ? " picked" : ""}" data-card="DRAFT-${esc(d.id)}" data-draft-box>
-<header><span class="dl">${esc(d.id)}</span><b>${esc(d.name)}</b>${recommended ? '<span class="pickbadge">하네스 추천</span>' : ""}</header>
+<header><span class="dl">${esc(d.id)}</span><b>${esc(d.name)}</b>${chosenHere === d.id ? '<span class="pickbadge chosen">오너가 고름</span>' : ""}${recommended ? '<span class="pickbadge">하네스 추천</span>' : ""}</header>
 <div class="feels">${d.brand.feel.map((f) => `<span class="feel">${esc(f)}</span>`).join("")}</div>
 <div class="brow"><b>주 색</b><span>${esc(d.brand.color)} <code>${esc(d.values?.primary ?? d.seed)}</code></span></div><div class="brow"><b>글꼴 성격</b><span>${esc(d.brand.font)}</span></div><div class="brow"><b>피할 것</b><span>${esc(d.brand.avoid)}</span></div>
 ${valueChips}${resemblanceLine(d, page.review)}
@@ -898,7 +902,7 @@ details.code pre { max-height:320px; overflow:auto; font-size:12px; }
 .why { background:var(--bg); border-radius:8px; padding:8px 10px; margin:8px 0; } .frame.sample { max-width:280px; }
 .drafts-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); } .card.draft { border-top:4px solid var(--P); } .card.draft.picked { border:2px solid var(--P); border-top-width:4px; }
 .dl { font: 700 14px/1 ui-monospace, Menlo, monospace; background:var(--P); color:var(--surface); border-radius:6px; padding:4px 8px; } .pickbadge { margin-left:auto; font-size:12px; font-weight:700; color:var(--P); border:1.5px solid var(--P); border-radius:999px; padding:1px 9px; }
-.card.draft .why { font-size:14px; } .pickwhy { font-size:13px; color:var(--P); margin:0; }
+.card.draft .why { font-size:14px; } .pickbadge.chosen { background:var(--human-bg); color:var(--human); border-color:var(--human); } .pickwhy { font-size:13px; color:var(--P); margin:0; }
 .screens { display:grid; grid-template-columns:1fr 1fr; gap:6px; } .screens figure { margin:0; } .screens img { width:100%; border:1px solid var(--line); border-radius:8px; display:block; } .screens figcaption { font-size:12px; color:var(--muted); }
 details.mood summary { cursor:pointer; font-size:13px; font-weight:700; color:var(--P); } .typeset { margin:8px 0; display:flex; flex-direction:column; gap:2px; }
 .drefs { list-style:none; padding:0; margin:8px 0 0; display:flex; flex-direction:column; gap:8px; } .drefs li { display:grid; grid-template-columns: 64px minmax(0,1fr); gap:8px; font-size:13px; } .drefs img { width:64px; border:1px solid var(--line); border-radius:6px; } .drefs div { display:flex; flex-direction:column; } .drefs small { color:var(--muted); overflow-wrap:anywhere; }
@@ -1084,7 +1088,8 @@ export function renderReviewPage(input: ReviewPageInput): string {
   const name = isLearn ? `${input.sprint} 승격` : isDone ? "서비스 완성" : input.sprint ? `${input.sprint} 스프린트` : feature === null ? "제품 목표" : featureTitle(root, feature);
   // 시안이 있는 제품 목표 검토는 차례가 보이게 (2026-12-04 오너 지시: 차례마다 새 아티팩트)
   const draftPage = isProduct ? draftsForPage(root, events, input.draftRound) : null;
-  const closed = !!draftPage && input.draftRound !== undefined && draftPage.round < (draftsForPage(root, events)?.round ?? Infinity);
+  const chosenRound = /^r(\d+)\//.exec(chosenDraft(events) ?? "")?.[1];
+  const closed = !!draftPage && input.draftRound !== undefined && (draftPage.round < (draftsForPage(root, events)?.round ?? Infinity) || String(draftPage.round) === chosenRound);
   const title = draftPage ? `시안 ${draftPage.round}차 · 제품 목표 검토` : `${name} ${isSprintReview ? "리뷰" : "검토"}`;
   const isPlan = node.approve?.packet === "1-2";
   const body = isLearn

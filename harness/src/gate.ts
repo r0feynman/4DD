@@ -8,6 +8,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { join } from "node:path";
 import type { Config } from "./config.ts";
 import { appendEvent, DIR, nextId, readEvents, type LedgerEvent } from "./ledger.ts";
+import { chosenDraft } from "./draftplan.ts";
 import { checkSeedColors } from "./color.ts";
 import { checkContrast, checkRationale, checkScale, checkCodeConnect, checkFrames, checkStates, checkTokens, FRAMES_DIR } from "./design.ts";
 import { compareShot, describe as describeVisual, visualSettings } from "./visual.ts";
@@ -86,6 +87,20 @@ export interface GateOutcome {
 
 /** 작업의 시나리오와 인수 테스트 파일. 파일이 아직 없으면 정해진 이름(tests/acceptance/S1.test.ts)을 준다. */
 /** 플랫폼의 모든 플로우 파일 (N28이 전체를 돌릴 때) */
+/** 고른 시안의 seed와 분석 값 (근거 기록이 덮어쓴 색을 견줌, 조각 6) */
+function chosenDraftValues(root: string): { ref: string; seed: string; variant: string; primary?: string; background?: string } | null {
+  const ref = chosenDraft(readEvents(root).events);
+  const m = ref ? /^r(\d+)\/([A-Z])$/.exec(ref) : null;
+  const text = m ? readText(root, `design/drafts/r${m[1]}/${m[2]}.json`) : null;
+  if (!ref || !text) return null;
+  try {
+    const d = JSON.parse(text) as { seed?: string; variant?: string; values?: { primary?: string; background?: string } };
+    return { ref, seed: String(d.seed ?? "").toUpperCase(), variant: String(d.variant ?? "tonal_spot"), ...(d.values?.primary ? { primary: d.values.primary.toUpperCase() } : {}), ...(d.values?.background ? { background: d.values.background.toUpperCase() } : {}) };
+  } catch {
+    return null;
+  }
+}
+
 export function allE2eFiles(root: string, platform: Platform): string[] {
   const dir = join(root, E2E_DIR[platform]);
   return existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith(E2E_EXT[platform])).sort().map((f) => `${E2E_DIR[platform]}/${f}`) : [];
@@ -498,7 +513,7 @@ function planCheck(name: GateCheck, ctx: GateContext, events: LedgerEvent[]): Ga
     case "design_contrast": {
       // 대비와 함께, 색이 근거 기록의 주 색에서 계산한 값인지 (오너 결정 2026-12-04: 색은 계산으로)
       const a = checkContrast(root);
-      const b = checkSeedColors(root, (rel) => readText(root, rel));
+      const b = checkSeedColors(root, (rel) => readText(root, rel), chosenDraftValues(root));
       return { name, ok: a.ok && b.ok, detail: [a.detail, b.detail].join("\n") };
     }
     case "design_scale":

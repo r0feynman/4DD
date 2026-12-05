@@ -344,6 +344,11 @@ describe("시안 3개: 각본 PO로 만들고 다시·다듬기 뒤 고름", () 
     const ctx = buildContext({ root, nodes, nodeId: "N00F", task: null, feature: "login-screen" });
     expect(ctx.prompt).toContain("### 고른 시안 (r3/B, PO가 제품 목표와 함께 승인)");
     expect(ctx.prompt).toContain("PO가 고르며 남긴 말 (먼저 반영): B로 할게요");
+    // 고른 차례의 페이지는 「승인됨: 시안 B」로 잠가 다시 게시한다
+    const page = readFileSync(join(root, buildDraftRoundPage(root, 3, ENV).file), "utf8");
+    expect(page).toContain("승인됨: 시안 B.");
+    expect(page).toContain('<span class="pickbadge chosen">오너가 고름</span>');
+    expect(page).not.toContain("data-draft-send");
     expect(ctx.loaded.map((l) => l.id)).toContain("design/drafts/r3/B.json");
     expect(ctx.images.length).toBeGreaterThanOrEqual(3);
   });

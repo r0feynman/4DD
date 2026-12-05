@@ -96,6 +96,8 @@ function spawnError(cmd: string, r: { error?: Error }): { error: string } | unde
 
 /** 디자인 세션이 색을 계산하는 명령 (4dd color, 조각 6). 경로에 빈칸이 없다고 보고 따옴표 없이 적는다 */
 export const COLOR_COMMAND = `${process.execPath} ${fileURLToPath(new URL("./cli.ts", import.meta.url))} color`;
+/** 하네스 글꼴 목록의 글꼴을 앱에 넣는다 (조각 6, 디자인 시스템 세션이 씀. 해시를 확인함) */
+export const FONT_COMMAND = `${process.execPath} ${fileURLToPath(new URL("./cli.ts", import.meta.url))} font`;
 /** 레퍼런스 화면 이미지에서 잴 수 있는 값 (조각 6 레퍼런스 분석 카드, 레퍼런스 차례가 씀) */
 export const MEASURE_COMMAND = `${process.execPath} ${fileURLToPath(new URL("./cli.ts", import.meta.url))} measure`;
 
@@ -122,7 +124,7 @@ export function claudeArgs(req: TurnRequest, sessionId: string, resume: boolean)
     args.push("--tools", req.web ? "Read,Edit,Write,Glob,Grep,Bash,WebSearch,WebFetch" : "Read,Edit,Write,Glob,Grep,Bash", "--permission-mode", "acceptEdits");
     // Figma 도구가 주는 짧은 다운로드 주소로 프레임 이미지를 받으려고 curl을 연다 (N03F).
     // 디자인 노드는 하네스의 색 계산 명령도 연다 (조각 6: 색은 주 색에서 계산, 지시문이 이 명령 그대로를 알려 줌)
-    const bash = req.figma ? [...CLAUDE_ALLOWED_BASH, "curl *", `${COLOR_COMMAND} *`] : req.web ? [...CLAUDE_ALLOWED_BASH, "curl *", "grep *", `${MEASURE_COMMAND} *`] : CLAUDE_ALLOWED_BASH;
+    const bash = req.figma ? [...CLAUDE_ALLOWED_BASH, "curl *", `${COLOR_COMMAND} *`, `${FONT_COMMAND} *`] : req.web ? [...CLAUDE_ALLOWED_BASH, "curl *", "grep *", `${MEASURE_COMMAND} *`] : CLAUDE_ALLOWED_BASH;
     args.push("--allowedTools", ...bash.map((c) => `Bash(${c})`), ...figma, ...(req.web ? ["WebSearch", "WebFetch"] : []));
     args.push("--disallowedTools", "Bash(git commit *)", "Bash(git push *)");
   }

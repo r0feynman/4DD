@@ -14,7 +14,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Adapter, TurnResult } from "./adapters.ts";
 import { COLOR_COMMAND, MEASURE_COMMAND } from "./adapters.ts";
-import { COLOR_VARIANTS, hueDistance, hueOf, rolePairs, schemeFromSeed, type ColorVariant } from "./color.ts";
+import { COLOR_VARIANTS, hueDistance, hueOf, paletteWithOverrides, rolePairs, schemeFromSeed, type ColorVariant } from "./color.ts";
 import { measureFile, nearestMeasured, type Measured } from "./measure.ts";
 import type { Config } from "./config.ts";
 import { designReferenceWork, HUMAN_DIR, type Loaded } from "./context.ts";
@@ -425,18 +425,7 @@ export function checkResearch(root: string, round: number, publicRemote = false)
 /** 시안의 팔레트: 주 색(seed)으로 계산한 색 역할에 분석 값(주 색, 바탕색)을 덮어씀 (2026-12-04: seed는 빈 역할을 채우는 데만) */
 export function draftPalette(d: Draft): Record<string, string> | null {
   try {
-    const bg = d.values && /^#[0-9A-F]{6}$/.test(d.values.background) ? d.values.background : null;
-    // 바탕이 어두운 레퍼런스(밤 화면)는 어두운 바탕용 계산으로 나머지 역할을 채운다 (흰 바탕 계산의 어두운 글자는 어두운 바탕에서 읽히지 않음)
-    const dark = !!bg && contrastOf(bg, "#FFFFFF") > contrastOf(bg, "#000000");
-    const scheme = { ...schemeFromSeed(d.seed, d.variant, dark) };
-    if (d.values && /^#[0-9A-F]{6}$/.test(d.values.primary)) {
-      scheme.primary = d.values.primary;
-      // 주 색을 분석 값으로 덮으면 그 위 글자는 계산한 색, 흰색, 짙은 글자 가운데 대비가 가장 큰 것
-      const light = schemeFromSeed(d.seed, d.variant, false);
-      scheme.onPrimary = [scheme.onPrimary, "#FFFFFF", light.onSurface].reduce((a, b) => (contrastOf(b, scheme.primary) > contrastOf(a, scheme.primary) ? b : a));
-    }
-    if (bg) scheme.surface = bg;
-    return scheme;
+    return paletteWithOverrides(d.seed, d.variant, { ...(d.values?.primary ? { primary: d.values.primary } : {}), ...(d.values?.background ? { surface: d.values.background } : {}) });
   } catch {
     return null;
   }

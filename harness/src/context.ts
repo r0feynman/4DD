@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { loadConfig } from "./config.ts";
 import { CODE_CONNECT_FILE, FRAMES_DIR, THEME_FILE, TOKENS_FILE } from "./design.ts";
 import { taskPlatforms, taskStartRef, GATE_DIR } from "./gate.ts";
-import { COLOR_COMMAND } from "./adapters.ts";
+import { COLOR_COMMAND, FONT_COMMAND } from "./adapters.ts";
 import { COLOR_VARIANTS } from "./color.ts";
 import { chosenDraft } from "./draftplan.ts";
 import { git } from "./git.ts";
@@ -713,7 +713,12 @@ function planWork(root: string, node: NodeDef, feature: string, task: string | n
       [
         "### 색 계산 (Material 색 계산 도구, 하네스 명령)",
         `\`${COLOR_COMMAND} --seed <#RRGGBB> [--variant ${COLOR_VARIANTS.join("|")}]\``,
-        "주 색 하나를 정해 이 명령을 부르면 Material 3 색 역할(tokens.json의 `color`에 그대로 넣을 JSON)과 글자·바탕 대비가 나옵니다. 색 역할은 이 값을 그대로 쓰고, 근거 기록의 `- color:` 줄에 `seed #RRGGBB <계산 방식>`을 적습니다. 관문이 그 주 색으로 다시 계산해 견줍니다.",
+        "주 색 하나를 정해 이 명령을 부르면 Material 3 색 역할(tokens.json의 `color`에 그대로 넣을 JSON)과 글자·바탕 대비가 나옵니다. 색 역할은 이 값을 그대로 쓰고, 근거 기록의 `- color:` 줄에 `seed #RRGGBB <계산 방식>`을 적습니다. 관문이 그 주 색으로 다시 계산해 견줍니다. 고른 시안에 분석 값이 있으면 `--primary <values.primary> --surface <values.background>`를 더하고, 명령이 알려 준 대로 color 줄에 「덮어씀 …」을 적습니다.",
+      ].join("\n"),
+      [
+        "### 글꼴 넣기 (하네스 명령, 글꼴 목록과 해시 확인)",
+        `\`${FONT_COMMAND} fetch --id <글꼴 id>\``,
+        "하네스 글꼴 목록(`" + FONT_COMMAND + " list`)의 글꼴을 굵기별 파일로 받아 sha256을 확인하고 `mobile/assets/fonts/`에 둡니다(라이선스 파일과 함께). 출력에 expo-font 이름과 Figma 글꼴 이름이 나옵니다.",
       ].join("\n"),
     );
   }
