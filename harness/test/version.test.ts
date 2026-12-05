@@ -7,7 +7,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { renderLearningReport, ruleEffects, versionRows } from "../src/learn.ts";
 import { appendEvent, readEvents, type LedgerEvent } from "../src/ledger.ts";
 import { allowedCauses, claimableCauses, failRoute, loadNodes, NodesError, parseNodes } from "../src/nodes.ts";
-import { checkRange, checkStaged, compareVersions, judgeChange, parseVersion, versionedFiles } from "../src/version.ts";
+import { checkRange, checkStaged, compareVersions, harnessRepo, judgeChange, parseVersion, versionedFiles } from "../src/version.ts";
 
 const nodes = loadNodes();
 const temps: string[] = [];
@@ -88,6 +88,40 @@ describe("하네스 버전 규칙 (조각 5)", () => {
     // 새 가지의 첫 푸시(기준이 0): 끝 커밋 하나만 봄
     expect(checkRange("0000000000000000000000000000000000000000", "HEAD", repo).bad).toEqual([bad]);
     expect(checkRange(base, "HEAD~1", repo).ok).toBe(true);
+  });
+});
+
+describe("다른 작업 폴더(worktree)의 pre-commit (2026-12-05 찾음)", () => {
+  it("git이 훅에 GIT_DIR을 넘겨도 하네스 폴더의 저장소 최상위를 바르게 찾아 버전을 올리지 않은 변경을 막는다", () => {
+    const top = tempDir("4dd-version-wt-");
+    const g = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+    const put = (root: string, rel: string, text: string) => {
+      mkdirSync(dirname(join(root, rel)), { recursive: true });
+      writeFileSync(join(root, rel), text);
+    };
+    g(top, "init", "-q", "-b", "main");
+    g(top, "config", "user.email", "t@example.com");
+    g(top, "config", "user.name", "t");
+    put(top, "harness/nodes/nodes.yaml", "version: 0.2.0\n");
+    put(top, "harness/src/run.ts", "export const a = 1;\n");
+    g(top, "add", "-A");
+    g(top, "commit", "-q", "-m", "처음");
+    const wt = join(top, "..", `${top.split("/").pop()}-wt`);
+    g(top, "worktree", "add", "-q", "--detach", wt, "HEAD");
+    put(wt, "harness/src/run.ts", "export const a = 2;\n");
+    g(wt, "add", "-A");
+    const gitDir = g(wt, "rev-parse", "--absolute-git-dir");
+    const prev = process.env.GIT_DIR;
+    process.env.GIT_DIR = gitDir;
+    try {
+      const r = checkStaged(harnessRepo(join(wt, "harness")));
+      expect(r.ok).toBe(false);
+      expect(r.detail).toContain("harness/src/run.ts");
+    } finally {
+      if (prev === undefined) delete process.env.GIT_DIR;
+      else process.env.GIT_DIR = prev;
+      rmSync(wt, { recursive: true, force: true });
+    }
   });
 });
 

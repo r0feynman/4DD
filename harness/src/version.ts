@@ -10,7 +10,7 @@
 
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
-import { join, relative } from "node:path";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 /** 이 하네스 폴더 (src/의 한 단계 위) */
@@ -72,7 +72,18 @@ export function judgeChange(changed: string[], before: string | null, after: str
   return { ok: true, detail: `${label}: 하네스 파일 ${touched.length}개가 바뀌었고 버전을 ${before ?? "(없음)"} → ${after}로 올렸습니다` };
 }
 
-const run = (top: string, args: string[]): string => execFileSync("git", ["-C", top, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 64 * 1024 * 1024 });
+/**
+ * git이 훅을 부를 때 넘기는 GIT_DIR 등을 뺀다 (2026-12-05 찾음: 다른 작업 폴더(worktree)의 pre-commit에서 GIT_DIR이 있으면
+ * `git -C <하네스 폴더> rev-parse --show-toplevel`이 하네스 폴더를 최상위로 알려, 바뀐 하네스 파일을 못 보고 통과시킴).
+ * 커밋할 내용을 담은 GIT_INDEX_FILE은 그대로 두되 절대 경로로 바꾼다
+ */
+function gitEnv(): NodeJS.ProcessEnv {
+  const env = { ...process.env };
+  for (const k of ["GIT_DIR", "GIT_WORK_TREE", "GIT_PREFIX", "GIT_COMMON_DIR"]) delete env[k];
+  if (env.GIT_INDEX_FILE && !isAbsolute(env.GIT_INDEX_FILE)) env.GIT_INDEX_FILE = resolve(process.cwd(), env.GIT_INDEX_FILE);
+  return env;
+}
+const run = (top: string, args: string[]): string => execFileSync("git", ["-C", top, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 64 * 1024 * 1024, env: gitEnv() });
 const tryShow = (top: string, spec: string): string | null => {
   try {
     return run(top, ["show", spec]);
