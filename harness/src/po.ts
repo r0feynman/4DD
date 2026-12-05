@@ -10,11 +10,12 @@
 // 하네스가 띄운 작업 세션(FOURDD_NODE가 있음)에서는 아무것도 하지 않는다. 승인을 에이전트가 남길 수 없게 하기 위해서다.
 
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, rmSync, statSync, truncateSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadConfig } from "./config.ts";
 import { imageExt, MAX_REFS, REFS_DIR, refFiles, type IncomingImage } from "./designref.ts";
 import { applyChosenDraft, draftRoundPages, draftsForPage } from "./drafts.ts";
+import { decodeBlind, type BlindKey } from "./blind.ts";
 import { chosenDraft, draftPlan, draftsPending } from "./draftplan.ts";
 import { approvedScreenFeatures } from "./design.ts";
 export { approvedScreenFeatures };
@@ -79,10 +80,39 @@ function saveText(root: string, id: string, text: string): string {
   return sha256(text.trim()).slice(0, 12);
 }
 
+/** PO 창구가 커밋하는 곳: 원장과 사람의 말(.4dd), 스펙·스토리·제품 목표(specs), 좋은 화면 예(design/references). 작업 폴더의 다른 변경은 올리지 않는다 */
+export const PO_COMMIT_PATHS = [DIR, "specs", REFS_DIR];
+
+/** 이 명령이 시작할 때의 원장 크기와 사람 글 (커밋이 막히면 이 명령이 붙인 것을 되돌림) */
+const ops = new Map<string, { size: number; human: Set<string> }>();
+function beginOp(root: string): void {
+  const file = join(root, DIR, "events.jsonl");
+  const dir = join(root, HUMAN_DIR);
+  ops.set(root, { size: existsSync(file) ? statSync(file).size : 0, human: new Set(existsSync(dir) ? readdirSync(dir) : []) });
+}
+
 /** feature: 제품 목표(N00)의 커밋이면 null */
 function commit(root: string, node: string, feature: string | null, subject: string, trailers: string[]): string {
-  git(root, ["add", "-A"]);
-  git(root, ["commit", "-q", "--allow-empty", "-m", [subject, "", `4DD-Node: ${node}`, ...trailers].join("\n")], { FOURDD_NODE: node, ...(feature ? { FOURDD_FEATURE: feature } : {}) });
+  const paths = PO_COMMIT_PATHS.filter((p) => existsSync(join(root, p)));
+  try {
+    git(root, ["add", "-A", "--", ...paths]);
+    git(root, ["commit", "-q", "--allow-empty", "-m", [subject, "", `4DD-Node: ${node}`, ...trailers].join("\n")], { FOURDD_NODE: node, ...(feature ? { FOURDD_FEATURE: feature } : {}) });
+  } catch (e) {
+    // 커밋이 막히면 이 명령이 원장에 붙인 줄과 새로 쓴 사람 글을 되돌린다 (원장에 먼저 붙어 남지 않게, 2026-12-04 5차 실행에서 찾음)
+    const op = ops.get(root);
+    const file = join(root, DIR, "events.jsonl");
+    if (op && existsSync(file) && statSync(file).size > op.size) truncateSync(file, op.size);
+    const dir = join(root, HUMAN_DIR);
+    if (op && existsSync(dir)) for (const f of readdirSync(dir)) if (!op.human.has(f)) rmSync(join(dir, f), { force: true });
+    try {
+      git(root, ["reset", "-q"]);
+    } catch {
+      // 되돌리기의 실패는 원래 오류를 가리지 않는다
+    }
+    loadState(root);
+    const why = String((e as { stderr?: string }).stderr ?? (e as Error).message).trim().split("\n").filter((l) => /\[4DD\]|막았|fatal|error/i.test(l)).slice(0, 4).join(" / ");
+    throw new PoError(`커밋이 막혀 이 명령이 남긴 것을 원장에서 되돌렸습니다: ${why || (e as Error).message.split("\n")[0]}`);
+  }
   return git(root, ["rev-parse", "HEAD"]).trim();
 }
 
@@ -192,6 +222,7 @@ function refuseAsOpinion(root: string, nodes: NodeSet, node: string, reviewId: s
  */
 export function recordOpinion(root: string, reviewId: string, quote: string, who: Speaker & { on?: string }, env: NodeJS.ProcessEnv = process.env): string {
   refuseInSession(env);
+  beginOp(root);
   if (!quote.trim()) throw new PoError("댓글을 그대로 남겨야 합니다 (--quote \"…\")");
   if (!who.who?.trim()) throw new PoError("댓글을 단 사람(--who)이 있어야 합니다");
   if (who.on && !/^[RSTP]\d+$/.test(who.on)) throw new PoError(`--on은 카드 ID(R4, S5, T6, P1) 하나입니다: ${who.on}`);
@@ -292,6 +323,7 @@ function saveReferences(root: string, H: string, node: string, photos: ProductPh
  */
 export function tellProduct(root: string, text: string, who: Speaker = {}, env: NodeJS.ProcessEnv = process.env, photos?: ProductPhotos): string {
   refuseInSession(env);
+  beginOp(root);
   if (!text.trim()) throw new PoError("만들 서비스를 적은 PO의 말이 필요합니다");
   const nodes = loadNodes();
   const H = nodes.version;
@@ -316,6 +348,7 @@ export function tellProduct(root: string, text: string, who: Speaker = {}, env: 
 
 export function tellStory(root: string, feature: string, text: string, who: Speaker = {}, env: NodeJS.ProcessEnv = process.env): string {
   refuseInSession(env);
+  beginOp(root);
   const nodes = loadNodes();
   const H = nodes.version;
   if (!FEATURE_NAME.test(feature)) throw new PoError(`기능 이름은 영문 소문자, 숫자, -만 씁니다 (예: password-reset): ${feature}`);
@@ -410,6 +443,7 @@ export interface ReviewBuilt {
 
 export function buildReview(root: string, env: NodeJS.ProcessEnv = process.env): ReviewBuilt {
   refuseInSession(env);
+  beginOp(root);
   const nodes = loadNodes();
   const { state } = loadState(root);
   const w = waitingReview(root, nodes, state);
@@ -445,6 +479,7 @@ export function buildReview(root: string, env: NodeJS.ProcessEnv = process.env):
  */
 export function buildDraftRoundPage(root: string, round: number, env: NodeJS.ProcessEnv = process.env): { id: string; file: string; title: string; url?: string } {
   refuseInSession(env);
+  beginOp(root);
   const nodes = loadNodes();
   const { events } = readEvents(root);
   const page = draftRoundPages(events).get(round);
@@ -468,6 +503,7 @@ function lastBuilt(events: LedgerEvent[], node?: string): ReviewEvent | undefine
 /** 검토 페이지를 아티팩트로 게시한 주소를 남긴다 (사람 대기 시간을 재는 시작점) */
 export function recordPublished(root: string, url: string, reviewId?: string, env: NodeJS.ProcessEnv = process.env): string {
   refuseInSession(env);
+  beginOp(root);
   const nodes = loadNodes();
   const { events } = readEvents(root);
   const built = reviewId ? events.find((e): e is ReviewEvent => e.type === "review" && e.action === "built" && e.id === reviewId) : lastBuilt(events);
@@ -487,6 +523,7 @@ export function recordPublished(root: string, url: string, reviewId?: string, en
  */
 export function buildLearnReview(root: string, env: NodeJS.ProcessEnv = process.env): ReviewBuilt {
   refuseInSession(env);
+  beginOp(root);
   const nodes = loadNodes();
   const { state } = loadState(root);
   // 이미 열린 스프린트에서 쓰이기 시작한 승격된 줄도 공통 층 제안으로 올린다 (조각 5 9단계)
@@ -582,6 +619,7 @@ function harnessNote(c: { touched: boolean; bumped: string | null }): string {
 /** 4dd learn retire|keep|common: 사람이 학습 항목을 하나씩 정함 (승격 검토 페이지의 고칠 점이나 채팅). PO 창구가 부른다 */
 export function decideLearnings(root: string, action: "retire" | "keep" | "common", ids: string[], quote: string, who: Speaker & { review?: string } = {}, env: NodeJS.ProcessEnv = process.env): string {
   refuseInSession(env);
+  beginOp(root);
   if (!ids.length) throw new PoError("정할 학습 항목 ID를 적습니다 (예: L5)");
   if (!quote.trim()) throw new PoError("PO의 말(까닭)을 그대로 남겨야 합니다 (--reason \"…\")");
   const nodes = loadNodes();
@@ -601,6 +639,28 @@ export function decideLearnings(root: string, action: "retire" | "keep" | "commo
   appendEvent(root, H, { type: "commit", sha, node: "N44", task: null });
   const note = action === "common" ? harnessNote({ touched: true, bumped: (r as { bumped?: string | null }).bumped ?? null }) : "";
   return `${r.done.join(", ")}을 ${action === "retire" ? "퇴역시켰습니다" : action === "keep" ? "그대로 두었습니다 (제안을 지움)" : "공통 층(시험 중)으로 올렸습니다"}${r.problems.length ? ` · ${r.problems.join(" · ")}` : ""}. 다음 스프린트를 열 때부터 적용됩니다${note}`;
+}
+
+// ---------------------------------------------------------------- 가린 비교의 오너 답 (조각 6)
+
+/**
+ * 4dd blind --decode … --root: 오너가 가린 비교 페이지에서 보낸 답을 풀어 원장에 남긴다 (사람 글과 결과 숫자).
+ * 어느 하네스 버전이 오너에게 더 나았는지가 원장에 남아 회고·보고서가 볼 수 있다
+ */
+export function recordBlind(root: string, key: BlindKey, quote: string, who: Speaker = {}, env: NodeJS.ProcessEnv = process.env): string {
+  refuseInSession(env);
+  beginOp(root);
+  const nodes = loadNodes();
+  const r = decodeBlind(key, quote);
+  const picked = r.picks.filter((p) => p.picked);
+  const { events } = readEvents(root);
+  if (who.comment && commentUsed(events, who.comment)) throw new PoError(`이미 옮긴 댓글입니다: ${who.comment}`);
+  const id = nextId(events, "HU");
+  const hash = saveText(root, id, quote);
+  appendEvent(root, nodes.version, { type: "human", id, node: "N04", task: null, kind: "blind", text_hash: hash, by: who.by ?? "po", channel: who.channel ?? "chat", ...whoHash(who.who), ...(who.comment ? { comment: who.comment } : {}), blind: { id: key.id, new: picked.filter((p) => p.picked === "new").length, picked: picked.length, of: key.pairs.length, overall: r.overall, old_harness: key.old.harness, new_harness: key.new.harness } });
+  const sha = commit(root, "N04", null, `가린 비교 ${key.id}의 오너 답 (${picked.filter((p) => p.picked === "new").length}/${picked.length} 새 하네스)`, [`4DD-Human: ${id}`]);
+  appendEvent(root, nodes.version, { type: "commit", sha, node: "N04", task: null });
+  return `${id} 가린 비교 ${key.id}의 답을 남겼습니다: 새 하네스(${key.new.harness}) 쪽 ${picked.filter((p) => p.picked === "new").length}/${picked.length} · 전체 ${r.overall === "ready" ? "완성 선언해도 됨" : r.overall === "not_yet" ? "아직" : "답 없음"}`;
 }
 
 // ---------------------------------------------------------------- 4dd human approve|reject --review
@@ -623,6 +683,7 @@ function checkReview(root: string, nodes: NodeSet, reviewId: string): Waiting & 
  */
 export function requestDrafts(root: string, reviewId: string, quote: string, who: Speaker = {}, env: NodeJS.ProcessEnv = process.env): string {
   refuseInSession(env);
+  beginOp(root);
   const nodes = loadNodes();
   const H = nodes.version;
   const { events } = readEvents(root);
@@ -668,6 +729,7 @@ export function requestDrafts(root: string, reviewId: string, quote: string, who
 
 export function approveReview(root: string, reviewId: string, quote: string, who: Speaker = {}, env: NodeJS.ProcessEnv = process.env): string {
   refuseInSession(env);
+  beginOp(root);
   if (!quote.trim()) throw new PoError("PO의 말을 그대로 남겨야 합니다 (--quote \"…\")");
   const learnPage = readEvents(root).events.find((e): e is ReviewEvent => e.type === "review" && e.action === "built" && e.id === reviewId && e.page === "learn");
   if (learnPage) return approveLearnReview(root, learnPage, quote, who);
@@ -767,6 +829,7 @@ export interface RejectOptions extends Speaker {
 
 export function rejectReview(root: string, reviewId: string, quote: string, opts: RejectOptions = {}, env: NodeJS.ProcessEnv = process.env): string {
   refuseInSession(env);
+  beginOp(root);
   if (!quote.trim()) throw new PoError("PO의 말을 그대로 남겨야 합니다 (--quote \"…\")");
   const learnPage = readEvents(root).events.find((e): e is ReviewEvent => e.type === "review" && e.action === "built" && e.id === reviewId && e.page === "learn");
   if (learnPage) return fixLearnReview(root, learnPage, quote, opts);
@@ -863,6 +926,7 @@ export interface FeedbackOptions {
  */
 export function recordFeedback(root: string, reviewId: string, quote: string, opts: FeedbackOptions = {}, env: NodeJS.ProcessEnv = process.env): string {
   refuseInSession(env);
+  beginOp(root);
   if (!quote.trim()) throw new PoError("PO나 이해관계자의 말을 그대로 남겨야 합니다 (--quote \"…\"). 할 말이 없으면 「의견 없음」도 답입니다");
   const nodes = loadNodes();
   const H = nodes.version;
@@ -940,6 +1004,7 @@ export interface SampleAnswerOptions extends Speaker {
  */
 export function answerSample(root: string, reviewId: string, sampleId: string | null, quote: string, opts: SampleAnswerOptions = {}, env: NodeJS.ProcessEnv = process.env): string {
   refuseInSession(env);
+  beginOp(root);
   if (!quote.trim()) throw new PoError('표본의 답을 그대로 남깁니다 (--quote "그대로" 또는 고칠 점)');
   const nodes = loadNodes();
   const H = nodes.version;

@@ -194,7 +194,7 @@ export const EventSchema = z.discriminatedUnion("type", [
      * product: PO가 만들 서비스를 말함 (조각 4, 4dd product). 그 말이 N00의 입력이다
      * · opinion: 설정의 PO가 아닌 사람이 검토 페이지에서 보낸 승인·고칠 점 (조각 4 7단계). 의견으로만 남고 기다림을 풀지 않는다
      */
-    kind: z.enum(["approve", "edit", "hint", "reject", "reclassify", "hold", "story", "product", "opinion", "drafts"]),
+    kind: z.enum(["approve", "edit", "hint", "reject", "reclassify", "hold", "story", "product", "opinion", "drafts", "blind"]),
     reason: Cause.optional(),
     /** reclassify일 때 바로잡은 원인, reject(N04)일 때 고칠 곳의 원인 */
     cause: Cause.optional(),
@@ -229,6 +229,8 @@ export const EventSchema = z.discriminatedUnion("type", [
     draft: z.string().regex(/^r\d+\/[A-Z]$/).optional(),
     /** PO가 제품 목표의 말과 함께 준 좋은 화면 예 (조각 6 2단계, 4dd product): PO 창구가 design/references/에 넣은 파일과 해시, 받은 순서 */
     photos: z.array(FileHash).min(1).max(5).optional(),
+    /** 가린 전후 비교의 오너 답 (조각 6, kind blind): 비교 ID, 새 하네스 쪽을 고른 화면 수, 고른 화면 수, 전체 평가 */
+    blind: z.strictObject({ id: z.string().min(1), new: z.number().int().min(0), picked: z.number().int().min(0), of: z.number().int().min(1), overall: z.enum(["ready", "not_yet"]).nullable(), old_harness: z.string(), new_harness: z.string() }).optional(),
   }),
   /** 사람 승인이나 스토리를 기다리기 시작함 (조각 2). 기다리는 동안 지휘 프로그램은 돌지 않는다 */
   z.strictObject({ type: z.literal("await_human"), ...Common, node: Node, task: Task.nullable(), feature: Feature.optional(), sprint: Sprint.optional(), reason: z.enum(["review", "story", "not_ready"]) }),

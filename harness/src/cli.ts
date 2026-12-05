@@ -27,7 +27,7 @@ import { bashViolation, canSessionWrite } from "./lock.ts";
 import { CAUSES, getNode, loadNodes, type Cause } from "./nodes.ts";
 import { loadState, type State } from "./state.ts";
 import { checkProject, formatIssues, nextIds } from "./trace.ts";
-import { answerSample, approveReview, buildDraftRoundPage, buildLearnReview, buildReview, decideLearnings, PoError, recordFeedback, recordOpinion, recordPublished, rejectReview, requestDrafts, tellProduct, tellStory, type Speaker } from "./po.ts";
+import { answerSample, approveReview, buildDraftRoundPage, recordBlind, buildLearnReview, buildReview, decideLearnings, PoError, recordFeedback, recordOpinion, recordPublished, rejectReview, requestDrafts, tellProduct, tellStory, type Speaker } from "./po.ts";
 import { checkProductLinks, readProduct } from "./product.ts";
 import { chatImages, chatTranscript, imageExt, MAX_REFS, nameFitsFormat, pathImages, type IncomingImage } from "./designref.ts";
 import { writeProgress } from "./progress.ts";
@@ -824,6 +824,8 @@ function main(argv: string[]): number {
       const decode = str(opt.decode);
       if (decode) {
         const key = JSON.parse(readFileSync(resolve(decode), "utf8")) as BlindKey;
+        // --root가 있으면 그 프로젝트 원장에 오너의 답을 남긴다 (조각 6, 2026-12-05)
+        if (str(opt.root)) out(recordBlind(resolve(str(opt.root)!), key, pos.join(" "), speaker(opt)));
         const r = decodeBlind(key, pos.join(" "));
         const pct = r.newShare === null ? "-" : `${Math.round(r.newShare * 100)}%`;
         out([`비교 ${key.id}: 새 하네스 쪽을 고른 화면 ${r.picks.filter((p) => p.picked === "new").length}/${r.picks.filter((p) => p.picked).length} (${pct}) · 전체: ${r.overall === "ready" ? "완성 선언해도 됨" : r.overall === "not_yet" ? "아직" : "답 없음"}`, ...r.picks.map((p) => `- ${p.n} ${p.title}: ${p.picked === "new" ? "새 하네스" : p.picked === "old" ? "지금 하네스" : "고르지 않음"}`), ...(r.comment ? [`한마디: ${r.comment}`] : [])].join("\n"));
@@ -836,7 +838,7 @@ function main(argv: string[]): number {
       const outDir = str(opt.out);
       const feature = str(opt.feature);
       if (!oldRoot || !newRoot || !pairsFile || !outDir || !(feature || (str(opt["feature-old"]) && str(opt["feature-new"])))) {
-        err('사용법: 4dd blind --old <지금 하네스 프로젝트> --new <새 하네스 프로젝트> --feature <기능> --pairs <짝.json> --out <폴더> [--id CMP1] [--story "<스토리 이름>"]\n       4dd blind --decode <열쇠.json> "<오너의 답>"');
+        err('사용법: 4dd blind --old <지금 하네스 프로젝트> --new <새 하네스 프로젝트> --feature <기능> --pairs <짝.json> --out <폴더> [--id CMP1] [--story "<스토리 이름>"]\n       4dd blind --decode <열쇠.json> "<오너의 답>" [--root <프로젝트> --channel page --who <보낸 사람> --comment <댓글 ID>]');
         return 1;
       }
       const harnessOf = (root: string) => readEvents(resolve(root)).events.filter((e) => e.type === "node_end" && e.node === "N03F").at(-1)?.harness ?? "-";

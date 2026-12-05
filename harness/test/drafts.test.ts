@@ -1,6 +1,6 @@
 // 조각 6 6단계 (2026-12-04 오너 결정): 시안 3개. 레퍼런스 차례(웹) → 시안 차례(시안마다 한 차례) → 관문 → 시안 리뷰 → 제품 목표 검토 페이지에서
 // PO가 고르거나 「새 시안 3개 다시」·「이 시안 다듬기」를 거듭함 → 고른 시안이 브랜드 방향과 레퍼런스가 되고 디자인 노드가 따름 (각본)
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { PNG } from "pngjs";
@@ -415,6 +415,32 @@ describe("하네스를 고친 뒤 다시 돌 때", () => {
     expect(ends()).toEqual(["research:pass", "drafts:fail", "drafts:pass"]);
     const after = a.calls.slice(before).filter((c) => c.env.FOURDD_NODE === "N00F");
     expect(after.map((c) => (c.readOnly ? "review" : c.figma ? "draw" : "?"))).toEqual(["review"]);
+  });
+});
+
+describe("PO 창구의 커밋 (2026-12-04 5차 실행에서 찾음)", () => {
+  it("PO 창구는 원장·스펙·좋은 화면 예만 커밋하고, 커밋이 막히면 이 명령이 원장에 붙인 것을 되돌린다", () => {
+    const root = join(mkdtempSync(join(tmpdir(), "4dd-po-commit-")), "proj");
+    initProject(root, { from: fixtureDir("login-app"), install: false });
+    tellProduct(root, "회원 가입하고 로그인하는 앱을 만들고 싶어요", SCRIPT, ENV);
+    expect(runLoop({ root, adapter: agent() }).reason).toBe("wait_human");
+    const rv = buildReview(root, ENV);
+    // 사람이 넣어 둔 후보 파일(design/drafts/…/candidates)은 PO 창구 커밋에 들지 않는다
+    mkdirSync(join(root, "design/drafts/r2/candidates"), { recursive: true });
+    writeFileSync(join(root, "design/drafts/r2/candidates/c1.png"), THUMB);
+    expect(requestDrafts(root, rv.id, "더 밝게", SCRIPT, ENV)).toMatch(/HU\d+ 새 시안 3개/);
+    expect(git(root, ["status", "--porcelain", "--", "design/drafts/r2/candidates"]).trim()).toBe("?? design/drafts/r2/candidates/");
+    expect(git(root, ["status", "--porcelain", "--", ".4dd/human"]).trim()).toBe("");
+    // N00이 커밋할 수 없는 스펙 파일이 있으면 커밋이 막히고, 원장과 사람 글은 명령 전 그대로
+    mkdirSync(join(root, "specs/other"), { recursive: true });
+    writeFileSync(join(root, "specs/other/spec.md"), "# 다른 기능\n");
+    const before = readFileSync(join(root, ".4dd/events.jsonl"), "utf8");
+    const humans = readdirSync(join(root, ".4dd/human")).sort();
+    expect(() => requestDrafts(root, rv.id, "한 번 더", { by: "po", channel: "chat" }, ENV)).toThrow(/커밋이 막혀 이 명령이 남긴 것을 원장에서 되돌렸습니다/);
+    expect(readFileSync(join(root, ".4dd/events.jsonl"), "utf8").startsWith(before)).toBe(true);
+    expect(readEvents(root).events.filter((e) => e.type === "human" && e.kind === "drafts")).toHaveLength(1);
+    expect(readdirSync(join(root, ".4dd/human")).sort()).toEqual(humans);
+    expect(git(root, ["diff", "--cached", "--name-only"]).trim()).toBe("");
   });
 });
 
