@@ -95,6 +95,7 @@
 | 5 | 디자인 하네스가 알아서 (2026-12-04 오너 결정) | 끝 (화면 패턴 `design/patterns/login.md`·`form.md`와 맥락 항목 `screen_patterns`, 색 계산 `@material/material-color-utilities` 0.3.0과 `4dd color`, `design_contrast`가 근거 기록의 seed로 다시 계산, N00 브랜드 방향 초안, 사진 길은 선택, 버전 0.20.0) |
 | 6 | 시안 3개 (2026-12-04 오너 결정) | 끝 (N00F 부분 차례 research(웹)·drafts(시안마다 한 차례), 원장 `part`·`round`, `design/drafts/r<차례>/`, 관문 `drafts_complete`, 시안 리뷰와 추천 `review.json`, 제품 목표 검토 페이지의 시안 카드·무드보드·차례 비용, `4dd drafts again|refine`, `4dd human approve --draft`, 고른 시안을 브랜드 방향·`design/references/`로, 맥락 항목 `draft`, 버전 0.21.0) |
 | 7 | 실제 실행 Claude: 「로그인 화면」 전후와 오너 평가 | 끝 (2026-12-05, 가린 비교 6/6 새 하네스·「완성 선언해도 됨」; 뒤이어 번호 목록 물을 것·worktree 버전 검사·replay 남은 서버·PO 창구 커밋 범위와 원장 되돌림·`4dd blind --decode --root`, 버전 0.32.0~0.35.0). 실행 중 오너 의견으로 고침: 시안 페이지 버튼(카드마다 의견, 어느 버튼이든 모두 보냄, 보낸 글·잠긴 까닭, 차례 중에 더한 말로 차례 다시, 버전 0.22.0), 레퍼런스를 제대로 파악하기(레퍼런스 먼저·같은 종류의 실제 앱 화면 3~5장·분석 카드 `analysis/<ID>.json`과 `4dd measure`·분석 값을 시안의 `values`로·글꼴 목록 `design/fonts.json`·닮음 대조 `resemblance`와 새 P1·모방 규칙 좁힘·시안 페이지의 레퍼런스 → 뽑은 값 → 적용한 곳, 버전 0.23.0; 어두운 바탕 시안의 팔레트·색 계열 규칙·고친 뒤 지나는 시안은 다시 그리지 않음, 버전 0.24.0; 시안 차례마다 새 아티팩트·제목 「시안 N차」·앞뒤 차례 링크·`4dd review --round <n>`(지난 차례 잠금), 버전 0.25.0; JPEG 레퍼런스(`jpeg-js` 0.4.4, 재기·관문·줄이기, 원장 `loaded[].skipped`), 버전 0.26.0; 리뷰에서 걸린 시안은 관문을 지나도 다시 그림, 버전 0.27.0; 시작 화면의 뜻·PO가 정한 두 장·지어낸 기능 금지·PO가 정한 서비스·사람이 넣은 후보, 버전 0.27.1; 묶음 모자람 보고·둥글기 어림값 비워 둠, 버전 0.28.0; 잰 팔레트에 작은 강조색, 버전 0.29.0; 시안 값은 다시 잰 레퍼런스와 견줌, 버전 0.30.0; 고른 차례 잠금·`4dd font fetch`(해시 확인)·고른 시안 색 덮어쓰기와 `design_contrast`, 버전 0.31.0) |
+| 8 | 실제 실행 Codex: 같은 전후와 오너 평가 | 진행 중 (2026-12-05 시작. Figma 하루 상한을 하네스가 지킴: 원장의 호출을 UTC·미국 서부 날짜로 세어 많은 쪽, 닿았거나 지난번만큼 쓰면 넘을 때 Figma 노드를 시작하지 않음, Claude 세션 안은 훅이 막음, 설정 `figma.daily_limit`(기본 200)·`figma.count_with`, `4dd figma usage`; Codex 시안 차례의 Figma 호출 수 빠짐 고침, 버전 0.36.0) |
 
 #### 하네스 버전 올리는 법 (조각 5)
 
@@ -139,6 +140,7 @@ src/po.ts                   PO 창구의 사람 명령: 4dd story, 4dd review, �
 src/device.ts               가상 기기 띄우기·끄기 (4dd device, 조각 3)
 src/design.ts               디자인 산출물 형식과 관문 검사: 토큰, Code Connect, 화면 상태, 프레임 (조각 3)
 src/figma.ts                Figma 연결 확인 (4dd figma check --agent, 조각 3)
+src/figmalimit.ts           Figma 하루 상한: 원장의 호출을 UTC·미국 서부 날짜로 세어 많은 쪽, 닿으면 Figma 노드를 시작하지 않음 (4dd figma usage, 조각 6)
 src/visual.ts               화면 비교: 찍은 화면과 고정한 프레임 이미지 (N26F, 조각 3)
 src/review.ts               검토 페이지 HTML (N04 스펙·시나리오, N15 목표·백로그·설계, N00 제품 목표, N33 스프린트 리뷰)
 src/feedback.ts             스프린트 리뷰 피드백: 분류 형식과 관문, 다음 스프린트의 스토리, 다시 연 기능 (N33, 조각 4)

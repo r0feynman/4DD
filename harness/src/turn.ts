@@ -667,7 +667,8 @@ export function scoreText(s: ReviewScores): string {
 
 /** 이 노드 실행(그린 세션과 리뷰 세션)에서 훅이 본 Figma 도구 호출 수 (조각 3) */
 export function countFigmaCalls(events: LedgerEvent[], runId: string): { read: number; write: number } {
-  const calls = events.filter((e): e is Extract<LedgerEvent, { type: "hook_run" }> => e.type === "hook_run" && e.check === "figma" && e.run === runId);
+  // 하루 상한으로 막힌 호출은 세지 않는다 (조각 6 8단계)
+  const calls = events.filter((e): e is Extract<LedgerEvent, { type: "hook_run" }> => e.type === "hook_run" && e.check === "figma" && e.run === runId && e.result !== "blocked");
   const write = calls.filter((e) => FIGMA_WRITE_TOOLS.includes((e.target ?? "").split("__").at(-1) ?? "")).length;
   return { read: calls.length - write, write };
 }

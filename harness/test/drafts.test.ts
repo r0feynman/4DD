@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { PNG } from "pngjs";
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { claudeArgs, codexArgs, type Adapter, type TurnRequest, type TurnResult } from "../src/adapters.ts";
 import { loadConfig } from "../src/config.ts";
 import { buildContext } from "../src/context.ts";
@@ -504,5 +504,56 @@ describe("시안 관문", () => {
     put("design/drafts/r1/C-main.png", THUMB);
     draft("C", { screens: [{ title: "시작", image: "design/drafts/r1/C-start.png" }] });
     expect(checkDrafts(root, 1, ["C"]).detail).toMatch(/screens는 \{title, image\} 두 장/);
+  });
+});
+
+describe("Figma 하루 상한 (조각 6 8단계, 오너 결정 2026-12-05)", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("상한에 닿았으면 레퍼런스 차례(웹)까지만 돌고 시안 차례(Figma)는 시작하지 않으며, 다음 날 4dd run으로 이어 간다", () => {
+    const root = join(mkdtempSync(join(tmpdir(), "4dd-drafts-figma-")), "proj");
+    initProject(root, { from: fixtureDir("login-app"), install: false });
+    tellProduct(root, "회원 가입하고 로그인하는 앱을 만들고 싶어요", SCRIPT, ENV);
+    // 같은 날 다른 실행이 Figma를 200번 씀 (중간에 꺼져 node_end가 없는 실행의 훅 기록)
+    for (let i = 0; i < 200; i++) {
+      const { events } = readEvents(root);
+      appendEvent(root, nodes.version, { type: "hook_run", id: nextId(events, "HR"), hook: "claude.pre_tool", check: "figma", run: "NR900", target: "mcp__figma-4dd__get_screenshot", result: "allowed" });
+    }
+    const a = agent();
+    const r = runLoop({ root, adapter: a });
+    expect(r.reason, r.message).toBe("paused");
+    expect(r.message).toContain("Figma 하루 상한에 닿았습니다. N00F (시안 차례)을 시작하지 않고 멈춥니다");
+    const starts = () => readEvents(root).events.filter((e) => e.type === "node_start" && e.node === "N00F").length;
+    expect(starts()).toBe(1);
+    expect(a.calls.filter((c) => c.env.FOURDD_NODE === "N00F").map((c) => (c.web ? "web" : c.figma ? "draw" : "?"))).toEqual(["web"]);
+    // 다시 돌려도 같은 날이면 그대로 멈춤
+    expect(runLoop({ root, adapter: a }).reason).toBe("paused");
+    expect(starts()).toBe(1);
+    // 이틀 뒤(두 날짜 모두 바뀜)에는 시안 차례부터 이어 감
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(Date.now() + 2 * 86_400_000));
+    const next = runLoop({ root, adapter: a });
+    expect(next.reason, next.message).toBe("wait_human");
+    const parts = readEvents(root).events.filter((e) => e.type === "node_end" && e.node === "N00F").map((e) => (e.type === "node_end" ? `${e.part}:${e.round}:${e.result}` : ""));
+    expect(parts).toEqual(["research:1:pass", "drafts:1:pass"]);
+  });
+
+  it("Codex가 시안마다 센 Figma 호출을 시안 차례의 node_end에 모두 더한다", () => {
+    const root = join(mkdtempSync(join(tmpdir(), "4dd-drafts-figma-codex-")), "proj");
+    initProject(root, { from: fixtureDir("login-app"), install: false });
+    tellProduct(root, "회원 가입하고 로그인하는 앱을 만들고 싶어요", SCRIPT, ENV);
+    const base = agent();
+    const a: Adapter & { calls: TurnRequest[] } = {
+      ...base,
+      runTurn(req: TurnRequest): TurnResult {
+        const t = base.runTurn(req);
+        return req.figma ? { ...t, figmaCalls: { read: 2, write: 3 } } : t;
+      },
+    };
+    expect(runLoop({ root, adapter: a }).reason).toBe("wait_human");
+    const drafts = readEvents(root).events.find((e) => e.type === "node_end" && e.node === "N00F" && e.part === "drafts");
+    expect(drafts?.type === "node_end" ? drafts.figma_calls : null).toEqual({ read: 6, write: 9 });
   });
 });

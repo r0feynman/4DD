@@ -736,7 +736,9 @@ function addTurns(a: TurnResult | null, b: TurnResult, sameSession: boolean): Tu
   const tokens = a.tokens || b.tokens ? { input: (a.tokens?.input ?? 0) + (b.tokens?.input ?? 0), output: (a.tokens?.output ?? 0) + (b.tokens?.output ?? 0), cached: (a.tokens?.cached ?? 0) + (b.tokens?.cached ?? 0) } : undefined;
   // Claude의 이어 쓴 세션은 누적 금액을 준다: 같은 세션이면 마지막 값이 합계
   const cost = a.costUsd !== undefined || b.costUsd !== undefined ? (sameSession ? (b.costUsd ?? a.costUsd) : (a.costUsd ?? 0) + (b.costUsd ?? 0)) : undefined;
-  return { ...b, ok: a.ok && b.ok, minutes: Math.round((a.minutes + b.minutes) * 100) / 100, ...(tokens ? { tokens } : {}), ...(cost !== undefined ? { costUsd: cost } : {}), turns: (a.turns ?? 0) + (b.turns ?? 0), ...(a.error && !b.error ? { error: a.error } : {}) };
+  // Codex는 차례 출력에서 Figma 호출을 센다: 시안마다 한 차례라 합친다 (조각 6 8단계에서 찾음: 마지막 차례 것만 남았음)
+  const figmaCalls = a.figmaCalls || b.figmaCalls ? { read: (a.figmaCalls?.read ?? 0) + (b.figmaCalls?.read ?? 0), write: (a.figmaCalls?.write ?? 0) + (b.figmaCalls?.write ?? 0) } : undefined;
+  return { ...b, ok: a.ok && b.ok, minutes: Math.round((a.minutes + b.minutes) * 100) / 100, ...(tokens ? { tokens } : {}), ...(cost !== undefined ? { costUsd: cost } : {}), turns: (a.turns ?? 0) + (b.turns ?? 0), ...(a.error && !b.error ? { error: a.error } : {}), ...(figmaCalls ? { figmaCalls } : {}) };
 }
 
 function hookAlive(root: string, runId: string): boolean {
@@ -853,7 +855,9 @@ export function runDraftPart(o: { root: string; config: Config; nodes: NodeSet; 
   mkdirSync(join(root, GATE_DIR), { recursive: true });
   writeFileSync(join(root, GATE_DIR, `${runId}.summary.md`), summary + "\n", "utf8");
   const both = reviewTurn ? addTurns(turn, reviewTurn, false) : turn!;
-  const figmaCalls = part === "drafts" ? countFigmaCalls(readEvents(root).events, runId) : undefined;
+  // Figma 호출: Claude는 훅이 원장에 남긴 것, Codex는 차례 출력에서 센 것 (조각 6 8단계에서 찾음: Codex 몫이 빠져 있었음)
+  const hooked = part === "drafts" ? countFigmaCalls(readEvents(root).events, runId) : undefined;
+  const figmaCalls = hooked ? { read: hooked.read + (both.figmaCalls?.read ?? 0), write: hooked.write + (both.figmaCalls?.write ?? 0) } : undefined;
   appendEvent(root, H, {
     type: "node_end",
     id: runId,

@@ -36,7 +36,9 @@ import { loadState, type State } from "./state.ts";
 import { localDay, progressDay, writeProgress, PROGRESS_FILE } from "./progress.ts";
 import { checkProject, type FeatureTrace, type Task } from "./trace.ts";
 import { perTurnCost, runReviewNode, runSessionNode } from "./turn.ts";
+import { draftPlan } from "./draftplan.ts";
 import { DRAFT_NODE, runDraftPart } from "./drafts.ts";
+import { figmaLimitStop } from "./figmalimit.ts";
 import { projectHasScreens } from "./product.ts";
 import { remoteVisibility } from "./po.ts";
 
@@ -489,6 +491,14 @@ export function runLoop(opts: RunOptions): RunOutcome {
         if (e instanceof DeviceError) return finish("stopped", `가상 기기를 띄우지 못했습니다: ${e.message}`);
         throw e;
       }
+    }
+
+    // Figma 하루 상한 (조각 6 8단계, 오너 결정 2026-12-05): Figma를 여는 노드는 상한에 닿았거나 지난번만큼 쓰면 넘을 때 시작하지 않는다.
+    // 시안 차례는 시안 부분만 Figma를 연다 (레퍼런스 부분은 웹만)
+    const draftPart = product && nodeId === DRAFT_NODE ? draftPlan(events).next : null;
+    if (draftPart ? draftPart === "drafts" : !!node.figma && node.actor !== "human") {
+      const why = figmaLimitStop(root, config, nodeId, draftPart);
+      if (why) return finish("paused", why);
     }
 
     // 사람이 하는 노드: N04는 검토 승인을 기다리고, N01은 스토리를 다시 기다린다 (N12가 준비 안 됨으로 보냄)

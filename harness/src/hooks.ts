@@ -7,6 +7,8 @@
 //   FOURDD_NODE_RUN   지금 노드 실행 ID (NR88 …)
 // 이 값이 없으면 하네스가 띄운 세션이 아니므로 아무것도 하지 않는다.
 
+import { loadConfig } from "./config.ts";
+import { figmaCallBlocked } from "./figmalimit.ts";
 import { appendEvent, nextId, readEvents } from "./ledger.ts";
 import { bashViolation, canSessionWrite } from "./lock.ts";
 import { getNode, loadNodes, nodeFor, type NodeSet } from "./nodes.ts";
@@ -95,10 +97,17 @@ export function runHook(tool: Tool, payload: Record<string, unknown>, env: NodeJ
     return { exitCode: 0, message: "" };
   }
 
-  // Figma 도구 호출은 세기만 한다 (조각 3: 노드별 호출 수, 하루 한도). 어느 도구를 열지는 세션을 띄울 때 정한다
+  // Figma 도구 호출은 센다 (조각 3: 노드별 호출 수). 어느 도구를 열지는 세션을 띄울 때 정한다.
+  // 하루 상한에 닿았으면 막는다 (조각 6 8단계, 오너 결정 2026-12-05. Codex의 MCP 호출은 훅을 지나지 않아 노드 시작 때만 막힘)
   if (call.toolName?.startsWith("mcp__") && /figma/i.test(call.toolName)) {
-    record("figma", call.toolName, "allowed");
-    return { exitCode: 0, message: "" };
+    let blocked: string | null = null;
+    try {
+      blocked = figmaCallBlocked(root, loadConfig(root));
+    } catch {
+      // 설정을 못 읽으면 세기만 한다
+    }
+    record("figma", call.toolName, blocked ? "blocked" : "allowed");
+    return blocked ? { exitCode: 2, message: `[4DD] ${blocked}` } : { exitCode: 0, message: "" };
   }
 
   if (call.command !== null) {

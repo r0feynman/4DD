@@ -20,6 +20,7 @@ import { COLOR_VARIANTS, colorReport, type ColorVariant } from "./color.ts";
 import { measureFile, measureReport } from "./measure.ts";
 import { FONT_DIR, fetchFont, fontCatalog, fontReport } from "./fonts.ts";
 import { checkCommit, checkDiff } from "./guard.ts";
+import { figmaUsage, usageLine } from "./figmalimit.ts";
 import { runHook, type Tool } from "./hooks.ts";
 import { initProject } from "./init.ts";
 import { appendEvent, DIR, readEvents } from "./ledger.ts";
@@ -81,6 +82,7 @@ const USAGE = `사용법: 4dd <명령>
   check trace [폴더] [--stage 0]               추적 ID(R, @S, T)가 이어져 있고 프로젝트 전체에서 겹치지 않는지 (--stage 0은 요구사항과 시나리오만)
   ids [폴더] [--json]                          프로젝트에서 다음에 쓸 R, S, T 번호
   figma check [--agent claude|codex] [--root 폴더]   작업 세션처럼 Figma 서버 하나만 열고 로그인이 이어지는지 확인 (조각 3)
+  figma usage [--root 폴더]                      오늘 쓴 Figma 호출 수(UTC 날짜와 미국 서부 날짜, 많은 쪽)와 하루 상한(figma.daily_limit, 기본 200). 원장만 읽음
   device <up|down|status> [--root 폴더]         가상 기기를 창 없이 띄우고 부팅을 기다리거나, 끄거나, 떠 있는지 봄 (조각 3)
   check path <파일> --node <노드> [--root 폴더]  이 노드에서 이 파일을 고쳐도 되는지
   check bash <명령>                            셸 명령에 하네스만 할 수 있는 git 명령이 있는지
@@ -637,6 +639,15 @@ function main(argv: string[]): number {
       const { pos, opt } = parseArgs(rest);
       return status(str(opt.root) ?? pos[0]);
     }
+    if (cmd === "figma" && rest[0] === "usage") {
+      // Figma 하루 상한 (조각 6 8단계): 원장만 읽어 오늘 쓴 호출 수를 보여 준다 (Figma는 부르지 않음)
+      const { opt } = parseArgs(rest.slice(1));
+      const root = resolve(str(opt.root) ?? ".");
+      const config = existsSync(join(root, "4dd.config.yaml")) ? loadConfig(root) : undefined;
+      const u = figmaUsage(root, config);
+      out(`${usageLine(u)}${u.ledgers.length > 1 ? `\n함께 센 원장: ${u.ledgers.join(", ")}` : ""}\nUTC 날짜가 바뀌는 때 ${u.nextUtc} · 미국 서부 날짜가 바뀌는 때 ${u.nextPacific}`);
+      return u.left > 0 ? 0 : 3;
+    }
     if (cmd === "figma" && rest[0] === "check") {
       const { opt } = parseArgs(rest.slice(1));
       const root = resolve(str(opt.root) ?? ".");
@@ -650,7 +661,7 @@ function main(argv: string[]): number {
       const r = figmaCheck(root, config, adapterFor(agent));
       const cost = r.costUsd !== undefined ? ` (표시 가격 $${r.costUsd.toFixed(2)})` : "";
       if (r.ok) {
-        out(`Figma에 연결됩니다 (${agent}): ${r.handle ?? "?"} · ${(r.plans ?? []).join(", ")}${cost}`);
+        out(`Figma에 연결됩니다 (${agent}): ${r.handle ?? "?"} · ${(r.plans ?? []).join(", ")}${cost}\n${usageLine(figmaUsage(root, config))}`);
         return 0;
       }
       err(`Figma에 연결하지 못했습니다 (${agent}): ${r.error ?? "이유 모름"}${cost}\n${figmaSetupHint(agent, figmaAccess(config, "read"))}`);

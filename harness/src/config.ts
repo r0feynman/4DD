@@ -39,6 +39,10 @@ const ConfigSchema = z.strictObject({
       server: z.string().min(1).default("figma-4dd"),
       url: z.string().url().default("https://mcp.figma.com/mcp"),
       plan: z.string().regex(/^(team|organization)::\d+$/).optional(),
+      /** 하루 Figma 호출 상한 (조각 6 8단계, 오너 결정 2026-12-05). UTC 날짜와 미국 서부 날짜로 각각 세어 많은 쪽 */
+      daily_limit: z.number().int().min(0).optional(),
+      /** 같은 Figma 계정을 쓰는 다른 프로젝트 폴더 (이 폴더 기준 상대 경로 가능). 그 원장의 호출도 함께 센다 */
+      count_with: z.array(z.string().min(1)).optional(),
     })
     .optional(),
   /**
