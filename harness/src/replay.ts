@@ -8,6 +8,8 @@
 // 조각 5: 같은 하네스 커밋에 넣는 승격된 주의점 목록(notes)만 다르게 두 번 돌려 학습 후보를 시험한다. 주의점까지 같아야 흔들림 재기다.
 
 import { execFileSync, spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { killMarked, markerEnv } from "./proc.ts";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -398,15 +400,24 @@ export type Runner = (a: RunnerArgs) => RunnerResult;
 /** 그 버전의 4dd run을 작업 하나만 돌린다 (--max-tasks 1). 작업을 끝내면 다음 작업을 고르기 전에 멈춘다 */
 export const spawnRunner: Runner = ({ version, root, agent, timeoutMs, env: extra }) => {
   // FOURDD_REPLAY: 다시 돌리는 실행에서는 회고 뒤 시험을 다시 부르지 않는다 (조각 5)
-  const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(VITEST|FOURDD_)/.test(k))), FOURDD_REPLAY: "1", ...(extra ?? {}) };
-  const r = spawnSync(process.execPath, [join(version.dir, "src", "cli.ts"), "run", "--root", root, "--max-tasks", "1", ...(agent ? ["--agent", agent] : [])], {
-    encoding: "utf8",
-    timeout: timeoutMs,
-    env,
-    maxBuffer: 64 * 1024 * 1024,
-  });
+  // 이 실행이 띄운 프로세스(후보 백엔드 서버 등)에 표식을 붙여, 끝나면(성공·실패·시간 초과 모두) 남은 것을 끈다 (2026-12-05)
+  const group = `replay-${randomUUID()}`;
+  const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(VITEST|FOURDD_)/.test(k))), FOURDD_REPLAY: "1", ...markerEnv(group), ...(extra ?? {}) };
+  let r: ReturnType<typeof spawnSync>;
+  let stopped = 0;
+  try {
+    r = spawnSync(process.execPath, [join(version.dir, "src", "cli.ts"), "run", "--root", root, "--max-tasks", "1", ...(agent ? ["--agent", agent] : [])], {
+      encoding: "utf8",
+      timeout: timeoutMs,
+      env,
+      maxBuffer: 64 * 1024 * 1024,
+    });
+  } finally {
+    stopped = killMarked(group);
+  }
   const timedOut = (r.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT";
-  return { code: r.status, timedOut, output: `${r.stdout ?? ""}${r.stderr ?? ""}`.trim().split("\n").slice(-20).join("\n") };
+  const output = `${r.stdout ?? ""}${r.stderr ?? ""}`.trim().split("\n").slice(-20).join("\n");
+  return { code: r.status, timedOut, output: stopped ? `${output}\n[4DD] 이 실행이 띄우고 남긴 프로세스 ${stopped}개를 껐습니다` : output };
 };
 
 /** 꺼낸 프로젝트에서 다시 돌린 결과: 새로 붙은 원장 이벤트로 잰다 */
